@@ -181,7 +181,13 @@ impl Renderer {
             PageBlock::Anchor(_) => String::new(),
             PageBlock::List(data) => self.list(&data.items),
             PageBlock::BlockQuote(data) => self.quote(&data.blocks, data.credit.as_ref()),
+            #[cfg(tdlib_1_8_71)]
             PageBlock::ExpandableBlockQuote(data) => self.quote(&data.blocks, data.credit.as_ref()),
+            // Before TDLib 1.8.71 an expandable quote holds a single text.
+            #[cfg(not(tdlib_1_8_71))]
+            PageBlock::ExpandableBlockQuote(data) => {
+                self.quoted(self.rich_text(&data.text), data.credit.as_ref())
+            }
             PageBlock::PullQuote(data) => {
                 let text = self.tag("<i>", "</i>", self.rich_text(&data.text));
                 self.with_credit(text, data.credit.as_ref())
@@ -326,7 +332,12 @@ impl Renderer {
     }
 
     fn quote(&self, blocks: &[PageBlock], credit: Option<&RichText>) -> String {
-        let text = self.with_credit(self.blocks(blocks, "\n"), credit);
+        self.quoted(self.blocks(blocks, "\n"), credit)
+    }
+
+    /// The quote of already formatted `text`.
+    fn quoted(&self, text: String, credit: Option<&RichText>) -> String {
+        let text = self.with_credit(text, credit);
         let text = self.tag("<i>", "</i>", text);
         self.prefix_lines(&text, QUOTE_PREFIX)
     }
