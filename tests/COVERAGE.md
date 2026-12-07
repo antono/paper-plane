@@ -200,6 +200,18 @@ emoji...): `e2e:composer-grows-with-the-text`,
 and the `fix/composer-input` mutations in tests/mutations.py. The long press
 itself needs a touchscreen; the tests open the menu as its handler does.
 
+Scrolling up on a touchscreen (fix/mobile-chat-scroll-jank): older messages
+are requested 4 viewport heights ahead and inserted only once no finger is on
+the screen and the kinetic scroll stopped, as a touch drag and the kinetic
+scroll of `GtkScrolledWindow` overwrite the shift with which the list view
+keeps the visible messages in place, and the view jumped by the height of the
+inserted messages; a scroll away from the bottom during such a load is not
+missed: `unit:ui::session::content::chat_history::tests::scroll_settles_without_fingers_and_movement`,
+`e2e:scrolling-loads-older-messages`,
+`e2e:scroll-down-button-follows-new-messages`, and the
+`fix/mobile-chat-scroll-jank` mutations in tests/mutations.py. The jump itself
+needs a touchscreen (or a touchpad fling), which the tests do not have.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

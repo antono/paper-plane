@@ -61,6 +61,21 @@ const INITIAL_LOAD_LIMIT: i32 = 30;
 /// a TDLib request on every change of the visible messages.
 const VIEW_MESSAGES_DELAY_MS: u64 = 150;
 
+/// How many viewport heights above the oldest loaded message the next older
+/// messages are requested. They are inserted only once the scroll settles
+/// (see `wait_for_scroll_to_settle`), so they are requested early enough to be
+/// at hand by then.
+const PRELOAD_OLDER_PAGES: f64 = 4.0;
+
+/// How long the position must stay still, with no finger on the screen, for
+/// a scroll to count as settled. The kinetic scroll changes it on every frame.
+const SCROLL_SETTLE_DELAY_US: i64 = 150_000;
+
+/// How long after the last touch event the fingers counted on the screen are
+/// no longer believed: an end of a touch that went to a popover or another
+/// grab never reaches the history, and the older messages would wait forever.
+const TOUCH_STALE_US: i64 = 3_000_000;
+
 /// How long the message that was jumped to stays tinted once it is shown.
 const HIGHLIGHT_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
 
@@ -83,10 +98,22 @@ mod imp {
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
         pub(super) is_auto_scrolling: Cell<bool>,
         pub(super) is_loading_messages: Cell<bool>,
+        /// Whether the load in flight is one that a scroll started. The
+        /// scrolls during it still update `sticky`: older messages wait for
+        /// the scroll to settle, and a scroll away from the bottom in the
+        /// meantime was missed, so that the view was pulled back down.
+        pub(super) is_scroll_loading: Cell<bool>,
         /// Whether the history opened at its newest messages is filled, see
         /// `update_scroll_down_button`.
         pub(super) is_filling: Cell<bool>,
         pub(super) sticky: Cell<bool>,
+        /// The fingers on the touchscreen over the history.
+        pub(super) active_touches: Cell<u32>,
+        /// When the last touch event arrived, in the monotonic time of GLib.
+        pub(super) last_touch_time: Cell<i64>,
+        /// When the scroll position last changed, in the monotonic time of
+        /// GLib, see `wait_for_scroll_to_settle`.
+        pub(super) last_scroll_time: Cell<i64>,
         /// The message that was jumped to, which is tinted for a moment, or 0.
         pub(super) highlighted_message_id: Cell<i64>,
         /// Counts the highlights, so that the end of an older one does not
@@ -349,6 +376,36 @@ mod imp {
             ));
             obj.add_controller(shortcut_controller);
 
+            // Follows the fingers on the touchscreen, see
+            // `wait_for_scroll_to_settle`. A legacy controller sees the touch
+            // events also after the scrolled window claimed them, and never
+            // claims them itself.
+            let touch_controller = gtk::EventControllerLegacy::new();
+            touch_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+            touch_controller.connect_event(clone!(
+                #[weak]
+                obj,
+                #[upgrade_or]
+                glib::Propagation::Proceed,
+                move |_, event| {
+                    use gtk::gdk::EventType;
+
+                    let imp = obj.imp();
+                    let touches = &imp.active_touches;
+                    match event.event_type() {
+                        EventType::TouchBegin => touches.set(touches.get() + 1),
+                        EventType::TouchEnd | EventType::TouchCancel => {
+                            touches.set(touches.get().saturating_sub(1));
+                        }
+                        EventType::TouchUpdate => {}
+                        _ => return glib::Propagation::Proceed,
+                    }
+                    imp.last_touch_time.set(glib::monotonic_time());
+                    glib::Propagation::Proceed
+                }
+            ));
+            self.scrolled_window.add_controller(touch_controller);
+
             let adj = self.list_view.vadjustment().unwrap();
             adj.connect_value_changed(clone!(
                 #[weak]
@@ -357,8 +414,9 @@ mod imp {
                     obj.schedule_view_messages();
 
                     let imp = obj.imp();
+                    imp.last_scroll_time.set(glib::monotonic_time());
 
-                    if imp.is_loading_messages.get() {
+                    if imp.is_loading_messages.get() && !imp.is_scroll_loading.get() {
                         return;
                     }
 
@@ -370,10 +428,15 @@ mod imp {
                 } else {
                     obj.set_sticky(adj.value() + adj.page_size() >= adj.upper());
 
+                    // A load that a scroll started is in flight.
+                    if imp.is_loading_messages.get() {
+                        return;
+                    }
+
                     // The list is reversed: a small value means that the oldest
                     // loaded message is visible, while a value close to the upper
                     // limit means that the newest loaded message is visible.
-                    let near_oldest = adj.value() < adj.page_size() * 2.0
+                    let near_oldest = adj.value() < adj.page_size() * PRELOAD_OLDER_PAGES
                         || adj.upper() <= adj.page_size() * 2.0;
                     let near_newest = adj.upper() > adj.page_size() * 2.0
                         && adj.value() + adj.page_size() * 2.0 >= adj.upper();
@@ -391,6 +454,7 @@ mod imp {
 
                     if let Some(model) = imp.model.borrow().as_ref() {
                         imp.is_loading_messages.set(true);
+                        imp.is_scroll_loading.set(true);
 
                         utils::spawn(clone!(
                             #[weak]
@@ -400,13 +464,20 @@ mod imp {
                             async move {
                                 let result = if near_oldest {
                                     log::debug!("Loading older messages on scroll (limit = 30)");
-                                    model.load_older_messages(30).await
+                                    model
+                                        .load_older_messages_when(
+                                            30,
+                                            obj.wait_for_scroll_to_settle(),
+                                        )
+                                        .await
                                 } else {
                                     log::debug!("Loading newer messages on scroll (limit = 50)");
                                     model.load_newer_messages(50).await
                                 };
 
-                                obj.imp().is_loading_messages.set(false);
+                                if obj.imp().is_scroll_loading.replace(false) {
+                                    obj.imp().is_loading_messages.set(false);
+                                }
                                 obj.update_sticky_after_loading();
 
                                 if let Err(model::ChatHistoryError::AlreadyLoading) = result {
@@ -1416,8 +1487,11 @@ impl ChatHistory {
 
         // Claim the loading flag synchronously, so that the scroll handler
         // can't start a concurrent load before the initial fill below had
-        // a chance to run.
+        // a chance to run. A scroll load of the previous history that is
+        // still in flight no longer owns the flag, and it doesn't clear it
+        // in the middle of the fill when it ends.
         imp.is_loading_messages.set(true);
+        imp.is_scroll_loading.set(false);
 
         let list_view_model = self.create_list_model(chat, model);
 
@@ -1706,6 +1780,46 @@ impl ChatHistory {
         }
     }
 
+    /// Waits until the scroll settles: no finger is on the touchscreen and
+    /// the position stopped changing, e.g. at the end of a kinetic scroll.
+    ///
+    /// Older messages are inserted above the view only then. The list view
+    /// keeps the visible messages in place by moving the scroll position by
+    /// the height of what was inserted above them (and by the error of the
+    /// height it estimated for rows not shown yet). But a touch drag and a
+    /// kinetic scroll of `GtkScrolledWindow` (also a fling on a touchpad) set
+    /// the position from where they started, without that shift, on the next
+    /// event or frame: the view jumped by the height of the inserted
+    /// messages. The mouse wheel scrolls from the current position and was
+    /// not affected.
+    ///
+    /// TODO: This works around GTK, where the proper fix belongs:
+    /// `GtkScrolledWindow` should shift the start of a drag and the position
+    /// of its kinetic scroll when the position is changed by someone else.
+    /// Until then the rows that get their real height as they are scrolled
+    /// into view from above still make the view twitch slightly.
+    fn wait_for_scroll_to_settle(&self) -> impl Future<Output = ()> + 'static {
+        let obj = self.downgrade();
+        async move {
+            loop {
+                let Some(obj) = obj.upgrade() else {
+                    return;
+                };
+                let imp = obj.imp();
+                let now = glib::monotonic_time();
+                if scroll_settled(
+                    imp.active_touches.get(),
+                    now - imp.last_touch_time.get(),
+                    now - imp.last_scroll_time.get(),
+                ) {
+                    return;
+                }
+                drop(obj);
+                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+
     /// Catches up with the scrolls during a load, which the scroll handler
     /// ignores: a view that reached the bottom meanwhile (as after sending
     /// from an unread chat) kept the scroll-down button shown there.
@@ -1862,6 +1976,18 @@ impl ChatHistory {
             });
         }
     }
+}
+
+/// Whether a scroll settled: no finger is on the touchscreen (or none was
+/// heard of for `TOUCH_STALE_US`) and the position did not change for
+/// `SCROLL_SETTLE_DELAY_US`.
+fn scroll_settled(
+    active_touches: u32,
+    since_last_touch_us: i64,
+    since_last_scroll_us: i64,
+) -> bool {
+    let fingers_down = active_touches > 0 && since_last_touch_us < TOUCH_STALE_US;
+    !fingers_down && since_last_scroll_us >= SCROLL_SETTLE_DELAY_US
 }
 
 /// Whether the scroll-down button is shown: away from the bottom, unless the
@@ -2052,6 +2178,21 @@ mod tests {
         assert_eq!(revoke_of_response("everyone"), Some(true));
         assert_eq!(revoke_of_response("cancel"), None);
         assert_eq!(revoke_of_response(""), None);
+    }
+
+    /// Older messages wait for the fingers to leave the screen and for the
+    /// kinetic scroll to stop.
+    #[test]
+    fn scroll_settles_without_fingers_and_movement() {
+        let still = SCROLL_SETTLE_DELAY_US;
+        assert!(scroll_settled(0, 0, still));
+        // The kinetic scroll is still moving the view.
+        assert!(!scroll_settled(0, 0, still - 1));
+        // A finger holds the view.
+        assert!(!scroll_settled(1, 0, still * 137));
+        assert!(!scroll_settled(1, TOUCH_STALE_US - 1, still));
+        // An end of a touch that never arrived does not hold it forever.
+        assert!(scroll_settled(1, TOUCH_STALE_US, still));
     }
 
     /// The scroll-down button ends at the newest message: scrolling to it
