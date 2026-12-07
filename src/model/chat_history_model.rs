@@ -233,6 +233,23 @@ impl ChatHistoryModel {
     ///
     /// Returns `true` when more messages can be loaded.
     pub(crate) async fn load_older_messages(&self, limit: i32) -> Result<bool, ChatHistoryError> {
+        self.load_older_messages_when(limit, std::future::ready(()))
+            .await
+    }
+
+    /// Loads older messages from this chat history, but inserts them only
+    /// once `ready` resolves: the messages are requested right away, so that
+    /// they are at hand, while the caller decides when the list may change,
+    /// e.g. not in the middle of a scroll.
+    ///
+    /// No other load of older messages starts in the meantime.
+    ///
+    /// Returns `true` when more messages can be loaded.
+    pub(crate) async fn load_older_messages_when(
+        &self,
+        limit: i32,
+        ready: impl std::future::Future<Output = ()>,
+    ) -> Result<bool, ChatHistoryError> {
         let imp = self.imp();
 
         if imp.is_loading_older.get() {
@@ -257,6 +274,10 @@ impl ChatHistoryModel {
         let result = chat
             .get_history(self.topic_id(), from_message_id, 0, limit)
             .await;
+
+        if result.is_ok() {
+            ready.await;
+        }
 
         imp.is_loading_older.set(false);
 
