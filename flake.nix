@@ -318,6 +318,8 @@
             pkgs.clippy
             pkgs.rust-analyzer
             pkgs.rustfmt
+            # The GTK checks of meson test need a display, see CONTRIBUTING.md.
+            pkgs.xvfb-run
           ];
           buildInputs = buildInputsFor pkgs;
         };
