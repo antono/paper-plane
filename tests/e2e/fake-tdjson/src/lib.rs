@@ -341,6 +341,16 @@ impl Engine {
 
     /// The messages of a forum topic that mention the user and were not seen.
     fn topic_unread_mention_count(&self, chat_id: i64, topic_id: i32) -> i32 {
+        let stale = self
+            .scenario
+            .chats
+            .iter()
+            .filter(|chat| chat.with.id == chat_id)
+            .filter_map(|chat| chat.forum.as_ref())
+            .any(|forum| forum.stale_mention_counts);
+        if stale {
+            return 0;
+        }
         let topic = scenario::message_topic(topic_id);
         self.messages.get(&chat_id).map_or(0, |messages| {
             messages

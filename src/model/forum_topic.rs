@@ -8,12 +8,15 @@
 use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use gio::prelude::*;
 use gio::subclass::prelude::*;
 use glib::Properties;
+use glib::clone;
 use gtk::gio;
 use gtk::glib;
+
 
 use crate::model;
 use crate::types::MessageId;
@@ -53,8 +56,15 @@ mod imp {
         pub(super) order: Cell<i64>,
         #[property(get)]
         pub(super) unread_count: Cell<i32>,
+        /// The number of unread messages of the topic that mention the user:
+        /// the larger of the count TDLib reports and the number of such
+        /// messages found by [`ForumTopicList::sync_mentions`].
         #[property(get)]
         pub(super) unread_mention_count: Cell<i32>,
+        /// The unread mention count reported by TDLib.
+        pub(super) reported_mention_count: Cell<i32>,
+        /// The unread mentions found in the topic by a search of the chat.
+        pub(super) found_mention_count: Cell<i32>,
         #[property(get)]
         pub(super) last_read_inbox_message_id: Cell<MessageId>,
         #[property(get)]
@@ -194,14 +204,34 @@ impl ForumTopic {
                 .set(last_read_outbox_message_id);
             self.notify_last_read_outbox_message_id();
         }
-        if self.unread_mention_count() != unread_mention_count {
-            imp.unread_mention_count.set(unread_mention_count);
-            self.notify_unread_mention_count();
-        }
+        imp.reported_mention_count.set(unread_mention_count);
+        self.update_unread_mention_count();
         let draft_message = draft_message.map(model::BoxedDraftMessage);
         if self.draft_message() != draft_message {
             imp.draft_message.replace(draft_message);
             self.notify_draft_message();
+        }
+    }
+
+    /// Sets the number of unread mentions found in the topic by a search of
+    /// the chat.
+    pub(crate) fn set_found_mention_count(&self, count: i32) {
+        self.imp().found_mention_count.set(count);
+        self.update_unread_mention_count();
+    }
+
+    /// TDLib replaces a topic with the one the server sends, whose mention
+    /// count may lag behind the mentions of the chat, so the mentions found
+    /// in the topic count too.
+    fn update_unread_mention_count(&self) {
+        let imp = self.imp();
+        let count = imp
+            .reported_mention_count
+            .get()
+            .max(imp.found_mention_count.get());
+        if self.unread_mention_count() != count {
+            imp.unread_mention_count.set(count);
+            self.notify_unread_mention_count();
         }
     }
 
@@ -236,6 +266,11 @@ mod list_imp {
         pub(super) is_loading: Cell<bool>,
         pub(super) has_more: Cell<bool>,
         pub(super) next_offset: Cell<(i32, MessageId, i32)>,
+        /// The unread mentions of the chat by topic id, 0 for the messages
+        /// without a topic, as last found by `sync_mentions`.
+        pub(super) mentions: RefCell<HashMap<i32, i32>>,
+        pub(super) is_syncing_mentions: Cell<bool>,
+        pub(super) needs_mention_sync: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -277,6 +312,12 @@ impl ForumTopicList {
         let obj: Self = glib::Object::new();
         obj.imp().chat.set(Some(chat));
         obj.imp().has_more.set(true);
+        // The list lives as long as the chat, which owns it.
+        chat.connect_unread_mention_count_notify(clone!(
+            #[weak]
+            obj,
+            move |_| obj.sync_mentions()
+        ));
         obj
     }
 
@@ -355,8 +396,12 @@ impl ForumTopicList {
                 || page.next_offset_forum_topic_id != 0);
         imp.has_more.set(has_more);
 
+        let is_first_page = imp.list.borrow().is_empty();
         for td_topic in page.topics {
             self.upsert(td_topic);
+        }
+        if is_first_page {
+            self.sync_mentions();
         }
 
         Ok(has_more)
@@ -380,6 +425,7 @@ impl ForumTopicList {
             }
             None => {
                 let topic = ForumTopic::new(&chat, td_topic);
+                topic.set_found_mention_count(self.found_mention_count(&topic));
                 self.insert_sorted(topic.clone(), None);
                 topic
             }
@@ -490,6 +536,63 @@ impl ForumTopicList {
             code: 404,
             message: "The forum has no General topic".to_owned(),
         })
+    }
+
+    /// The unread mentions found in `topic` by the last `sync_mentions`.
+    fn found_mention_count(&self, topic: &ForumTopic) -> i32 {
+        let mentions = self.imp().mentions.borrow();
+        let count = |id| mentions.get(&id).copied().unwrap_or_default();
+        count(topic.id()) + if topic.is_general() { count(0) } else { 0 }
+    }
+
+    /// Sets the mentions of the chat by topic id and marks the topics.
+    pub(crate) fn set_mentions(&self, mentions: HashMap<i32, i32>) {
+        self.imp().mentions.replace(mentions);
+        let topics = self.imp().list.borrow().clone();
+        for topic in topics {
+            topic.set_found_mention_count(self.found_mention_count(&topic));
+        }
+    }
+
+    /// Finds the topics of the unread mentions of the chat.
+    ///
+    /// The chat shows that the user was mentioned whenever TDLib counts an
+    /// unread mention in it, while the count of a topic comes from the
+    /// server and is replaced whenever the topic is fetched again, so it can
+    /// miss a mention that the chat has. The mentions themselves tell their
+    /// topic.
+    pub(crate) fn sync_mentions(&self) {
+        let imp = self.imp();
+        let Some(chat) = imp.chat.upgrade() else {
+            return;
+        };
+        if chat.unread_mention_count() == 0 {
+            imp.needs_mention_sync.set(false);
+            self.set_mentions(HashMap::new());
+            return;
+        }
+        if imp.is_syncing_mentions.get() {
+            imp.needs_mention_sync.set(true);
+            return;
+        }
+        imp.is_syncing_mentions.set(true);
+
+        let obj = self.downgrade();
+        crate::utils::spawn(async move {
+            let result = chat.unread_mention_topics().await;
+            let Some(obj) = obj.upgrade() else {
+                return;
+            };
+            let imp = obj.imp();
+            imp.is_syncing_mentions.set(false);
+            match result {
+                Ok(mentions) => obj.set_mentions(mentions),
+                Err(e) => log::warn!("Couldn't find the unread mentions of the topics: {e:?}"),
+            }
+            if imp.needs_mention_sync.replace(false) {
+                obj.sync_mentions();
+            }
+        });
     }
 
     /// Refreshes the topic of a new, sent or deleted message.
@@ -624,6 +727,45 @@ mod tests {
 
             assert_eq!(topic.name(), "Announcements");
             assert!(topic.is_closed());
+        });
+    }
+
+    #[test]
+    fn found_mentions_mark_topics_whose_count_lags() {
+        isolated(|| {
+            let session = session();
+            let chat = add_forum_chat(&session, -100);
+            let list = chat.forum_topics().unwrap();
+            let general = list
+                .upsert(forum_topic(-100, 1, "General", 10, true))
+                .unwrap();
+            let news = list
+                .upsert(forum_topic(-100, 2, "News", 30, false))
+                .unwrap();
+
+            // The server reports no mentions, but the chat has one in News
+            // and one without a topic, which is in General.
+            list.set_mentions(HashMap::from([(2, 1), (0, 1)]));
+            assert_eq!(news.unread_mention_count(), 1);
+            assert_eq!(general.unread_mention_count(), 1);
+
+            // A topic loaded later is marked too.
+            let off = list
+                .upsert(forum_topic(-100, 3, "Off-topic", 20, false))
+                .unwrap();
+            assert_eq!(off.unread_mention_count(), 0);
+            list.set_mentions(HashMap::from([(3, 2)]));
+            assert_eq!(off.unread_mention_count(), 2);
+            assert_eq!(news.unread_mention_count(), 0);
+
+            // A larger count of TDLib wins, and fetching the topic again
+            // keeps the found mentions.
+            let mut td_news = forum_topic(-100, 2, "News", 30, false);
+            td_news.unread_mention_count = 3;
+            list.upsert(td_news);
+            assert_eq!(news.unread_mention_count(), 3);
+            list.upsert(forum_topic(-100, 3, "Off-topic", 20, false));
+            assert_eq!(off.unread_mention_count(), 2);
         });
     }
 

@@ -133,6 +133,10 @@ pub struct ForumSpec {
     pub author: Person,
     /// The topics; the first one with id 1 is the General topic.
     pub topics: Vec<TopicSpec>,
+    /// The topics report no unread mentions, though the chat has some: the
+    /// server sends the count of a topic, which may lag behind.
+    #[serde(default)]
+    pub stale_mention_counts: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
