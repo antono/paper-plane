@@ -94,6 +94,15 @@ members whose privacy settings keep them out are named in a toast):
 `new-chat` mutations in tests/mutations.py. Adding a photo to the new chat and
 creating public chats (with a username) are not implemented yet.
 
+Mentions in forum topics (fix/topic-mentions): the topic list marks the topic
+of an unread mention of the chat even when the server reports no mentions in
+the topics (TDLib replaces a topic with the one the server sends, and its
+count may lag behind the one of the chat), as the mentions found by a search
+of the chat tell their topic; reading the mention unmarks the topic:
+`e2e:topic-mentions-are-found-when-the-server-lags`,
+`unit:model::forum_topic::tests::found_mentions_mark_topics_whose_count_lags`,
+and the `topic-mentions` mutations in tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height

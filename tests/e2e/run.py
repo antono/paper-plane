@@ -1558,6 +1558,35 @@ def test_reading_a_topic_resets_its_unread_count(app):
     app.assert_all_requests_supported()
 
 
+def test_topic_mentions_are_found_when_the_server_lags(app):
+    """A forum whose chat has an unread mention marks the topic of the
+    mention even when the server reports no mentions in the topics: TDLib
+    replaces a topic with the one the server sends, whose count may lag
+    behind, so the chat showed the mention and none of its topics did."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for(
+        "the topic of the mention marked",
+        lambda: ["3", "Bug Reports", "1", "1", "0"] in topic_rows(app),
+    )
+    rows = topic_rows(app)
+    assert all(t[3] == "0" for t in rows if t[0] != "3"), rows
+    searches = [
+        r["request"] for r in app.requests("searchChatMessages")
+        if r["request"]["filter"]["@type"] == "searchMessagesFilterUnreadMention"
+    ]
+    assert searches and not searches[0]["topic_id"], searches
+
+    # Reading the mention in the topic unmarks it.
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the topic without mentions in the list",
+        lambda: ["3", "Bug Reports", "0", "0", "0"] in topic_rows(app),
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def topic_rows(app):
     """The topics of the open forum (id, name, unread, unread mentions, custom
     emoji of the icon), from state.txt."""
@@ -1776,6 +1805,7 @@ TESTS = [
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
+    ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
 ]

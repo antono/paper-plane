@@ -1122,6 +1122,42 @@ impl Chat {
         Ok(oldest_message_id(&data.messages))
     }
 
+    /// The number of unread messages that mention the user by forum topic
+    /// id, 0 for the messages without a topic.
+    pub(crate) async fn unread_mention_topics(
+        &self,
+    ) -> Result<std::collections::HashMap<i32, i32>, tdlib::types::Error> {
+        let client_id = self.client_id()?;
+        let mut topics = std::collections::HashMap::new();
+        let mut from_message_id = 0;
+
+        for _ in 0..UNREAD_MENTION_TOPICS_PAGES {
+            let tdlib::enums::FoundChatMessages::FoundChatMessages(data) =
+                tdlib::functions::search_chat_messages(
+                    self.id(),
+                    None,
+                    String::new(),
+                    None,
+                    from_message_id,
+                    0,
+                    UNREAD_MENTIONS_PAGE,
+                    Some(tdlib::enums::SearchMessagesFilter::UnreadMention),
+                    client_id,
+                )
+                .await?;
+            for message in &data.messages {
+                let topic_id = model::message::forum_topic_id(message.topic_id.as_ref());
+                *topics.entry(topic_id).or_default() += 1;
+            }
+            if data.messages.is_empty() || data.next_from_message_id == 0 {
+                break;
+            }
+            from_message_id = data.next_from_message_id;
+        }
+
+        Ok(topics)
+    }
+
     pub(crate) async fn mark_as_read(&self) -> Result<(), tdlib::types::Error> {
         if let Some(message) = self.last_message() {
             tdlib::functions::view_messages(
@@ -1155,6 +1191,8 @@ fn forward_chunks(mut ids: Vec<i64>) -> Vec<Vec<i64>> {
 /// How many unread mentions are asked for to find the oldest one. A chat
 /// with more starts at the oldest of the newest ones.
 const UNREAD_MENTIONS_PAGE: i32 = 100;
+/// The pages of unread mentions searched for their forum topics.
+const UNREAD_MENTION_TOPICS_PAGES: usize = 5;
 
 /// The id of the oldest of the found messages, whatever their order.
 fn oldest_message_id(messages: &[tdlib::types::Message]) -> Option<MessageId> {
