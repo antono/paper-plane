@@ -335,6 +335,8 @@
             # The unstable options of .rustfmt.toml (imports_granularity,
             # group_imports) only apply with a nightly rustfmt.
             (pkgs.rustfmt.override { asNightly = true; })
+            # The GTK checks of meson test need a display, see CONTRIBUTING.md.
+            pkgs.xvfb-run
           ];
           buildInputs = buildInputsFor pkgs;
         };
