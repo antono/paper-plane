@@ -212,6 +212,17 @@ missed: `unit:ui::session::content::chat_history::tests::scroll_settles_without_
 `fix/mobile-chat-scroll-jank` mutations in tests/mutations.py. The jump itself
 needs a touchscreen (or a touchpad fling), which the tests do not have.
 
+The touchscreen scrolls by the chat history's own drag and fling, which move
+the position by their own change only, instead of `GtkScrolledWindow`, whose
+absolute positions also overwrote the shifts of the list view as the
+estimated heights of rows out of view changed, and the view jumped by up to
+hundreds of pixels on nearly every frame. At the very top, the row below the
+day divider is made the one the list view keeps in place, as the insertion of
+older messages of the same day replaces the divider. The fling decelerates as
+in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
+and its mutation. The drag, the fling and the top divider need a touchscreen
+and were checked on a phone (mobix) with a trace of the scroll position.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

@@ -70,6 +70,10 @@ const PRELOAD_OLDER_PAGES: f64 = 4.0;
 /// How long the position must stay still, with no finger on the screen, for
 /// a scroll to count as settled. The kinetic scroll changes it on every frame.
 const SCROLL_SETTLE_DELAY_US: i64 = 150_000;
+/// The deceleration of a fling, per second, as in `GtkScrolledWindow`.
+const FLING_FRICTION: f64 = 4.0;
+/// Pixels per second below which a fling stops.
+const FLING_MIN_VELOCITY: f64 = 10.0;
 
 /// How long after the last touch event the fingers counted on the screen are
 /// no longer believed: an end of a touch that went to a popover or another
@@ -114,6 +118,12 @@ mod imp {
         /// When the scroll position last changed, in the monotonic time of
         /// GLib, see `wait_for_scroll_to_settle`.
         pub(super) last_scroll_time: Cell<i64>,
+        /// The touch scroll, see `setup_touch_scrolling`.
+        pub(super) drag_claimed: Cell<bool>,
+        pub(super) drag_last_y: Cell<f64>,
+        pub(super) fling_velocity: Cell<f64>,
+        pub(super) fling_last_frame: Cell<i64>,
+        pub(super) fling_tick: RefCell<Option<gtk::TickCallbackId>>,
         /// The message that was jumped to, which is tinted for a moment, or 0.
         pub(super) highlighted_message_id: Cell<i64>,
         /// Counts the highlights, so that the end of an older one does not
@@ -405,6 +415,7 @@ mod imp {
                 }
             ));
             self.scrolled_window.add_controller(touch_controller);
+            obj.setup_touch_scrolling();
 
             let adj = self.list_view.vadjustment().unwrap();
             adj.connect_value_changed(clone!(
@@ -1786,18 +1797,15 @@ impl ChatHistory {
     /// Older messages are inserted above the view only then. The list view
     /// keeps the visible messages in place by moving the scroll position by
     /// the height of what was inserted above them (and by the error of the
-    /// height it estimated for rows not shown yet). But a touch drag and a
-    /// kinetic scroll of `GtkScrolledWindow` (also a fling on a touchpad) set
-    /// the position from where they started, without that shift, on the next
-    /// event or frame: the view jumped by the height of the inserted
-    /// messages. The mouse wheel scrolls from the current position and was
-    /// not affected.
+    /// height it estimated for rows not shown yet). The kinetic scroll of
+    /// `GtkScrolledWindow` after a fling on a touchpad sets the position from
+    /// where it started, without that shift, on the next frame: the view
+    /// jumped by the height of the inserted messages. The touchscreen no
+    /// longer goes through it, see `setup_touch_scrolling`, and the mouse
+    /// wheel scrolls from the current position.
     ///
-    /// TODO: This works around GTK, where the proper fix belongs:
-    /// `GtkScrolledWindow` should shift the start of a drag and the position
-    /// of its kinetic scroll when the position is changed by someone else.
-    /// Until then the rows that get their real height as they are scrolled
-    /// into view from above still make the view twitch slightly.
+    /// TODO: This works around GTK, where the proper fix belongs, see
+    /// `setup_touch_scrolling`.
     fn wait_for_scroll_to_settle(&self) -> impl Future<Output = ()> + 'static {
         let obj = self.downgrade();
         async move {
@@ -1812,11 +1820,141 @@ impl ChatHistory {
                     now - imp.last_touch_time.get(),
                     now - imp.last_scroll_time.get(),
                 ) {
+                    obj.keep_top_divider_out_of_anchor();
                     return;
                 }
                 drop(obj);
                 glib::timeout_future(std::time::Duration::from_millis(50)).await;
             }
+        }
+    }
+
+    /// At the very top, the list view keeps in place the first row, the day
+    /// divider of the oldest loaded messages. The insertion of older messages
+    /// of the same day removes it (a new one goes above them), the list view
+    /// loses what it kept in place and the view jumped to the inserted
+    /// messages. Scrolling to the row below it, already in view, makes the
+    /// list view keep that one instead, without moving.
+    fn keep_top_divider_out_of_anchor(&self) {
+        let imp = self.imp();
+        let adj = imp.list_view.vadjustment().unwrap();
+        let n_items = imp.list_view.model().map_or(0, |m| m.n_items());
+        if adj.value() < 1.0 && n_items > 1 {
+            imp.list_view.scroll_to(1, gtk::ListScrollFlags::NONE, None);
+        }
+    }
+
+    /// Scrolls by touch instead of `GtkScrolledWindow`.
+    ///
+    /// Its drag and kinetic scroll set the position from where they started,
+    /// on every event and frame. The list view moves the position to keep the
+    /// visible rows in place whenever the rows above them change their
+    /// height: when older messages are inserted, and on nearly every frame,
+    /// since rows not in view get an estimated height that changes as rows
+    /// come into view. GTK overwrote these shifts and the view jumped back
+    /// and forth by up to hundreds of pixels. Here the drag and the fling
+    /// move the position by their own change only.
+    ///
+    /// TODO: The proper fix belongs in GTK: `GtkScrolledWindow` should
+    /// follow a change of the position by someone else during a drag or a
+    /// kinetic scroll. The kinetic scroll of a touchpad still has the issue.
+    fn setup_touch_scrolling(&self) {
+        let imp = self.imp();
+        // Turns off the drag, swipe and long press of the scrolled window.
+        imp.scrolled_window.set_kinetic_scrolling(false);
+
+        let drag = gtk::GestureDrag::new();
+        drag.set_touch_only(true);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        drag.connect_drag_begin(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, _, _| {
+                obj.stop_fling();
+                let imp = obj.imp();
+                imp.drag_claimed.set(false);
+                imp.drag_last_y.set(0.0);
+            }
+        ));
+        drag.connect_drag_update(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |gesture, _, offset_y| {
+                let imp = obj.imp();
+                if !imp.drag_claimed.get() {
+                    let threshold = obj.settings().gtk_dnd_drag_threshold() as f64;
+                    if offset_y.abs() < threshold {
+                        return;
+                    }
+                    imp.drag_claimed.set(true);
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
+                let delta = offset_y - imp.drag_last_y.replace(offset_y);
+                let adj = imp.list_view.vadjustment().unwrap();
+                adj.set_value(adj.value() - delta);
+            }
+        ));
+
+        let swipe = gtk::GestureSwipe::new();
+        swipe.set_touch_only(true);
+        swipe.set_propagation_phase(gtk::PropagationPhase::Capture);
+        swipe.group_with(&drag);
+        swipe.connect_swipe(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, _, velocity_y| {
+                if obj.imp().drag_claimed.get() {
+                    obj.start_fling(-velocity_y);
+                }
+            }
+        ));
+
+        imp.scrolled_window.add_controller(drag);
+        imp.scrolled_window.add_controller(swipe);
+    }
+
+    /// Continues a touch drag with a decelerating scroll, as GTK does.
+    fn start_fling(&self, velocity: f64) {
+        self.stop_fling();
+        if velocity.abs() < FLING_MIN_VELOCITY {
+            return;
+        }
+        let imp = self.imp();
+        imp.fling_velocity.set(velocity);
+        imp.fling_last_frame.set(0);
+        let id = imp.scrolled_window.add_tick_callback(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[upgrade_or]
+            glib::ControlFlow::Break,
+            move |_, clock| {
+                let imp = obj.imp();
+                let now = clock.frame_time();
+                let last = imp.fling_last_frame.replace(now);
+                if last == 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                let dt = (now - last) as f64 / 1_000_000.0;
+                let velocity = fling_velocity_after(imp.fling_velocity.get(), dt);
+                imp.fling_velocity.set(velocity);
+
+                let adj = imp.list_view.vadjustment().unwrap();
+                let max = adj.upper() - adj.page_size();
+                let value = adj.value() + velocity * dt;
+                adj.set_value(value);
+                if velocity.abs() < FLING_MIN_VELOCITY || value <= adj.lower() || value >= max {
+                    imp.fling_tick.take();
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            }
+        ));
+        imp.fling_tick.replace(Some(id));
+    }
+
+    fn stop_fling(&self) {
+        if let Some(id) = self.imp().fling_tick.take() {
+            id.remove();
         }
     }
 
@@ -1981,6 +2119,12 @@ impl ChatHistory {
 /// Whether a scroll settled: no finger is on the touchscreen (or none was
 /// heard of for `TOUCH_STALE_US`) and the position did not change for
 /// `SCROLL_SETTLE_DELAY_US`.
+/// The velocity of a fling `dt` seconds later, decaying as the kinetic
+/// scroll of `GtkScrolledWindow` does.
+fn fling_velocity_after(velocity: f64, dt: f64) -> f64 {
+    velocity * (-FLING_FRICTION * dt).exp()
+}
+
 fn scroll_settled(
     active_touches: u32,
     since_last_touch_us: i64,
@@ -2193,6 +2337,20 @@ mod tests {
         assert!(!scroll_settled(1, TOUCH_STALE_US - 1, still));
         // An end of a touch that never arrived does not hold it forever.
         assert!(scroll_settled(1, TOUCH_STALE_US, still));
+    }
+
+    /// A fling slows down as the kinetic scroll of GTK does, in either
+    /// direction, and keeps its direction.
+    #[test]
+    fn fling_decelerates() {
+        let velocity = 137.0 * 10.0;
+        assert_eq!(fling_velocity_after(velocity, 0.0), velocity);
+        let later = fling_velocity_after(velocity, 1.0);
+        assert!((later - velocity * (-FLING_FRICTION).exp()).abs() < 1e-9);
+        // Two frames decelerate as much as one frame of their total length.
+        let two_frames = fling_velocity_after(fling_velocity_after(-velocity, 0.016), 0.016);
+        assert!((two_frames - fling_velocity_after(-velocity, 0.032)).abs() < 1e-9);
+        assert!(two_frames < 0.0 && two_frames > -velocity);
     }
 
     /// The scroll-down button ends at the newest message: scrolling to it
