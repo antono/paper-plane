@@ -340,6 +340,106 @@
           ];
           buildInputs = buildInputsFor pkgs;
         };
+
+        # The Android build (build-aux/android/README.md): the Android SDK
+        # and NDK, which need their license accepted, pixiewood's tools and
+        # rustup, for the standard libraries of the Android targets that
+        # the Rust of nixpkgs lacks.
+        android =
+          let
+            androidPkgs =
+              (import nixpkgs {
+                inherit (pkgs.stdenv.hostPlatform) system;
+                config = {
+                  allowUnfree = true;
+                  android_sdk.accept_license = true;
+                };
+              }).androidenv.composeAndroidPackages
+                {
+                  platformVersions = [ "36" ];
+                  buildToolsVersions = [ "36.0.0" ];
+                  includeNDK = true;
+                  ndkVersions = [ "27.3.13750724" ];
+                  cmakeVersions = [ "3.22.1" ];
+                  abiVersions = [
+                    "arm64-v8a"
+                    "x86_64"
+                  ];
+                };
+            sdk = androidPkgs.androidsdk;
+            perl = pkgs.perl.withPackages (
+              p: with p; [
+                Glib
+                GlibObjectIntrospection
+                IPCRun
+                JSON
+                SetScalar
+                XMLLibXML
+                XMLLibXSLT
+              ]
+            );
+          in
+          pkgs.mkShell {
+            nativeBuildInputs = with pkgs; [
+              appstream
+              blueprint-compiler
+              cmake
+              curl # TDLib's scripts download OpenSSL
+              desktop-file-utils
+              gettext
+              glib
+              gnumake
+              gobject-introspection
+              gperf # TDLib
+              jdk17
+              libxml2
+              meson
+              ninja
+              perl
+              php # TDLib's generated sources for cross-compiling
+              pkg-config
+              rustPlatform.bindgenHook
+              rustup
+              sassc
+              shaderc # glslc, for GTK
+              sdk
+              unzip
+              which
+            ];
+            ANDROID_HOME = "${sdk}/libexec/android-sdk";
+            ANDROID_NDK_ROOT = "${sdk}/libexec/android-sdk/ndk/27.3.13750724";
+            GI_TYPELIB_PATH = "${pkgs.appstream}/lib/girepository-1.0";
+            # The aapt2 that Gradle downloads does not run on NixOS
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/libexec/android-sdk/build-tools/36.0.0/aapt2";
+          };
+
+        # An emulator to try the APK on, with an x86_64 system image:
+        #   nix develop .#android-emulator
+        #   avdmanager create avd -n paper-plane -k "system-images;android-36;google_apis;x86_64"
+        #   emulator -avd paper-plane
+        android-emulator =
+          let
+            emulatorPkgs =
+              (import nixpkgs {
+                inherit (pkgs.stdenv.hostPlatform) system;
+                config = {
+                  allowUnfree = true;
+                  android_sdk.accept_license = true;
+                };
+              }).androidenv.composeAndroidPackages
+                {
+                  platformVersions = [ "36" ];
+                  includeEmulator = true;
+                  includeSystemImages = true;
+                  systemImageTypes = [ "google_apis" ];
+                  abiVersions = [ "x86_64" ];
+                };
+          in
+          pkgs.mkShell {
+            nativeBuildInputs = [ emulatorPkgs.androidsdk ];
+            ANDROID_HOME = "${emulatorPkgs.androidsdk}/libexec/android-sdk";
+            ANDROID_SDK_ROOT = "${emulatorPkgs.androidsdk}/libexec/android-sdk";
+          };
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);

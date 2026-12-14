@@ -1,0 +1,6 @@
+# A cross file of the Android build, after those of pixiewood: no
+# pkg-config for the host machine, so that GLib and the other libraries of
+# GTK never come from the build machine (the dev shell puts its own on
+# PKG_CONFIG_PATH), but from subprojects, built for Android.
+[binaries]
+pkg-config = 'false'

@@ -1,8 +1,16 @@
+// On Android the Java glue of GTK loads the application as a library and
+// calls its C `main`, see `android_main`.
+#![cfg_attr(target_os = "android", no_main)]
+
+#[cfg(target_os = "android")]
+mod android_intl;
 mod application;
 mod automation;
 mod ui;
 #[rustfmt::skip]
 #[allow(clippy::all)]
+// The Android build has no data directory: the paths go unused there.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 mod config;
 mod expressions;
 mod i18n;
@@ -29,7 +37,30 @@ use self::application::Application;
 pub(crate) static APPLICATION_OPTS: OnceLock<ApplicationOptions> = OnceLock::new();
 pub(crate) static TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+#[cfg(not(target_os = "android"))]
 fn main() -> glib::ExitCode {
+    run()
+}
+
+/// The entry point of the Android build, which pixiewood packs as a shared
+/// library: the activity of GTK calls `main` once it has set up the process.
+#[cfg(target_os = "android")]
+#[export_name = "main"]
+pub extern "C" fn android_main(
+    _argc: libc::c_int,
+    _argv: *const *const libc::c_char,
+) -> libc::c_int {
+    // Android sets no TMPDIR, and the default of Rust is not writable by
+    // applications: the temporary files go to the cache directory, which
+    // GTK has set up.
+    if std::env::var_os("TMPDIR").is_none() {
+        // No other thread of the application runs yet.
+        std::env::set_var("TMPDIR", glib::user_cache_dir());
+    }
+    libc::c_int::from(run())
+}
+
+fn run() -> glib::ExitCode {
     // Prepare i18n before anything is translated, the descriptions of the
     // command line options included, and before any other thread runs.
     // SAFETY: no other thread runs yet, so nothing reads the environment or
@@ -54,14 +85,7 @@ fn main() -> glib::ExitCode {
 
             glib::set_application_name("Paper Plane");
 
-            gio::resources_register(
-                &gio::Resource::load(config::RESOURCES_FILE)
-                    .expect("Could not load gresource file"),
-            );
-            gio::resources_register(
-                &gio::Resource::load(config::UI_RESOURCES_FILE)
-                    .expect("Could not load UI gresource file"),
-            );
+            register_resources();
 
             let log_level = match dict.lookup::<String>("log-level") {
                 Ok(Some(level)) => match log::Level::from_str(&level) {
@@ -224,6 +248,32 @@ fn setup_cli<A: IsA<gio::Application>>(app: A) -> A {
     );
 
     app
+}
+
+/// Registers the resources of the application, from the data directory.
+#[cfg(not(target_os = "android"))]
+fn register_resources() {
+    gio::resources_register(
+        &gio::Resource::load(config::RESOURCES_FILE).expect("Could not load gresource file"),
+    );
+    gio::resources_register(
+        &gio::Resource::load(config::UI_RESOURCES_FILE).expect("Could not load UI gresource file"),
+    );
+}
+
+/// Registers the resources of the application, built into the library: an
+/// Android application has no data directory of its own to load them from.
+#[cfg(target_os = "android")]
+fn register_resources() {
+    for data in [
+        &include_bytes!(env!("PAPER_PLANE_RESOURCES"))[..],
+        &include_bytes!(env!("PAPER_PLANE_UI_RESOURCES"))[..],
+    ] {
+        gio::resources_register(
+            &gio::Resource::from_data(&glib::Bytes::from_static(data))
+                .expect("Could not load built-in gresource"),
+        );
+    }
 }
 
 #[cfg(test)]

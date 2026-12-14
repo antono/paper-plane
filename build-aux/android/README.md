@@ -1,0 +1,84 @@
+# Paper Plane on Android (prototype)
+
+GTK has had an experimental Android backend since 4.17.4. Paper Plane is
+packed into an APK with [pixiewood](https://github.com/sp1ritCS/gtk-android-builder),
+which builds GLib, GTK and libadwaita from source for every ABI, runs the
+Meson build of this repository as a cross build, and generates the Gradle
+project of the APK.
+
+## What is left out
+
+The Android build turns off three Cargo features, whose libraries have no
+Android port yet:
+
+| Feature     | Library                      | Without it                         |
+|-------------|------------------------------|------------------------------------|
+| `player`    | GStreamer, gst-plugin-gtk4   | media fail to play                 |
+| `mini-apps` | WebKitGTK                    | a dialog says they are unavailable |
+| `maps`      | libshumate                   | a placeholder with the coordinates |
+
+Translations are off as well: the GLib subproject provides proxy-libintl,
+which returns the untranslated strings.
+
+## How the build works
+
+- `src/main.rs`: on Android the crate has no Rust `main`; it exports a C
+  `main`, which the activity of GTK calls after loading the library. The
+  resources are built into the library.
+- `src/meson.build`: with an Android host, Cargo links the binary as a
+  shared library (`cargo rustc -- -C link-arg=-shared`; rustc cannot build
+  a binary as a `cdylib` too) with the compilers of the NDK, against the
+  pkg-config files of the subprojects, and the library is installed as
+  `libpaperplane.so` with `libtdjson.so` and `libc++_shared.so`.
+- `src/android_intl.rs`: proxy-libintl renames the libintl functions in its
+  header, which Rust does not see, so the usual names forward to it.
+- `build-aux/android/android.cross`: no pkg-config for the host machine,
+  else the libraries of the dev shell (built for the build machine) are
+  found instead of the subprojects.
+- TDLib and libvpx are built beforehand, into `_android/deps/<abi>`:
+  `build-tdlib.sh` (the scripts of TDLib's `example/android`) and
+  `build-vpx.sh`.
+
+## Building
+
+Everything runs in the `android` dev shell of the flake, which has the
+Android SDK (its license is accepted there), the NDK, Java 17, pixiewood's
+Perl modules and rustup:
+
+```sh
+nix develop .#android
+rustup toolchain install stable
+rustup target add aarch64-linux-android x86_64-linux-android
+
+git clone https://github.com/sp1ritCS/gtk-android-builder _android/pixiewood
+
+build-aux/android/build-tdlib.sh
+build-aux/android/build-vpx.sh
+
+_android/pixiewood/pixiewood prepare -s "$ANDROID_HOME" build-aux/android/pixiewood.xml
+_android/pixiewood/pixiewood generate
+_android/pixiewood/pixiewood build
+```
+
+The APK is then in `.pixiewood/android/app/build/outputs/apk/`.
+
+## Trying it
+
+The `android-emulator` dev shell has the emulator and an x86_64 image:
+
+```sh
+nix develop .#android-emulator
+avdmanager create avd -n paper-plane -k "system-images;android-36;google_apis;x86_64" -d pixel_7
+emulator -avd paper-plane &
+adb install .pixiewood/android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+adb logcat | grep -E 'GTK|Gdk|GLib|DLTD|paperplane'
+```
+
+## Known gaps
+
+- The logo of the welcome page is missing: the icons of the application are
+  not in an icon theme on Android.
+- The debug APK is about 440 MB (the debug Rust library is 260 MB): a
+  release build is not set up yet.
+- Notifications, the file chooser and keeping TDLib running in the
+  background are untested.

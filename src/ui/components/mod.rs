@@ -5,8 +5,10 @@ mod avatar_with_selection;
 mod circular_progress_bar;
 mod icon_map_marker;
 mod loading_indicator;
+#[cfg_attr(not(feature = "maps"), path = "map_stub.rs")]
 mod map;
 mod map_marker;
+#[cfg_attr(not(feature = "maps"), path = "map_window_stub.rs")]
 mod map_window;
 mod message_entry;
 mod phone_number_input;

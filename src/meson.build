@@ -62,15 +62,109 @@ if get_option('sticker-renderer') == 'system'
 else
   renderer_feature = 'tlottie-bundled'
 endif
+# The player, Mini Apps and maps are left out only by the Android build
+# (build-aux/android), whose platform lacks GStreamer, WebKitGTK and
+# libshumate for now.
 cargo_features = [
   '--no-default-features',
-  '--features', tdlib_feature + ',' + renderer_feature,
+  '--features', tdlib_feature + ',' + renderer_feature + ',player,mini-apps,maps',
 ]
+cargo_options_android = cargo_options
 cargo_options += cargo_features
 
 cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
 if get_option('tdlib-backend') == 'local-tdlib'
   cargo_env += [ 'LOCAL_TDLIB_PATH=' + local_tdlib_path ]
+endif
+
+if android
+  # A shared library that the activity of GTK loads and calls the C main of
+  # (src/main.rs), for the ABI of this build directory. pixiewood packs the
+  # libraries of libdir into the APK.
+  abi = {'aarch64': 'arm64-v8a', 'x86_64': 'x86_64'}[host_machine.cpu_family()]
+  rust_triple = host_machine.cpu_family() + '-linux-android'
+  triple_env = rust_triple.to_upper().underscorify()
+  android_deps = get_option('android-deps')
+  if android_deps == ''
+    android_deps = meson.project_source_root() / '_android/deps'
+  endif
+  deps_prefix = android_deps / abi
+  cc = meson.get_compiler('c').cmd_array()[0]
+  cxx = meson.get_compiler('cpp').cmd_array()[0]
+  # Cargo links against the libraries of the subprojects, so they are built
+  # first.
+  android_libs = [
+    subproject('gtk').get_variable('libgtk'),
+    subproject('libadwaita').get_variable('libadwaita'),
+  ]
+
+  # The CARGO_HOME of the user: the crates are shared by the build
+  # directories of all the ABIs.
+  android_env = [
+    'CARGO_TARGET_' + triple_env + '_LINKER=' + cc,
+    'CC_' + rust_triple.underscorify() + '=' + cc,
+    'CXX_' + rust_triple.underscorify() + '=' + cxx,
+    'AR_' + rust_triple.underscorify() + '=' + import('fs').parent(cc) / 'llvm-ar',
+    # The libc++ of the NDK, shipped with the library (see below)
+    'CXXSTDLIB=c++_shared',
+    # The pkg-config files of the GTK, libadwaita and GLib of the
+    # subprojects of this build directory, and none of the build machine
+    'PKG_CONFIG_ALLOW_CROSS=1',
+    'PKG_CONFIG_PATH=',
+    'PKG_CONFIG_LIBDIR=' + meson.project_build_root() / 'meson-uninstalled',
+    'LOCAL_TDLIB_PATH=' + deps_prefix,
+    'TDLIB_RS_TL_FILE=' + meson.project_source_root() / 'crates/tdlib-rs/tl/api_1.8.71.tl',
+    'VPX_LIB_DIR=' + deps_prefix / 'lib',
+    'VPX_INCLUDE_DIR=' + deps_prefix / 'include',
+    'VPX_VERSION=1.15.0',
+    'VPX_STATIC=1',
+    # proxy-libintl of the GLib subproject (its wrap names the directory
+    # after the version), which GLib links as well: no translations yet
+    'GETTEXT_DIR=' + meson.project_build_root() / 'subprojects/proxy-libintl-0.5',
+    'GETTEXT_LIB_DIR=' + meson.project_build_root() / 'subprojects/proxy-libintl-0.5',
+    'GETTEXT_INCLUDE_DIR=' + meson.project_source_root() / 'subprojects/proxy-libintl-0.5',
+    # The resources are built into the library
+    'PAPER_PLANE_RESOURCES=' + meson.project_build_root() / 'data/resources/resources.gresource',
+    'PAPER_PLANE_UI_RESOURCES=' + meson.current_build_dir() / 'ui/ui-resources.gresource',
+    # Line tables are enough for the backtraces of the prototype, and keep
+    # the debug library small
+    'CARGO_PROFILE_DEV_DEBUG=line-tables-only',
+  ]
+  android_features = [
+    '--no-default-features',
+    '--features', 'local-tdlib,tlottie-bundled',
+  ]
+
+  custom_target(
+    'paperplane',
+    build_by_default: true,
+    build_always_stale: true,
+    output: 'libpaperplane.so',
+    console: true,
+    install: true,
+    install_dir: get_option('libdir'),
+    depends: [resources, ui_resources, android_libs],
+    command: [
+      'env', android_env,
+      cargo, 'rustc',
+      '--target', rust_triple,
+      '--bin', meson.project_name(),
+      cargo_options_android,
+      android_features,
+      # rustc cannot build the binary as a cdylib as well, so it is linked
+      # as a shared library: src/main.rs exports the C main then.
+      '--', '-C', 'link-arg=-shared',
+      '&&',
+      'cp', 'src' / rust_triple / rust_target / meson.project_name(), '@OUTPUT@',
+    ]
+  )
+
+  install_data(deps_prefix / 'lib' / 'libtdjson.so', install_dir: get_option('libdir'))
+  install_data(
+    meson.get_external_property('sys_root', '') / 'usr/lib' / rust_triple / 'libc++_shared.so',
+    install_dir: get_option('libdir'),
+  )
+  subdir_done()
 endif
 
 custom_target(

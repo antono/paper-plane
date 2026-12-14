@@ -3,6 +3,7 @@ mod contacts_window;
 mod content;
 mod new_chat_dialog;
 mod playback_manager;
+#[cfg_attr(not(feature = "player"), path = "player_stream_stub.rs")]
 mod player_stream;
 mod preferences_dialog;
 mod row;

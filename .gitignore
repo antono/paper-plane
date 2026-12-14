@@ -15,4 +15,9 @@ src/config.rs
 .vscode/
 /logs.txt
 
-/subprojects/blueprint-compiler
+/subprojects/*
+!/subprojects/blueprint-compiler.wrap
+# The Android build (build-aux/android)
+/.pixiewood/
+/.buildconfig
+/_android/

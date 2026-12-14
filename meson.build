@@ -1,9 +1,20 @@
 project(
   'paper-plane',
-  'rust',
   version: '0.1.1',
-  meson_version: '>= 0.59',
+  meson_version: '>= 0.60',
 )
+
+# The Android build (build-aux/android/README.md) is a cross build that
+# pixiewood sets up: GTK, libadwaita and GLib come from subprojects, Cargo
+# builds a shared library for the activity of GTK, and the player, the Mini
+# Apps and the maps are left out.
+android = host_machine.system() == 'android'
+if android
+  # The compilers of the NDK, for Cargo and the C code of the crates
+  add_languages('c', 'cpp', native: false)
+else
+  add_languages('rust', native: false)
+endif
 
 i18n = import('i18n')
 gnome = import('gnome')
@@ -16,16 +27,18 @@ base_id = 'app.drey.PaperPlane'
 # needs libadwaita 1.8 (Adw.ShortcutsDialog), nothing needs GLib 2.86.
 dependency('glib-2.0', version: '>= 2.84')
 dependency('gio-2.0', version: '>= 2.84')
-dependency('gtk4', version: '>= 4.20')
-dependency('libadwaita-1', version: '>= 1.8')
-dependency('shumate-1.0', version: '>= 1')
-# The player (gstreamer-rs, gst-plugin-gtk4 with its dmabuf, Wayland and
-# X11/EGL support built into the application)
-dependency('gstreamer-1.0', version: '>= 1.24')
-dependency('gstreamer-video-1.0', version: '>= 1.24')
-dependency('gstreamer-allocators-1.0', version: '>= 1.24')
-dependency('gstreamer-gl-1.0', version: '>= 1.18')
-dependency('egl')
+gtk_dep = dependency('gtk4', version: '>= 4.20')
+adw_dep = dependency('libadwaita-1', version: '>= 1.8')
+if not android
+  dependency('shumate-1.0', version: '>= 1')
+  # The player (gstreamer-rs, gst-plugin-gtk4 with its dmabuf, Wayland and
+  # X11/EGL support built into the application)
+  dependency('gstreamer-1.0', version: '>= 1.24')
+  dependency('gstreamer-video-1.0', version: '>= 1.24')
+  dependency('gstreamer-allocators-1.0', version: '>= 1.24')
+  dependency('gstreamer-gl-1.0', version: '>= 1.18')
+  dependency('egl')
+endif
 
 # The tdlib-rs build script locates a system-installed TDLib via pkg-config at
 # cargo build time. That is only needed for the "pkg-config" backend (the
@@ -45,10 +58,13 @@ if get_option('sticker-renderer') == 'system'
   dependency('tlottie', version: '>= 1.0.6')
 endif
 
-# The archive of deleted and edited messages (rusqlite, not bundled)
-dependency('sqlite3', version: '>= 3.34')
-# Mini Apps
-dependency('webkitgtk-6.0', version: '>= 2.44')
+if not android
+  # The archive of deleted and edited messages (rusqlite, not bundled; the
+  # Android build bundles SQLite)
+  dependency('sqlite3', version: '>= 3.34')
+  # Mini Apps
+  dependency('webkitgtk-6.0', version: '>= 2.44')
+endif
 
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)
