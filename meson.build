@@ -1,7 +1,7 @@
 project(
   'paper-plane',
   'rust',
-  version: '0.3.0',
+  version: '0.4.0',
   meson_version: '>= 0.59',
 )
 

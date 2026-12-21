@@ -43,6 +43,16 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.0" date="2026-12-21">
+      <description translate="no">
+        <p>Paper Plane 0.4.0 adds a ghost mode to read messages without read receipts, and keys for the main actions.</p>
+        <ul>
+          <li>New: Ghost mode, to read messages without read receipts.</li>
+          <li>New: Keys for the main actions, changed in hotkeys.toml, also for ghost mode.</li>
+          <li>Fixed: Build the MCP server with older TDLib.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-21">
       <description translate="no">
         <p>Paper Plane 0.3.0 splits forums into topics, opens Mini Apps and the keyboards of bots, keeps deleted and edited messages, saves media to disk, and makes chats easier to open and scroll on a phone.</p>
