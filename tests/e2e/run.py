@@ -2054,12 +2054,22 @@ class Pid:
         self.returncode = None
 
     def poll(self):
-        if self.returncode is None and not pathlib.Path(f"/proc/{self.pid}").exists():
+        if self.returncode is None and not self._running():
             self.returncode = 0
         return self.returncode
 
+    def _running(self):
+        # Gone, or a zombie: the bridge that started it does not wait for
+        # it, so once the bridge is gone the process is the child of PID 1,
+        # which does not reap it in the container of the CI.
+        try:
+            stat = pathlib.Path(f"/proc/{self.pid}/stat").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        return stat.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+
     def wait(self, timeout=None):
-        deadline = time.monotonic() + (timeout or 3600)
+        deadline = time.monotonic() + (timeout or 20)
         while self.poll() is None:
             if time.monotonic() > deadline:
                 raise subprocess.TimeoutExpired(f"pid {self.pid}", timeout)
