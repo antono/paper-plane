@@ -140,7 +140,8 @@ file `unit:hotkeys::tests::the_file_replaces_the_defaults_of_its_entries`,
 `unit:hotkeys::tests::defaults_do_not_clash_within_a_group`; the controllers
 and the dialog following the file `gtk:hotkeys: the controllers and the dialog
 follow the bindings`; the chat list, the composer, the focused message and a
-changed file in the running application `e2e:hotkeys-follow-the-config-file`
+changed file in the running application, also a key for Ghost mode, which has
+none by default, `e2e:hotkeys-follow-the-config-file`
 (through `auto-hotkey`, which runs a key through the same controllers, as
 there is no keyboard to type with); the moves in the chat list
 `unit:ui::session::sidebar::chat_list::tests::next_position_skips_unwanted_items`;

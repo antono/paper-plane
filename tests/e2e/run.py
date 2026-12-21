@@ -2285,7 +2285,9 @@ def test_hotkeys_follow_the_config_file(app):
     # hotkeys.toml replaces the key of the next chat as soon as it is saved.
     config = app.root / "config" / "paper-plane-devel"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "hotkeys.toml").write_text('sidebar.next-chat = "<Alt>j"\n')
+    (config / "hotkeys.toml").write_text(
+        'sidebar.next-chat = "<Alt>j"\n"app.ghost-mode" = "<Control><Alt>g"\n'
+    )
 
     def next_with_the_new_key():
         press("<Alt>j")
@@ -2297,6 +2299,13 @@ def test_hotkeys_follow_the_config_file(app):
     press("<Control>Tab")
     time.sleep(0.5)
     assert open_chat() == "1001", "the default key still works"
+
+    # Ghost mode has no key until the file gives it one.
+    assert app.state()["ghost-mode"] == ["false"]
+    press("<Control><Alt>g")
+    app.wait_for("ghost mode on", lambda: app.state()["ghost-mode"] == ["true"])
+    press("<Control><Alt>g")
+    app.wait_for("ghost mode off", lambda: app.state()["ghost-mode"] == ["false"])
 
     # A wrong entry is reported, and the others still apply.
     (config / "hotkeys.toml").write_text('"no.such-hotkey" = "x"\n')
