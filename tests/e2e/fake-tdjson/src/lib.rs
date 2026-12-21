@@ -796,7 +796,15 @@ impl Engine {
                         );
                         self.emit(client_id, enums::Chat::Chat(chat), extra);
                     }
-                    None => match self.scenario.contacts.iter().find(|p| p.id == user_id) {
+                    // A contact, or the author of the messages of a forum,
+                    // gets a new private chat.
+                    None => match self
+                        .scenario
+                        .contacts
+                        .iter()
+                        .chain(self.scenario.chats.iter().filter_map(|c| c.forum.as_ref().map(|f| &f.author)))
+                        .find(|p| p.id == user_id)
+                    {
                         Some(contact) => {
                             let chat = scenario::unlisted_chat(contact);
                             self.update(

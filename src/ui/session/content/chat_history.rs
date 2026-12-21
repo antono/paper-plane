@@ -899,20 +899,35 @@ impl ChatHistory {
 
     fn open_info_dialog(&self) {
         if let Some(chat) = self.chat() {
-            let dialog = ui::ChatInfoWindow::new(&chat);
-            // A shared media, file or link activated in the profile is shown
-            // in the history, as long as this chat is still the open one.
-            dialog.connect_jump_to_message(clone!(
-                #[weak(rename_to = obj)]
-                self,
-                move |dialog, message_id| {
-                    if obj.chat().as_ref() == dialog.chat() {
-                        obj.jump_to_message(message_id);
-                    }
-                }
-            ));
-            dialog.present(Some(self));
+            self.open_profile(&chat);
         }
+    }
+
+    /// Shows the profile of `chat`, e.g. of the open chat or of the sender
+    /// of a message in it.
+    pub(crate) fn open_profile(&self, chat: &model::Chat) {
+        let dialog = ui::ChatInfoWindow::new(chat);
+        // A shared media, file or link activated in the profile is shown in
+        // the history while its chat is the open one. The profile of another
+        // chat, e.g. of a sender, opens that chat instead.
+        dialog.connect_jump_to_message(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |dialog, message_id| {
+                let Some(chat) = dialog.chat() else {
+                    return;
+                };
+                if obj.chat().as_ref() == Some(chat) {
+                    obj.jump_to_message(message_id);
+                } else if let Some(session) = obj
+                    .ancestor(ui::Session::static_type())
+                    .and_downcast::<ui::Session>()
+                {
+                    session.open_chat(chat.id());
+                }
+            }
+        ));
+        dialog.present(Some(self));
     }
 
     async fn show_leave_chat_dialog(&self) {

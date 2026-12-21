@@ -238,6 +238,14 @@ impl Application {
             },
         );
         self.add_auto_action(
+            "auto-avatar-click",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_avatar_click(id),
+                None => log::warn!("auto-avatar-click: missing message id"),
+            },
+        );
+        self.add_auto_action(
             "auto-edit-history",
             Some(glib::VariantTy::INT64),
             |app, p| match p.and_then(|p| p.get::<i64>()) {
@@ -483,6 +491,34 @@ impl Application {
     /// Opens the menu of a shown message of the open chat, as a tap does, and
     /// renders it to `<output_dir>/message-menu.png` once its reactions are
     /// in.
+    /// Clicks the avatar of the sender of the shown message `id`, as the
+    /// release of a click or a tap on it does.
+    fn auto_avatar_click(&self, id: i64) {
+        let Some(history) = self.chat_history() else {
+            log::warn!("auto-avatar-click: no chat history");
+            return;
+        };
+        let avatar = descendants::<ui::MessageRow>(history.upcast_ref())
+            .into_iter()
+            .find(|row| {
+                row.message()
+                    .downcast_ref::<model::Message>()
+                    .is_some_and(|message| message.id() == id)
+            })
+            .and_then(|row| descendant::<ui::Avatar>(row.upcast_ref()));
+        let Some(click) = avatar.and_then(|avatar| {
+            avatar
+                .observe_controllers()
+                .iter::<glib::Object>()
+                .flatten()
+                .find_map(|c| c.downcast::<gtk::GestureClick>().ok())
+        }) else {
+            log::warn!("auto-avatar-click: message {id} shows no avatar");
+            return;
+        };
+        click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    }
+
     fn auto_message_menu(&self, id: i64) {
         let Some(history) = self.chat_history() else {
             log::warn!("auto-message-menu: no chat history");
@@ -884,6 +920,13 @@ impl Application {
                     out.push_str(&format!("toast\t{}\n", texts.join("\t")));
                 }
             });
+        }
+        if let Some(chat) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::ChatInfoWindow>(w.upcast_ref()))
+            .and_then(|dialog| dialog.chat().cloned())
+        {
+            out.push_str(&format!("profile\t{}\n", chat.id()));
         }
         if let Some(dialog) = self.new_chat_dialog() {
             out.push_str(&format!(

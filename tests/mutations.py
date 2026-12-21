@@ -508,6 +508,10 @@ MUTATIONS = [
      "                        widget.open_chat(user_id);",
      "                        widget.select_chat(user_id);",
      "e2e:contacts-open-the-chosen-chat"),
+    ("avatar-profile", "a click on the avatar of a sender opens their profile", "src/ui/session/content/message_row/mod.rs",
+     "                        self.setup_avatar_click(&avatar);\n",
+     "",
+     "e2e:avatar-opens-the-profile-of-the-sender"),
     # Creating groups and channels
     ("new-chat", "the members are sent with the new group", "src/model/client_state_session.rs",
      "tdlib::functions::create_new_basic_group_chat(user_ids, title, 0, self.client_().id())",

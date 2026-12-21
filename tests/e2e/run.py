@@ -85,11 +85,18 @@ class App:
                 "RUST_LOG": env.get("RUST_LOG", "warn"),
             }
         )
-        # A Devel build installed into a prefix finds
-        # its compiled schema there.
-        schemas = pathlib.Path(args.app).resolve().parent.parent / "share/glib-2.0/schemas"
-        if (schemas / "gschemas.compiled").exists():
-            env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+        # A Devel build installed into a prefix finds its compiled schema
+        # there. The gsettings tool of the tests needs it too: Nix moves it
+        # to share/gsettings-schemas/<name>/ and only the wrapper of the
+        # app knows the way.
+        prefix = pathlib.Path(args.app).resolve().parent.parent
+        for schemas in [
+            prefix / "share/glib-2.0/schemas",
+            *sorted(prefix.glob("share/gsettings-schemas/*/glib-2.0/schemas")),
+        ]:
+            if (schemas / "gschemas.compiled").exists():
+                env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+                break
         self.env = env
         self.stderr_path = self.root / "app.log"
         self.stderr = open(self.stderr_path, "w")
@@ -1635,6 +1642,32 @@ def test_forum_is_split_into_topics(app):
     app.assert_all_requests_supported()
 
 
+def test_avatar_opens_the_profile_of_the_sender(app):
+    """A click or a tap on the avatar of a sender in a group opens the
+    profile of the user, in their private chat, created first if needed."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the messages of the topic",
+        lambda: [m[0] for m in app.state()["messages"]] == [5, 3],
+    )
+    assert "profile" not in app.state()
+
+    # Message 5 is Alice's; message 3, sent by the user, has no avatar.
+    app.action("auto-avatar-click", "int64 5")
+    state = app.wait_for("Alice's profile", lambda: (s := app.state()).get("profile") and s)
+    assert state["profile"] == ["1001"], state
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [1001]
+    # The forum stays open beneath the profile.
+    assert state.get("open-chat", [None])[0] == "-1001370", state
+    time.sleep(1)
+    app.screenshot("avatar-profile")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_reading_a_topic_resets_its_unread_count(app):
     """The messages viewed in a forum topic are read in the topic, as in the
     official clients: its unread count in the topic list and in the corner
@@ -2221,6 +2254,7 @@ TESTS = [
     ("selection-forward", "selection.json", test_selection_forward),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
+    ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),

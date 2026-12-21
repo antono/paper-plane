@@ -125,6 +125,11 @@ also on a phone; a contact without a chat gets its private chat created:
 `e2e:contacts-open-the-chosen-chat`, and the `contacts-open` mutation in
 tests/mutations.py.
 
+A click or a tap on the avatar of a sender in a group opens their profile
+(feature/avatar-opens-profile), a user's in their private chat, created first
+if needed: `e2e:avatar-opens-the-profile-of-the-sender`, and the
+`avatar-profile` mutation in tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
