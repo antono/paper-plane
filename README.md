@@ -107,6 +107,19 @@ nix build .#packages.aarch64-linux.paper-plane-quick
 ```
 `nix develop` opens a shell with everything the Meson build needs.
 
+## Keyboard Shortcuts
+
+The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning), the open chat (replying to older or newer messages with Ctrl+Up/Down, editing the last message with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
+
+To change them, write `~/.config/paper-plane/hotkeys.toml` (`paper-plane-devel` for the development build; in the Flatpak, `~/.var/app/app.drey.PaperPlane/config/paper-plane/hotkeys.toml`). Each entry replaces the keys of one action, in the syntax of GTK accelerators; an empty list leaves the action without a key, and the actions that are not listed keep their defaults:
+```toml
+"chat-action-bar.select-file" = ["<Control>o", "<Control><Shift>a"]
+"sidebar.next-chat" = ["<Alt>j", "<Control>Tab"]
+"session.show-contacts" = []
+"message-row.reply" = "<Shift>r"
+```
+The file is read again as soon as it is saved; a wrong entry is shown in a notification and keeps its default keys. The names of the actions are in [src/hotkeys.rs](src/hotkeys.rs).
+
 ## MCP Server (AI Assistants)
 
 Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** (find chats, groups, supergroups and channels, read and search messages, also those of one person) or to **Read and Write** (also send and reply, edit and delete your own messages, and press the buttons of bots).

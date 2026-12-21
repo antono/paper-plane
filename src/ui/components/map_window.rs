@@ -10,6 +10,7 @@ use gtk::glib;
 use gtk::CompositeTemplate;
 use shumate::prelude::*;
 
+use crate::hotkeys;
 use crate::ui;
 
 const ANIMATION_DURATION: u32 = 400;
@@ -92,6 +93,20 @@ mod imp {
                 }
             ));
             obj.update_zoom_actions(&viewport);
+
+            hotkeys::attach(
+                obj,
+                hotkeys::Group::Map,
+                false,
+                gtk::ShortcutScope::Local,
+                clone!(
+                    #[weak]
+                    obj,
+                    #[upgrade_or]
+                    false,
+                    move |action, arg| hotkeys::activate(&obj, action, arg)
+                ),
+            );
         }
     }
 
@@ -109,9 +124,8 @@ mod imp {
             modifier: gdk::ModifierType,
             _: &gtk::EventControllerKey,
         ) -> glib::Propagation {
-            if key == gdk::Key::Escape
-                || (key == gdk::Key::w && modifier == gdk::ModifierType::CONTROL_MASK)
-            {
+            // Escape and the other keys are hotkeys, see `constructed`.
+            if key == gdk::Key::w && modifier == gdk::ModifierType::CONTROL_MASK {
                 self.obj().close();
             }
 

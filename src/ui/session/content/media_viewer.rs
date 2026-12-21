@@ -17,6 +17,7 @@ use super::media_viewer_page::MediaViewerPage;
 use super::media_viewer_page::MAX_ZOOM;
 use super::media_viewer_page::ZOOM_STEP;
 use super::save_media;
+use crate::hotkeys;
 use crate::model;
 use crate::types::MessageId;
 use crate::ui::ScaleRevealer;
@@ -325,30 +326,12 @@ mod imp {
             klass.install_action("media-viewer.save", None, |viewer, _, _| {
                 viewer.save_active_item();
             });
-            klass.add_binding_action(
-                gdk::Key::s,
-                gdk::ModifierType::CONTROL_MASK,
-                "media-viewer.save",
-            );
-            for key in [gdk::Key::plus, gdk::Key::equal, gdk::Key::KP_Add] {
-                klass.add_binding_action(
-                    key,
-                    gdk::ModifierType::CONTROL_MASK,
-                    "media-viewer.zoom-in",
-                );
-            }
-            for key in [gdk::Key::minus, gdk::Key::KP_Subtract] {
-                klass.add_binding_action(
-                    key,
-                    gdk::ModifierType::CONTROL_MASK,
-                    "media-viewer.zoom-out",
-                );
-            }
-            klass.add_binding_action(
-                gdk::Key::_0,
-                gdk::ModifierType::CONTROL_MASK,
-                "media-viewer.zoom-reset",
-            );
+            klass.install_action("media-viewer.previous", None, |viewer, _, _| {
+                viewer.navigate(-1);
+            });
+            klass.install_action("media-viewer.next", None, |viewer, _, _| {
+                viewer.navigate(1);
+            });
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -364,34 +347,20 @@ mod imp {
 
             let imp = obj.imp();
 
-            let shortcut_controller = gtk::ShortcutController::new();
-            shortcut_controller.set_scope(gtk::ShortcutScope::Local);
-            shortcut_controller.add_shortcut(gtk::Shortcut::new(
-                Some(gtk::ShortcutTrigger::parse_string("Escape").unwrap()),
-                Some(gtk::CallbackAction::new(|widget, _| {
-                    let Some(viewer) = widget.downcast_ref::<super::MediaViewer>() else {
-                        return glib::Propagation::Proceed;
-                    };
-
-                    viewer.close();
-
-                    glib::Propagation::Stop
-                })),
-            ));
-
-            for (trigger, delta) in [("Left", -1), ("Right", 1)] {
-                shortcut_controller.add_shortcut(gtk::Shortcut::new(
-                    Some(gtk::ShortcutTrigger::parse_string(trigger).unwrap()),
-                    Some(gtk::CallbackAction::new(move |widget, _| {
-                        if let Some(viewer) = widget.downcast_ref::<super::MediaViewer>() {
-                            viewer.navigate(delta);
-                        }
-
-                        glib::Propagation::Stop
-                    })),
-                ));
-            }
-            obj.add_controller(shortcut_controller);
+            // The keys of the viewer, see `hotkeys`.
+            hotkeys::attach(
+                &*obj,
+                hotkeys::Group::MediaViewer,
+                false,
+                gtk::ShortcutScope::Local,
+                clone!(
+                    #[weak]
+                    obj,
+                    #[upgrade_or]
+                    false,
+                    move |action, arg| obj.is_visible() && hotkeys::activate(&obj, action, arg)
+                ),
+            );
 
             imp.previous_button.connect_clicked(clone!(
                 #[weak]

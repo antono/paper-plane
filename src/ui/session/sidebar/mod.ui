@@ -237,7 +237,7 @@
                 </child>
 
                 <child>
-                  <object class="PaplSidebarChatList">
+                  <object class="PaplSidebarChatList" id="chat_list">
                     <property name="vexpand">True</property>
                     <binding name="chat-list">
                       <lookup name="selected-chat-list">folder_bar</lookup>
@@ -303,7 +303,7 @@
                 </child>
 
                 <child>
-                  <object class="PaplSidebarChatList">
+                  <object class="PaplSidebarChatList" id="archive_chat_list">
                     <property name="vexpand">True</property>
                     <binding name="chat-list">
                       <lookup name="archive-chat-list" type="ClientStateSession">

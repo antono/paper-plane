@@ -5,6 +5,7 @@ mod ui;
 #[allow(clippy::all)]
 mod config;
 mod expressions;
+mod hotkeys;
 mod i18n;
 mod mcp;
 mod model;

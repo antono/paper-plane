@@ -926,8 +926,8 @@ impl Engine {
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
             }
-            // Text without markup stays as it is.
-            "parseMarkdown" => {
+            // Text without markup stays as it is, both ways.
+            "parseMarkdown" | "getMarkdownText" => {
                 let text: types::FormattedText = serde_json::from_value(request["text"].clone())
                     .unwrap_or(types::FormattedText {
                         text: String::new(),

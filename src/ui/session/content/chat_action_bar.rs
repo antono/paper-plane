@@ -219,6 +219,23 @@ mod imp {
                     widget.cancel_action();
                 },
             );
+            klass.install_action("chat-action-bar.show-emoji", None, |widget, _, _| {
+                let button = widget.imp().message_entry.emoji_button();
+                widget.show_emoji_chooser(&button);
+            });
+            for (name, before, after) in [
+                ("chat-action-bar.bold", "**", "**"),
+                ("chat-action-bar.italic", "__", "__"),
+                ("chat-action-bar.strikethrough", "~~", "~~"),
+                ("chat-action-bar.monospace", "`", "`"),
+            ] {
+                klass.install_action(name, None, move |widget, _, _| {
+                    widget.imp().message_entry.wrap_selection(before, after);
+                });
+            }
+            klass.install_action("chat-action-bar.link", None, |widget, _, _| {
+                widget.imp().message_entry.insert_link();
+            });
             klass.install_action_async(
                 "chat-action-bar.select-file",
                 None,
@@ -1526,6 +1543,26 @@ impl ChatActionBar {
         {
             log::warn!("Error sending the text of a keyboard button: {e:?}");
         }
+    }
+
+    pub(crate) fn message_entry(&self) -> ui::MessageEntry {
+        self.imp().message_entry.get()
+    }
+
+    /// The state for the automation: `Composing`, `Replying(id)` or
+    /// `Editing(id)`.
+    pub(crate) fn auto_state(&self) -> String {
+        format!("{:?}", self.imp().state.get())
+    }
+
+    /// Whether a new message is being written: not a reply or an edit.
+    pub(crate) fn is_composing(&self) -> bool {
+        matches!(self.imp().state.get(), ChatActionBarState::Composing)
+    }
+
+    /// The message that is being replied to, or 0.
+    pub(crate) fn replying_to(&self) -> MessageId {
+        self.imp().state.get().replying()
     }
 
     pub(crate) fn reply_to_message_id(&self, id: MessageId) {

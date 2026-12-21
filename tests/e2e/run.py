@@ -2221,6 +2221,96 @@ def mcp_server_with_and_without_the_window(app, runtime):
     assert bus_pid() is None, "the bridge started the application although MCP is off"
 
 
+def test_hotkeys_follow_the_config_file(app):
+    """The hotkeys (`auto-hotkey` runs a key through the same controllers as
+    the keyboard): the chat list, the composer and the focused message with
+    their default keys, then a key of hotkeys.toml, which is read again as
+    soon as it changes and replaces the default."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def open_chat():
+        return app.state().get("open-chat", [None])[0]
+
+    def bar():
+        return app.state().get("action-bar", [None])[0]
+
+    def press(keys):
+        app.action("auto-hotkey", f"'{keys}'")
+
+    app.wait_for("Alice's chat", lambda: open_chat() == "1001")
+
+    # The chat list
+    press("<Control>Tab")
+    app.wait_for("the next chat", lambda: open_chat() == "1002")
+    press("<Alt>Up")
+    app.wait_for("the previous chat", lambda: open_chat() == "1001")
+    press("<Control>2")
+    app.wait_for("the second chat", lambda: open_chat() == "1002")
+    press("<Control>1")
+    app.wait_for("the first chat", lambda: open_chat() == "1001")
+
+    # The composer: Up in the empty composer edits the last own message,
+    # Escape ends it; Ctrl+Up and Ctrl+Down choose the message to reply to.
+    app.action("auto-composer-text", "''")
+    app.wait_for("the focused composer", lambda: "GtkTextView" in app.state()["focus"][0])
+    press("Up")
+    app.wait_for("the edit of the last own message", lambda: bar() == "Editing(2)")
+    press("Escape")
+    app.wait_for("the end of the edit", lambda: bar() == "Composing")
+    press("<Control>Up")
+    app.wait_for("a reply to the newest message", lambda: bar() == "Replying(3)")
+    press("<Control>Up")
+    app.wait_for("a reply to an older message", lambda: bar() == "Replying(2)")
+    press("<Control>Down")
+    press("<Control>Down")
+    app.wait_for("no reply past the newest message", lambda: bar() == "Composing")
+    app.action("auto-composer-text", "'hello'")
+    press("<Control>b")
+    app.wait_for(
+        "the marks of bold text", lambda: app.state().get("composer-text") == ["hello****"]
+    )
+
+    # The focused message: Shift+Tab goes from the composer to the newest
+    # message, R replies to it, Escape goes back to the composer.
+    press("<Shift>Tab")
+    app.wait_for("a focused message", lambda: "GtkListView" in app.state()["focus"][0])
+    press("r")
+    app.wait_for("a reply to the focused message", lambda: bar() == "Replying(3)")
+    press("Escape")
+    app.wait_for("the composer again", lambda: "GtkTextView" in app.state()["focus"][0])
+    press("Escape")
+    app.wait_for("the end of the reply", lambda: bar() == "Composing")
+
+    # hotkeys.toml replaces the key of the next chat as soon as it is saved.
+    config = app.root / "config" / "paper-plane-devel"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "hotkeys.toml").write_text('sidebar.next-chat = "<Alt>j"\n')
+
+    def next_with_the_new_key():
+        press("<Alt>j")
+        return open_chat() == "1002"
+
+    app.wait_for("the next chat with the key of hotkeys.toml", next_with_the_new_key)
+    press("<Alt>Up")
+    app.wait_for("the previous chat", lambda: open_chat() == "1001")
+    press("<Control>Tab")
+    time.sleep(0.5)
+    assert open_chat() == "1001", "the default key still works"
+
+    # A wrong entry is reported, and the others still apply.
+    (config / "hotkeys.toml").write_text('"no.such-hotkey" = "x"\n')
+    app.wait_for(
+        "the toast about the wrong entry",
+        lambda: "no.such-hotkey" in "\t".join(app.state().get("toast", [])),
+    )
+    press("<Control>Tab")
+    app.wait_for("the default key back", lambda: open_chat() == "1002")
+
+    app.assert_all_requests_supported()
+    app.quit()
+
+
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
@@ -2263,6 +2353,7 @@ TESTS = [
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
+    ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
 ]
 
 

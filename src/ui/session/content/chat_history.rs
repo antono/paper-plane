@@ -16,6 +16,7 @@ use gtk::CompositeTemplate;
 use super::message_selection;
 use super::message_selection::MessageSelection;
 use crate::expressions;
+use crate::hotkeys;
 use crate::i18n::gettext_f;
 use crate::i18n::ngettext_f;
 use crate::model;
@@ -180,6 +181,44 @@ mod imp {
         pub(super) chat_action_bar: TemplateChild<ui::ChatActionBar>,
     }
 
+    impl ChatHistory {
+        /// The controllers of the hotkeys of the chat, see `hotkeys`. Before
+        /// the focused widget, so that the text views do not take the keys,
+        /// and only with the focus in the chat.
+        fn attach_hotkeys(&self) {
+            let obj = &*self.obj();
+            for (widget, group) in [
+                (
+                    obj.upcast_ref::<gtk::Widget>().clone(),
+                    hotkeys::Group::Chat,
+                ),
+                (
+                    obj.upcast_ref::<gtk::Widget>().clone(),
+                    hotkeys::Group::Selection,
+                ),
+                (
+                    self.chat_action_bar.message_entry().upcast(),
+                    hotkeys::Group::Composer,
+                ),
+                (self.list_view.get().upcast(), hotkeys::Group::Message),
+            ] {
+                hotkeys::attach(
+                    &widget,
+                    group,
+                    true,
+                    gtk::ShortcutScope::Local,
+                    clone!(
+                        #[weak]
+                        obj,
+                        #[upgrade_or]
+                        false,
+                        move |action, arg| obj.handle_hotkey(group, action, arg)
+                    ),
+                );
+            }
+        }
+    }
+
     #[glib::object_subclass]
     impl ObjectSubclass for ChatHistory {
         const NAME: &'static str = "PaplChatHistory";
@@ -249,6 +288,18 @@ mod imp {
                     widget.imp().selection.clear();
                 },
             );
+            klass.install_action("chat-history.reply-prev", None, |widget, _, _| {
+                widget.reply_relative(-1);
+            });
+            klass.install_action("chat-history.reply-next", None, |widget, _, _| {
+                widget.reply_relative(1);
+            });
+            klass.install_action("chat-history.focus-history", None, |widget, _, _| {
+                widget.focus_history();
+            });
+            klass.install_action("chat-history.focus-composer", None, |widget, _, _| {
+                widget.imp().chat_action_bar.message_entry().grab_focus();
+            });
             klass.install_action("chat-history.reply-selected", None, move |widget, _, _| {
                 widget.reply_selected();
             });
@@ -385,6 +436,8 @@ mod imp {
                 Some(gtk::NamedAction::new("chat-history.cancel-selection")),
             ));
             obj.add_controller(shortcut_controller);
+
+            self.attach_hotkeys();
 
             // Follows the fingers on the touchscreen, see
             // `wait_for_scroll_to_settle`. A legacy controller sees the touch
@@ -600,6 +653,154 @@ impl ChatHistory {
             }),
         )
         .bind(&*self.imp().window_title, "subtitle", Some(self));
+    }
+
+    /// Handles a hotkey of the chat, see `hotkeys`.
+    fn handle_hotkey(&self, group: hotkeys::Group, action: &str, arg: Option<i32>) -> bool {
+        let imp = self.imp();
+        if self.chat().is_none() {
+            return false;
+        }
+        let bar = &*imp.chat_action_bar;
+        let selecting = imp.selection.active();
+        match group {
+            hotkeys::Group::Selection => selecting && hotkeys::activate(self, action, arg),
+            hotkeys::Group::Composer => match action {
+                "chat-action-bar.edit-last" => {
+                    bar.is_composing() && bar.message_entry().is_empty() && self.edit_last()
+                }
+                "chat-action-bar.cancel-action" => {
+                    !bar.is_composing() && hotkeys::activate(bar, action, arg)
+                }
+                "chat-history.focus-history" => self.focus_history(),
+                _ => hotkeys::activate(bar, action, arg),
+            },
+            hotkeys::Group::Message => {
+                // While selecting, the keys of the selection win, but Space
+                // still selects or deselects the focused message.
+                if selecting && action != "message-row.select" {
+                    return false;
+                }
+                if action == "chat-history.focus-composer" {
+                    return hotkeys::activate(self, action, arg);
+                }
+                let Some(row) = self.focused_message_row() else {
+                    return false;
+                };
+                let Ok(message) = row.message().downcast::<model::Message>() else {
+                    return false;
+                };
+                row.prepare_keyboard_action();
+                match action {
+                    "message-row.menu" => row.show_menu(),
+                    "message-row.forward" => {
+                        self.toggle_selection(message.id());
+                        utils::spawn(clone!(
+                            #[weak(rename_to = obj)]
+                            self,
+                            async move { obj.forward_selected().await }
+                        ));
+                    }
+                    _ => return hotkeys::activate(&row, action, arg),
+                }
+                true
+            }
+            _ if action.starts_with("chat-action-bar.") => hotkeys::activate(bar, action, arg),
+            _ => hotkeys::activate(self, action, arg),
+        }
+    }
+
+    /// The messages of the history that are shown, the oldest first, with
+    /// their positions in the list.
+    fn shown_messages(&self) -> Vec<(u32, model::Message)> {
+        let Some(model) = self.imp().list_view.model() else {
+            return Vec::new();
+        };
+        (0..model.n_items())
+            .filter_map(|pos| {
+                let item = model.item(pos).and_downcast::<model::ChatHistoryItem>()?;
+                let message = item.message()?.clone();
+                (!message.is_deleted()).then_some((pos, message))
+            })
+            .collect()
+    }
+
+    /// Replies to the message `delta` messages older (if negative) or newer
+    /// than the one replied to, starting at the newest; newer than the newest
+    /// ends the reply.
+    fn reply_relative(&self, delta: i32) {
+        let bar = &*self.imp().chat_action_bar;
+        let messages = self.shown_messages();
+        let current = bar.replying_to();
+        let index = messages.iter().position(|(_, m)| m.id() == current);
+        let target = match (index, delta < 0) {
+            (Some(i), true) => i.checked_sub(1),
+            (Some(i), false) => Some(i + 1).filter(|&i| i < messages.len()),
+            (None, true) => messages.len().checked_sub(1),
+            (None, false) => None,
+        };
+        match target {
+            Some(i) => {
+                let (pos, message) = &messages[i];
+                bar.reply_to_message_id(message.id());
+                self.imp()
+                    .list_view
+                    .scroll_to(*pos, gtk::ListScrollFlags::NONE, None);
+            }
+            None if index.is_some() => {
+                if let Err(e) = bar.activate_action("chat-action-bar.cancel-action", None) {
+                    log::warn!("Cannot end the reply: {e}");
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Edits the newest text message of the user, if there is one.
+    fn edit_last(&self) -> bool {
+        let last = self.shown_messages().into_iter().rev().find(|(_, m)| {
+            m.is_outgoing() && matches!(m.content().0, tdlib::enums::MessageContent::MessageText(_))
+        });
+        match last {
+            Some((_, message)) => {
+                self.imp().chat_action_bar.edit_message_id(message.id());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Moves the focus from the composer to the newest message.
+    fn focus_history(&self) -> bool {
+        let Some((pos, _)) = self.shown_messages().pop() else {
+            return false;
+        };
+        let list_view = &*self.imp().list_view;
+        list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+
+        // The row of the newest message is normally shown already, and then
+        // the list view does not move the focus to it.
+        let item = list_view.model().and_then(|model| model.item(pos));
+        let mut child = list_view.first_child();
+        while let Some(widget) = child {
+            let row = widget.first_child().and_downcast::<ui::ChatHistoryRow>();
+            if item.is_some() && row.and_then(|row| row.item()) == item {
+                let focused = widget.grab_focus();
+                log::debug!("Focus on the newest message: {focused}");
+                return focused;
+            }
+            child = widget.next_sibling();
+        }
+        true
+    }
+
+    /// The message row of the history that has the focus.
+    fn focused_message_row(&self) -> Option<ui::MessageRow> {
+        let item_widget = self.imp().list_view.focus_child()?;
+        let row = item_widget
+            .first_child()
+            .and_downcast::<ui::ChatHistoryRow>()?;
+        row.child().and_downcast::<ui::MessageRow>()
     }
 
     pub(crate) fn selection(&self) -> &MessageSelection {

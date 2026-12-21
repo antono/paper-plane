@@ -106,6 +106,15 @@ directory.
   description; each new chat is opened and listed (`getContacts`,
   `createNewBasicGroupChat`, `createNewSupergroupChat`).
 
+- **hotkeys-follow-the-config-file**: the hotkeys, run by `auto-hotkey`
+  through the same shortcut controllers as the keyboard (along the focus, the
+  capturing ones first): the next and previous chat and the chats by number,
+  Up in the empty composer edits the last own message (`getMarkdownText`),
+  Ctrl+Up/Down choose the message to reply to, Ctrl+B puts the marks of bold
+  text, Shift+Tab focuses the newest message, R replies to it and Escape goes
+  back (the `focus`, `action-bar` and `composer-text` lines of `auto-state`).
+  Then `hotkeys.toml` is written: its key replaces the default at once, and a
+  wrong entry is shown in a toast.
 - **mcp-server-with-and-without-the-window**: the MCP server (`src/mcp`)
   through `paper-plane --mcp`, with settings in a key file shared with the
   bridge and a short runtime directory of its own. Next to the open window: a

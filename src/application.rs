@@ -267,6 +267,17 @@ impl Application {
         // are not reported to TDLib and stay unread.
         self.add_action(&gio::Settings::new(config::APP_ID).create_action("ghost-mode"));
 
+        // Shortcuts: the dialog shows the keys of `hotkeys.toml`.
+        let action_shortcuts = gio::SimpleAction::new("shortcuts", None);
+        action_shortcuts.connect_activate(clone!(
+            #[weak(rename_to = app)]
+            self,
+            move |_, _| {
+                crate::hotkeys::shortcuts_dialog().present(Some(&app.main_window()));
+            }
+        ));
+        self.add_action(&action_shortcuts);
+
         // Select chat
         let action_select_chat =
             gio::SimpleAction::new("select-chat", Some(glib::VariantTy::new("(ix)").unwrap()));
@@ -327,9 +338,24 @@ impl Application {
         self.add_action(&action_new_login_test_server);
     }
 
-    // Sets up keyboard shortcuts
+    /// Sets up the keyboard shortcuts of `hotkeys.toml`; a file changed with
+    /// mistakes is reported in the main window.
     fn setup_accels(&self) {
-        self.set_accels_for_action("app.quit", &["<primary>q"]);
+        crate::hotkeys::init(
+            self,
+            clone!(
+                #[weak(rename_to = app)]
+                self,
+                move |message| {
+                    if let Some(window) = app.imp().window.get().and_then(|w| w.upgrade()) {
+                        let toast = adw::Toast::new(&message);
+                        toast.set_use_markup(false);
+                        toast.set_timeout(10);
+                        window.add_toast(toast);
+                    }
+                }
+            ),
+        );
     }
 
     fn load_color_scheme(&self) {

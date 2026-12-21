@@ -132,6 +132,23 @@ also on a phone; a contact without a chat gets its private chat created:
 `e2e:contacts-open-the-chosen-chat`, and the `contacts-open` mutation in
 tests/mutations.py.
 
+Hotkeys for the main actions (feature/keyboard-hotkeys), changed in
+`hotkeys.toml` of the configuration directory, which is read again when it is
+saved, and shown in the shortcuts dialog as they are in force: reading the
+file `unit:hotkeys::tests::the_file_replaces_the_defaults_of_its_entries`,
+`unit:hotkeys::tests::wrong_entries_are_warned_about_and_keep_their_defaults`,
+`unit:hotkeys::tests::defaults_do_not_clash_within_a_group`; the controllers
+and the dialog following the file `gtk:hotkeys: the controllers and the dialog
+follow the bindings`; the chat list, the composer, the focused message and a
+changed file in the running application `e2e:hotkeys-follow-the-config-file`
+(through `auto-hotkey`, which runs a key through the same controllers, as
+there is no keyboard to type with); the moves in the chat list
+`unit:ui::session::sidebar::chat_list::tests::next_position_skips_unwanted_items`;
+and the `hotkeys` mutations in tests/mutations.py. The keys themselves (the
+order of the controllers and the text views, Shift+Tab) were checked with
+xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
+which the fake does not have.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
