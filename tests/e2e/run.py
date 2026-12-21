@@ -85,11 +85,18 @@ class App:
                 "RUST_LOG": env.get("RUST_LOG", "warn"),
             }
         )
-        # A Devel build installed into a prefix finds
-        # its compiled schema there.
-        schemas = pathlib.Path(args.app).resolve().parent.parent / "share/glib-2.0/schemas"
-        if (schemas / "gschemas.compiled").exists():
-            env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+        # A Devel build installed into a prefix finds its compiled schema
+        # there. The gsettings tool of the tests needs it too: Nix moves it
+        # to share/gsettings-schemas/<name>/ and only the wrapper of the
+        # app knows the way.
+        prefix = pathlib.Path(args.app).resolve().parent.parent
+        for schemas in [
+            prefix / "share/glib-2.0/schemas",
+            *sorted(prefix.glob("share/gsettings-schemas/*/glib-2.0/schemas")),
+        ]:
+            if (schemas / "gschemas.compiled").exists():
+                env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+                break
         self.env = env
         self.stderr_path = self.root / "app.log"
         self.stderr = open(self.stderr_path, "w")

@@ -899,8 +899,12 @@ async fn list_topics(ctx: &Ctx, args: &Value) -> Result<Value, String> {
     let enums::ForumTopics::ForumTopics(topics) = functions::get_forum_topics(
         chat_id,
         query,
+        // All topics, whatever their icon, open or closed.
+        #[cfg(tdlib_1_8_71)]
         0,
+        #[cfg(tdlib_1_8_71)]
         false,
+        #[cfg(tdlib_1_8_71)]
         false,
         0,
         0,
