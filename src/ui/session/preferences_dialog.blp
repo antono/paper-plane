@@ -164,6 +164,37 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
+      title: _("MCP Server");
+      description: _("Lets programs on this computer, such as AI assistants, use this Telegram account through the Model Context Protocol. Only the clients added below can connect, through a local socket, and secret chats are never available. What a client reads goes to that program and to the services it uses. With writing allowed, a client can send, edit and delete your messages without asking, and messages of other people may try to trick an assistant into doing so.");
+
+      Adw.ComboRow mcp_mode_row {
+        title: _("Access");
+
+        model: StringList {
+          strings [
+            _("Off"),
+            _("Read"),
+            _("Read and Write"),
+          ]
+        };
+      }
+    }
+
+    Adw.PreferencesGroup mcp_clients_group {
+      title: _("MCP Clients");
+      description: _("Each client gets a token of its own. Removing a client disconnects it.");
+
+      header-suffix: Button {
+        icon-name: "list-add-symbolic";
+        tooltip-text: _("Add Client");
+        action-name: "preferences.add-mcp-client";
+        valign: center;
+
+        styles ["flat"]
+      };
+    }
+
+    Adw.PreferencesGroup {
       title: _("Storage");
 
       Adw.ActionRow {

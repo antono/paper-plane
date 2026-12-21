@@ -107,6 +107,26 @@ nix build .#packages.aarch64-linux.paper-plane-quick
 ```
 `nix develop` opens a shell with everything the Meson build needs.
 
+## MCP Server (AI Assistants)
+
+Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** (find chats, groups, supergroups and channels, read and search messages, also those of one person) or to **Read and Write** (also send and reply, edit and delete your own messages, and press the buttons of bots).
+
+Then add a client with the + button of MCP Clients: Paper Plane shows its configuration once, with a token of its own, for example:
+```json
+{
+  "mcpServers": {
+    "paper-plane": {
+      "command": "paper-plane",
+      "args": ["--mcp"],
+      "env": { "PAPER_PLANE_MCP_TOKEN": "ppmcp_…" }
+    }
+  }
+}
+```
+`paper-plane --mcp` connects the client to the running Paper Plane, with its window open or in the background, or starts Paper Plane without a window; started that way, it quits a minute after the last client leaves unless its window was opened.
+
+Security: the server listens only on a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600, in a directory of mode 0700), never on a network port. It accepts connections of the same user only, and only with the token of a client added in the preferences; the tokens are stored as SHA-256 hashes, and removing a client disconnects it. Secret chats are never available, and the content of messages that a chat protects from copying is withheld. With writing allowed, a client acts without asking, and messages of other people may try to trick an assistant into acting: allow writing only to clients you trust.
+
 ## Telegram API Credentials
 
 Telegram requires custom clients to set some credentials for using their API. Paper Plane doesn't provide official API credentials, so the packagers are expected to set their own credentials for distributing the app, obtainable at https://my.telegram.org/. However, Paper Plane includes the Telegram's test credentials by default, which are very limited, but usable (especially for development). However, it's known that Telegram sometimes decides to ban accounts that use such credentials (especially newer accounts). For that reason, it's suggested to use your own API credentials, which can be set by using meson options (see the `Build Instructions` section below).

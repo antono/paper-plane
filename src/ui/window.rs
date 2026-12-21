@@ -90,14 +90,21 @@ mod imp {
             // If 'Run in Background' is enabled, keep the app alive in the
             // background by hiding the window instead of closing it, so that
             // notifications can still be received.
-            if self.settings.boolean("run-in-background") {
+            // MCP clients keep using the account while connected; the
+            // application quits after the last one leaves.
+            let keep_for_mcp = crate::mcp::connection_count() > 0;
+            if self.settings.boolean("run-in-background") || keep_for_mcp {
                 let app = self
                     .obj()
                     .application()
                     .unwrap()
                     .downcast::<Application>()
                     .unwrap();
-                app.enter_background();
+                if self.settings.boolean("run-in-background") {
+                    app.enter_background();
+                } else {
+                    app.keep_for_mcp();
+                }
 
                 self.obj().set_visible(false);
 
