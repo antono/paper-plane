@@ -43,6 +43,46 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-21">
+      <description translate="no">
+        <p>Paper Plane 0.3.0 splits forums into topics, opens Mini Apps and the keyboards of bots, keeps deleted and edited messages, saves media to disk, and makes chats easier to open and scroll on a phone.</p>
+        <ul>
+          <li>New: Save photos, videos, GIFs and files to disk.</li>
+          <li>New: Add an optional MCP server for AI assistants.</li>
+          <li>New: Mark mentioned topics and show their custom emoji icons.</li>
+          <li>New: Show rich messages with their formatting.</li>
+          <li>New: Create groups and channels.</li>
+          <li>New: Show when messages are auto-deleted above the composer.</li>
+          <li>New: Open the links of Telegram in the application, add Mini Apps to the applications.</li>
+          <li>New: Move a Mini App from its dialog to a window of its own.</li>
+          <li>New: Show the other topics beside an open topic.</li>
+          <li>New: Open Mini Apps and show the menu and commands of bots.</li>
+          <li>New: Keep deleted messages and the history of edits.</li>
+          <li>New: Split forum supergroups into topics.</li>
+          <li>New: Show one notification per chat with buttons.</li>
+          <li>New: Show the inline and reply keyboards of bots.</li>
+          <li>Fixed: Open the chosen chat, also on a phone.</li>
+          <li>Fixed: Open the found chat with a tap on its result.</li>
+          <li>Fixed: Scroll by touch without the jumps of GtkScrolledWindow.</li>
+          <li>Fixed: Mark the topic of an unread mention.</li>
+          <li>Fixed: Stop the jumps when scrolling up on a touchscreen.</li>
+          <li>Fixed: Build again against TDLib 1.8.69.</li>
+          <li>Fixed: Preview GIFs by the first frame of their thumbnail.</li>
+          <li>Fixed: Show a playing GIF above its preview.</li>
+          <li>Fixed: Focus the composer, grow it evenly, long press menu.</li>
+          <li>Fixed: Keep the scroll-down button mid chat, stop its flash on open.</li>
+          <li>Fixed: Play GIFs of scrolled chats, test them end to end.</li>
+          <li>Fixed: Send each notification once, after its avatar.</li>
+          <li>Fixed: Keep playing animations on click.</li>
+          <li>Fixed: List the files of links and Mini Apps for translation.</li>
+          <li>Fixed: Close a chat without a warning of GTK.</li>
+          <li>Fixed: Read the messages viewed in a topic, own data for Devel builds.</li>
+          <li>Fixed: Open the edit history on a click without crashing.</li>
+          <li>Fixed: Scroll down to the newest message, add a mention button.</li>
+          <li>Fixed: Swipe through the media, hide the arrows while swiping.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-29">
       <description translate="no">
         <p>Paper Plane 0.1.1 brings together the work of the forks of Paper Plane, with many new features and fixes, and changes how it is built.</p>
