@@ -17,7 +17,9 @@ import argparse
 import json
 import os
 import pathlib
+import hashlib
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -1770,6 +1772,311 @@ def test_auto_delete_notice_above_the_composer(app):
     assert "auto-delete-notice" not in state, state["auto-delete-notice"]
 
 
+# --- the MCP server --------------------------------------------------------
+
+MCP_TOKEN = "ppmcp_" + "0" * 61 + "137"
+
+
+class McpClient:
+    """An MCP client: `paper-plane --mcp` with the token, spoken to over its
+    stdio, as an AI assistant does."""
+
+    def __init__(self, app, token=MCP_TOKEN, env=None):
+        environment = dict(app.env, PAPER_PLANE_MCP_TOKEN=token, **(env or {}))
+        self.process = subprocess.Popen(
+            [app.args.app, "--mcp"], env=environment,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.buffer = b""
+        self.next_id = 1
+        self.notifications = []
+
+    def send(self, message):
+        self.process.stdin.write((json.dumps(message) + "\n").encode())
+        self.process.stdin.flush()
+
+    def read_message(self, timeout):
+        """The next message, or None at the end of the output."""
+        deadline = time.monotonic() + timeout
+        selector = selectors.DefaultSelector()
+        selector.register(self.process.stdout, selectors.EVENT_READ)
+        while b"\n" not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Failure("timed out waiting for the MCP server")
+            if selector.select(left):
+                chunk = os.read(self.process.stdout.fileno(), 65536)
+                if not chunk:
+                    return None
+                self.buffer += chunk
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        return json.loads(line)
+
+    def request(self, method, params=None, timeout=60):
+        id_ = self.next_id
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": id_, "method": method, "params": params or {}})
+        while True:
+            message = self.read_message(timeout)
+            if message is None:
+                stderr = self.process.stderr.read().decode(errors="replace")
+                raise Failure(f"the MCP bridge closed the connection: {stderr.strip()}")
+            if message.get("id") == id_:
+                return message
+            self.notifications.append(message)
+
+    def initialize(self):
+        response = self.request("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "e2e", "version": "1"},
+        })
+        assert "result" in response, response
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return response["result"]
+
+    def call(self, name, arguments=None, error=False):
+        """The structured result of a tool, or its error text with error."""
+        result = self.request("tools/call", {"name": name, "arguments": arguments or {}})["result"]
+        if error:
+            assert result.get("isError"), f"{name} did not fail: {result}"
+            return result["content"][0]["text"]
+        assert not result.get("isError"), f"{name} failed: {result['content'][0]['text']}"
+        return result["structuredContent"]
+
+    def wait_for_end(self, timeout=10):
+        """Waits until the server closes the connection."""
+        while self.read_message(timeout) is not None:
+            pass
+        self.process.wait(timeout)
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                raise Failure("the MCP bridge did not exit with its client")
+
+
+class Pid:
+    """A process the test did not start, for App: the application that the
+    MCP bridge started without a window."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.returncode = None
+
+    def poll(self):
+        if self.returncode is None and not pathlib.Path(f"/proc/{self.pid}").exists():
+            self.returncode = 0
+        return self.returncode
+
+    def wait(self, timeout=None):
+        deadline = time.monotonic() + (timeout or 3600)
+        while self.poll() is None:
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(f"pid {self.pid}", timeout)
+            time.sleep(0.1)
+        return self.returncode
+
+    def kill(self):
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def send_signal(self, signum):
+        os.kill(self.pid, signum)
+
+
+def bus_pid():
+    """The process that owns the name of the application on the bus."""
+    result = subprocess.run(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+         "--object-path", "/org/freedesktop/DBus",
+         "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", APP_ID],
+        capture_output=True, text=True,
+    )
+    match = re.search(r"uint32 (\d+)", result.stdout)
+    return int(match.group(1)) if match else None
+
+
+def gsettings_set(app, key, value):
+    subprocess.run(["gsettings", "set", APP_ID, key, value], env=app.env, check=True)
+
+
+def test_mcp_server_with_and_without_the_window(app):
+    """The MCP server, with Paper Plane open, and started by the bridge
+    without a window; tokens, the two modes, own messages only."""
+    # Settings shared with the bridge, a process of its own: a key file
+    # instead of the memory backend, with the server on and one client.
+    app.process.kill()
+    app.process.wait()
+    app.env["GSETTINGS_BACKEND"] = "keyfile"
+    # A runtime directory of its own, so the socket is not the one of a
+    # Paper Plane running on the desktop.
+    # Short, since a Unix socket path has at most 107 bytes, and apart from
+    # the profile, whose copy cannot hold a socket.
+    runtime = pathlib.Path(tempfile.mkdtemp(prefix="pp-rt-", dir="/tmp"))
+    app.env["XDG_RUNTIME_DIR"] = str(runtime)
+    try:
+        mcp_server_with_and_without_the_window(app, runtime)
+    finally:
+        if app.process.poll() is None:
+            app.process.kill()
+            app.process.wait()
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
+def mcp_server_with_and_without_the_window(app, runtime):
+    keyfile = app.root / "config" / "glib-2.0" / "settings" / "keyfile"
+    keyfile.parent.mkdir(parents=True, exist_ok=True)
+    token_hash = hashlib.sha256(MCP_TOKEN.encode()).hexdigest()
+    clients = f"[('e2e', '{token_hash}', int64 137)]"
+    keyfile.write_text(
+        f"[app/drey/paper-plane]\nmcp-mode='read-write'\nmcp-clients={clients}\n"
+    )
+    app.restart(app.env["FAKE_TDJSON_SCENARIO"])
+    app.wait_until_logged_in()
+    assert app.state()["window"][0] == "true"
+
+    socket = runtime / "paper-plane" / f"mcp-{APP_ID}.sock"
+    app.wait_for("the socket", socket.exists)
+    assert socket.stat().st_mode & 0o777 == 0o600, oct(socket.stat().st_mode)
+    assert socket.parent.stat().st_mode & 0o777 == 0o700, oct(socket.parent.stat().st_mode)
+
+    # An unknown token is refused, and the client is told why.
+    stranger = McpClient(app, token="ppmcp_" + "1" * 64)
+    response = stranger.request("initialize", {"protocolVersion": "2025-06-18"})
+    assert "unknown token" in response["error"]["message"], response
+    stranger.close()
+
+    # Next to the open window.
+    mcp = McpClient(app)
+    info = mcp.initialize()
+    assert info["serverInfo"]["name"] == "paper-plane", info
+    tools = {t["name"] for t in mcp.request("tools/list")["result"]["tools"]}
+    assert {"find_chats", "read_messages", "search_messages", "send_message",
+            "edit_message", "delete_messages", "press_button"} <= tools, tools
+
+    chats = mcp.call("list_chats")["chats"]
+    assert [c["id"] for c in chats] == [1001, 1002], chats
+    found = mcp.call("find_chats", {"query": "alice", "include_public": False})["chats"]
+    assert [c["id"] for c in found] == [1001], found
+
+    messages = mcp.call("read_messages", {"chat_id": 1001})["messages"]
+    assert [m["id"] for m in messages] == [3, 2, 1], messages
+    assert messages[0]["text"] == "Did the end-to-end test pass?", messages[0]
+    older = mcp.call("read_messages", {"chat_id": 1001, "from_message_id": 3})["messages"]
+    assert [m["id"] for m in older] == [2, 1], older
+    # The messages of one person only.
+    alices = mcp.call("search_messages", {"chat_id": 1001, "sender": 1001})["messages"]
+    assert [m["id"] for m in alices] == [3, 1], alices
+    assert all(m["sender"]["id"] == 1001 for m in alices), alices
+
+    # A reply, which the open window shows.
+    sent = mcp.call("send_message", {
+        "chat_id": 1001, "text": "Hi from MCP", "reply_to_message_id": 3,
+    })["message"]
+    assert sent["reply_to_message_id"] == 3 and not sent.get("sending"), sent
+    request = app.requests("sendMessage")[-1]["request"]
+    assert request["reply_to"]["message_id"] == 3, request
+    app.open_chat(1001)
+    app.wait_for(
+        "the message of MCP in the window",
+        lambda: any(text == "Hi from MCP" for _, text in app.state()["messages"]),
+    )
+
+    edited = mcp.call("edit_message", {
+        "chat_id": 1001, "message_id": sent["id"], "text": "Edited by MCP",
+    })["message"]
+    assert edited["text"] == "Edited by MCP", edited
+    # A message of somebody else is not touched, nor the own one with it.
+    error = mcp.call("edit_message", {"chat_id": 1001, "message_id": 3, "text": "x"}, error=True)
+    assert "not a message of the user" in error, error
+    error = mcp.call(
+        "delete_messages", {"chat_id": 1001, "message_ids": [3, sent["id"]]}, error=True
+    )
+    assert "Nothing was deleted" in error, error
+    assert not app.requests("deleteMessages"), "a refused deletion reached TDLib"
+    deleted = mcp.call("delete_messages", {"chat_id": 1001, "message_ids": [sent["id"]]})
+    assert deleted["deleted"] == [sent["id"]], deleted
+    assert app.requests("deleteMessages")[-1]["request"]["revoke"] is True
+
+    # Reading only: the client is told the tools changed, writing is refused.
+    gsettings_set(app, "mcp-mode", "read")
+    app.wait_for(
+        "the changed tools",
+        lambda: mcp.request("ping")
+        and any(n.get("method") == "notifications/tools/list_changed" for n in mcp.notifications),
+    )
+    tools = {t["name"] for t in mcp.request("tools/list")["result"]["tools"]}
+    assert "send_message" not in tools and "read_messages" in tools, tools
+    error = mcp.call("send_message", {"chat_id": 1001, "text": "no"}, error=True)
+    assert "only to read" in error, error
+
+    # Removing the client disconnects it.
+    gsettings_set(app, "mcp-clients", "@a(ssx) []")
+    mcp.wait_for_end()
+    gsettings_set(app, "mcp-clients", clients)
+    gsettings_set(app, "mcp-mode", "read-write")
+    app.quit()
+
+    # Without Paper Plane: the bridge starts it without a window.
+    quick_quit = {"PAPER_PLANE_MCP_IDLE_QUIT": "3"}
+    app.env.update(quick_quit)
+    mcp = McpClient(app)
+    mcp.initialize()
+    assert [c["id"] for c in mcp.call("list_chats")["chats"]] == [1001, 1002]
+    pid = bus_pid()
+    assert pid, "the application started by the bridge is not on the bus"
+    app.process = Pid(pid)
+    assert app.state()["window"][0] == "false", "the application started with a window"
+
+    # Opening Paper Plane shows the window of that process; MCP goes on.
+    result = subprocess.run(
+        [app.args.app], env=app.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    app.wait_for("the window", lambda: app.state()["window"][0] == "true")
+    assert bus_pid() == pid
+    assert mcp.call("read_messages", {"chat_id": 1002})["messages"][0]["text"] == "Bob says hello"
+    # With its window opened, it stays after the client leaves.
+    mcp.close()
+    time.sleep(5)
+    app.assert_alive()
+
+    # Closing the window while a client is connected keeps it for the client,
+    # even without run-in-background; it quits after the client leaves.
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.action("auto-set-boolean", "('run-in-background', false)")
+    app.action("auto-close-window")
+    app.wait_for("the hidden window", lambda: app.state()["window"][0] == "false")
+    assert mcp.call("get_chat", {"chat_id": 1001})["id"] == 1001
+    mcp.close()
+    app.process.wait(timeout=20)
+
+    # Started for a client, it quits after the client leaves.
+    gsettings_set(app, "run-in-background", "true")
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.process = Pid(bus_pid())
+    mcp.call("list_chats")
+    mcp.close()
+    app.process.wait(timeout=20)
+
+    # Turned off, the bridge does not start it, and says why.
+    gsettings_set(app, "mcp-mode", "off")
+    mcp = McpClient(app)
+    response = mcp.request("initialize", {"protocolVersion": "2025-06-18"})
+    assert "turned off" in response["error"]["message"], response
+    mcp.close()
+    assert bus_pid() is None, "the bridge started the application although MCP is off"
+
+
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
@@ -1808,6 +2115,7 @@ TESTS = [
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
+    ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
 ]
 
 

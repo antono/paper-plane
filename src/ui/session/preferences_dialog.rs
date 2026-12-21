@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use adw::prelude::*;
@@ -16,6 +17,9 @@ use crate::utils;
 /// The values of the `forum-topics-position` setting, in the order of the
 /// preferences row.
 const FORUM_TOPICS_POSITIONS: [&str; 4] = ["auto", "left", "top", "hidden"];
+
+/// The values of the `mcp-mode` setting, in the order of the preferences row.
+const MCP_MODES: [&str; 3] = ["off", "read", "read-write"];
 
 /// The number of bytes in a megabyte.
 const MIB: u64 = 1024 * 1024;
@@ -55,6 +59,13 @@ mod imp {
         pub(super) archive_retention_spin: TemplateChild<adw::SpinRow>,
         #[template_child]
         pub(super) archive_size_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) mcp_mode_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
+        pub(super) mcp_clients_group: TemplateChild<adw::PreferencesGroup>,
+        pub(super) mcp_client_rows: RefCell<Vec<gtk::Widget>>,
+        /// Kept for its handler of the changes of the clients.
+        pub(super) mcp_settings: OnceCell<gio::Settings>,
     }
 
     #[glib::object_subclass]
@@ -71,6 +82,13 @@ mod imp {
                 None,
                 |widget, _, _| async move {
                     widget.clear_cache().await;
+                },
+            );
+            klass.install_action_async(
+                "preferences.add-mcp-client",
+                None,
+                |widget, _, _| async move {
+                    widget.add_mcp_client().await;
                 },
             );
             klass.install_action_async(
@@ -131,6 +149,7 @@ mod imp {
             }
 
             obj.setup_bindings();
+            obj.setup_mcp();
 
             utils::spawn(clone!(
                 #[weak]
@@ -475,6 +494,195 @@ impl PreferencesDialog {
         archive.clear().await;
         self.calculate_archive_size().await;
         self.add_toast(adw::Toast::new(&gettext("Kept messages removed")));
+    }
+
+    fn setup_mcp(&self) {
+        let imp = self.imp();
+        let settings = gio::Settings::new(config::APP_ID);
+        settings
+            .bind("mcp-mode", &*imp.mcp_mode_row, "selected")
+            .mapping(|variant, _| {
+                let value = variant.get::<String>()?;
+                let index = MCP_MODES.iter().position(|m| *m == value).unwrap_or(0);
+                Some((index as u32).to_value())
+            })
+            .set_mapping(|value, _| {
+                let index = value.get::<u32>().ok()? as usize;
+                MCP_MODES.get(index).map(|mode| mode.to_variant())
+            })
+            .build();
+
+        settings.connect_changed(
+            Some("mcp-clients"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| obj.update_mcp_clients()
+            ),
+        );
+        let _ = imp.mcp_settings.set(settings);
+
+        let weak = self.downgrade();
+        crate::mcp::connect_connections_changed(move || match weak.upgrade() {
+            Some(obj) => {
+                obj.update_mcp_clients();
+                true
+            }
+            None => false,
+        });
+        self.update_mcp_clients();
+    }
+
+    /// One row for each client: its name, since when it is allowed, whether
+    /// it is connected, and a button to remove it.
+    fn update_mcp_clients(&self) {
+        let imp = self.imp();
+        for row in imp.mcp_client_rows.take() {
+            imp.mcp_clients_group.remove(&row);
+        }
+
+        let settings = gio::Settings::new(config::APP_ID);
+        let connected = crate::mcp::connected_clients();
+        let clients = crate::mcp::clients(&settings);
+        let mut rows = Vec::new();
+        if clients.is_empty() {
+            let row = adw::ActionRow::builder()
+                .title(gettext("No clients"))
+                .build();
+            row.add_css_class("dim-label");
+            rows.push(row.upcast());
+        }
+        for client in clients {
+            let added = glib::DateTime::from_unix_local(client.created)
+                .ok()
+                .and_then(|date| date.format("%x").ok())
+                .map(String::from)
+                .unwrap_or_default();
+            let mut subtitle = utils::freplace(gettext("Added {date}"), &[("date", &added)]);
+            if connected.contains(&client.token_hash) {
+                subtitle = format!("{} · {subtitle}", gettext("Connected"));
+            }
+            let row = adw::ActionRow::builder()
+                .title(&client.name)
+                .subtitle(subtitle)
+                .use_markup(false)
+                .build();
+            let remove = gtk::Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text(gettext("Remove Client"))
+                .valign(gtk::Align::Center)
+                .build();
+            remove.add_css_class("flat");
+            remove.connect_clicked(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_| {
+                    let client = client.clone();
+                    utils::spawn(async move { obj.remove_mcp_client(&client).await });
+                }
+            ));
+            row.add_suffix(&remove);
+            rows.push(row.upcast());
+        }
+        for row in &rows {
+            imp.mcp_clients_group.add(row);
+        }
+        imp.mcp_client_rows.replace(rows);
+    }
+
+    async fn add_mcp_client(&self) {
+        let entry = gtk::Entry::builder()
+            .placeholder_text(gettext("For example, Claude Code"))
+            .activates_default(true)
+            .build();
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("Add MCP Client"))
+            .body(gettext(
+                "The client gets a token that lets it use this Telegram account as allowed in Access.",
+            ))
+            .extra_child(&entry)
+            .build();
+        dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("add", &gettext("_Add"))]);
+        dialog.set_default_response(Some("add"));
+        dialog.set_close_response("cancel");
+        dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+        dialog.set_response_enabled("add", false);
+        entry.connect_changed(clone!(
+            #[weak]
+            dialog,
+            move |entry| dialog.set_response_enabled("add", !entry.text().trim().is_empty())
+        ));
+
+        if dialog.choose_future(Some(self)).await != "add" {
+            return;
+        }
+        let name = entry.text().trim().to_owned();
+        let settings = gio::Settings::new(config::APP_ID);
+        let token = match crate::mcp::add_client(&settings, &name) {
+            Ok(token) => token,
+            Err(e) => {
+                log::warn!("Could not make an MCP token: {e}");
+                self.add_toast(adw::Toast::new(&gettext("Could not add the client")));
+                return;
+            }
+        };
+        self.show_mcp_token(&name, &token).await;
+    }
+
+    /// Shows the configuration of a new client once: the token is not kept.
+    async fn show_mcp_token(&self, name: &str, token: &str) {
+        let snippet = crate::mcp::client_config_snippet(token);
+        let view = gtk::TextView::builder()
+            .editable(false)
+            .monospace(true)
+            .wrap_mode(gtk::WrapMode::Char)
+            .top_margin(8)
+            .bottom_margin(8)
+            .left_margin(8)
+            .right_margin(8)
+            .build();
+        view.buffer().set_text(&snippet);
+        view.add_css_class("card");
+        let dialog = adw::AlertDialog::builder()
+            .heading(utils::freplace(gettext("{name} Added"), &[("name", name)]))
+            .body(gettext(
+                "Put this into the MCP configuration of the client. Copy it now: the token is not shown again. Anyone with the token can use the account as allowed in Access.",
+            ))
+            .extra_child(&view)
+            .build();
+        dialog.add_responses(&[
+            ("close", &gettext("_Close")),
+            ("copy", &gettext("C_opy and Close")),
+        ]);
+        dialog.set_default_response(Some("copy"));
+        dialog.set_close_response("close");
+        dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
+
+        if dialog.choose_future(Some(self)).await == "copy" {
+            self.clipboard().set_text(&snippet);
+            self.add_toast(adw::Toast::new(&gettext("Configuration copied")));
+        }
+    }
+
+    async fn remove_mcp_client(&self, client: &crate::mcp::Client) {
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("Remove Client?"))
+            .body(utils::freplace(
+                gettext("{name} will be disconnected and its token will no longer work."),
+                &[("name", &client.name)],
+            ))
+            .build();
+        dialog.add_responses(&[
+            ("cancel", &gettext("_Cancel")),
+            ("remove", &gettext("_Remove")),
+        ]);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        if dialog.choose_future(Some(self)).await != "remove" {
+            return;
+        }
+        crate::mcp::remove_client(&gio::Settings::new(config::APP_ID), &client.token_hash);
     }
 
     pub(crate) fn session(&self) -> &ui::Session {

@@ -840,6 +840,9 @@ impl Engine {
                 // Like TDLib, a query is looked for in the content (text,
                 // captions, file names), here in its JSON.
                 let query = request["query"].as_str().unwrap_or_default().to_lowercase();
+                // Only the messages of one sender, if given.
+                let sender = &request["sender_id"];
+                let sender_id = sender["user_id"].as_i64().or(sender["chat_id"].as_i64());
                 let matching: Vec<types::Message> = self
                     .messages
                     .get(&chat_id)
@@ -849,6 +852,12 @@ impl Engine {
                             .rev()
                             .filter(|m| from == 0 || m.id <= from)
                             .filter(|m| scenario::matches_search_filter(m, filter))
+                            .filter(|m| {
+                                sender_id.is_none_or(|id| match &m.sender_id {
+                                    enums::MessageSender::User(u) => u.user_id == id,
+                                    enums::MessageSender::Chat(c) => c.chat_id == id,
+                                })
+                            })
                             .filter(|m| {
                                 query.is_empty()
                                     || serde_json::to_string(&m.content)
@@ -1097,6 +1106,42 @@ impl Engine {
                     extra,
                 );
             }
+            // The chats of the scenario, for the MCP server, which asks
+            // TDLib instead of the chat list of the application.
+            "getChat" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                match self.scenario.chats.iter().find(|c| c.with.id == chat_id).cloned() {
+                    Some(spec) => {
+                        let last_read = self.last_read.get(&chat_id).copied().unwrap_or(0);
+                        let mut chat = if spec.forum.is_some() {
+                            scenario::forum_chat(&spec, last_read)
+                        } else {
+                            scenario::private_chat(&spec, last_read)
+                        };
+                        chat.last_message =
+                            self.messages.get(&chat_id).and_then(|m| m.values().next_back().cloned());
+                        self.emit(client_id, enums::Chat::Chat(chat), extra);
+                    }
+                    None => self.error(client_id, extra, 400, "Chat not found"),
+                }
+            }
+            "getChats" => {
+                let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                let chat_ids: Vec<i64> = if request["chat_list"]["@type"] == "chatListMain" {
+                    self.scenario.chats.iter().map(|c| c.with.id).take(limit).collect()
+                } else {
+                    Vec::new()
+                };
+                self.emit(
+                    client_id,
+                    enums::Chats::Chats(types::Chats {
+                        total_count: chat_ids.len() as i32,
+                        chat_ids,
+                    }),
+                    extra,
+                );
+            }
+            "editMessageText" => self.edit_message_text(client_id, request, extra),
             "forwardMessages" => self.forward_messages(client_id, request, extra),
             "deleteMessages" => self.delete_messages(client_id, request, extra),
             "close" => {
@@ -1364,6 +1409,37 @@ impl Engine {
 
     /// Removes the messages. Deleting for everyone fails for the messages
     /// that the scenario lists as undeletable for all.
+    fn edit_message_text(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+        let id = request["message_id"].as_i64().unwrap_or_default();
+        let text = request["input_message_content"]["text"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let me = self.scenario.me.id;
+        let date = self.scenario.now + 2;
+        let Some(message) = self.messages.get_mut(&chat_id).and_then(|m| m.get_mut(&id)) else {
+            self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+            return;
+        };
+        if !message.is_outgoing {
+            self.error(client_id, extra, 400, "MESSAGE_AUTHOR_REQUIRED");
+            return;
+        }
+        message.content = scenario::text_message(chat_id, id, me, true, date, &text, None).content;
+        message.edit_date = date;
+        let edited = message.clone();
+        self.emit(client_id, enums::Message::Message(edited.clone()), extra);
+        self.update(
+            client_id,
+            enums::Update::MessageContent(types::UpdateMessageContent {
+                chat_id,
+                message_id: id,
+                new_content: edited.content,
+            }),
+        );
+    }
+
     fn delete_messages(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
         let chat_id = request["chat_id"].as_i64().unwrap_or_default();
         if !self.messages.contains_key(&chat_id) {

@@ -20,6 +20,9 @@ mod imp {
     pub(crate) struct Application {
         pub(super) window: OnceCell<glib::WeakRef<ui::Window>>,
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+        /// Whether it runs only for MCP clients: started without a window, or
+        /// its window closed while clients were connected.
+        pub(super) mcp_only: std::cell::Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -37,6 +40,15 @@ mod imp {
 
             let obj = self.obj();
             obj.ensure_main_window();
+            // Started by the bridge of an MCP client: no window. Activating
+            // the application again later shows it.
+            if crate::HEADLESS.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                log::info!("Started without a window for MCP clients");
+                obj.enter_background();
+                obj.imp().mcp_only.set(true);
+                crate::mcp::schedule_idle_quit();
+                return;
+            }
             obj.present_main_window();
         }
 
@@ -68,6 +80,7 @@ mod imp {
 
             obj.setup_gactions();
             obj.setup_automation();
+            crate::mcp::setup();
             obj.setup_accels();
             obj.load_color_scheme();
         }
@@ -131,6 +144,34 @@ impl Application {
         ));
     }
 
+    /// The view of the active session for an MCP client, waiting for it while
+    /// the application starts.
+    pub(crate) async fn mcp_session(&self) -> Option<ui::Session> {
+        self.ensure_main_window();
+        self.ready_session().await
+    }
+
+    /// Whether the application runs only for MCP clients, without a window.
+    pub(crate) fn is_mcp_only(&self) -> bool {
+        self.imp().mcp_only.get()
+    }
+
+    /// Keeps running without a window for the connected MCP clients, and
+    /// quits after the last one leaves.
+    pub(crate) fn keep_for_mcp(&self) {
+        self.enter_background();
+        self.imp().mcp_only.set(true);
+    }
+
+    /// Quits the application that ran only for MCP clients.
+    pub(crate) fn quit_mcp_only(&self) {
+        self.main_window()
+            .client_manager_view()
+            .client_manager()
+            .close_all();
+        self.quit();
+    }
+
     /// The view of the active session, waiting for it while the application
     /// starts. None when nobody is logged in.
     async fn ready_session(&self) -> Option<ui::Session> {
@@ -162,6 +203,7 @@ impl Application {
     /// running in the background.
     pub(crate) fn present_main_window(&self) {
         self.leave_background();
+        self.imp().mcp_only.set(false);
         log::debug!("Presenting main window");
 
         let window = self.main_window();

@@ -88,5 +88,20 @@
       <summary>Forum Topics Position</summary>
       <description>Where the other topics of a forum are shown while a topic is open: "auto" shows them on the left with their names when there is room, and as icons at the top otherwise.</description>
     </key>
+    <key name="mcp-mode" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="read"/>
+        <choice value="read-write"/>
+      </choices>
+      <default>'off'</default>
+      <summary>MCP Server</summary>
+      <description>Whether programs on this computer, such as AI assistants, can use the Telegram account through the Model Context Protocol: "off", "read" (find chats and read messages) or "read-write" (also send, edit and delete own messages and press bot buttons). Only clients with a token added in the preferences can connect.</description>
+    </key>
+    <key name="mcp-clients" type="a(ssx)">
+      <default>[]</default>
+      <summary>MCP Clients</summary>
+      <description>The clients allowed to connect to the MCP server: their name, the SHA-256 hash of their token and the time it was created. The tokens themselves are not stored.</description>
+    </key>
   </schema>
 </schemalist>

@@ -95,6 +95,19 @@ directory.
   description; each new chat is opened and listed (`getContacts`,
   `createNewBasicGroupChat`, `createNewSupergroupChat`).
 
+- **mcp-server-with-and-without-the-window**: the MCP server (`src/mcp`)
+  through `paper-plane --mcp`, with settings in a key file shared with the
+  bridge and a short runtime directory of its own. Next to the open window: a
+  wrong token is refused, chats are listed and found, the messages of one
+  person are searched, a reply sent through MCP shows in the window, own
+  messages are edited and deleted while those of others are refused (nothing
+  is deleted), the read mode announces the changed tools and refuses writing,
+  and removing the client disconnects it. Without Paper Plane: the bridge
+  starts it without a window, opening it shows the window of that process
+  while the session goes on, closing the window keeps it for a connected
+  client, and it quits after the last client leaves; turned off, the bridge
+  starts nothing and says why.
+
 ## Why a fake libtdjson (investigation, 2026-11)
 
 Options that were considered:
