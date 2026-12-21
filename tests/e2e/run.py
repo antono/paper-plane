@@ -128,6 +128,7 @@ class App:
             ],
             capture_output=True,
             text=True,
+            timeout=60,
         )
         if result.returncode != 0:
             raise Failure(f"activating {name} failed: {result.stderr.strip()}")
@@ -1963,11 +1964,25 @@ class McpClient:
         while True:
             message = self.read_message(timeout)
             if message is None:
-                stderr = self.process.stderr.read().decode(errors="replace")
+                stderr = self.read_stderr()
                 raise Failure(f"the MCP bridge closed the connection: {stderr.strip()}")
             if message.get("id") == id_:
                 return message
             self.notifications.append(message)
+
+    def read_stderr(self, timeout=5):
+        """What the bridge wrote to stderr so far. Not until its end: the
+        application started by the bridge inherits it and keeps it open."""
+        selector = selectors.DefaultSelector()
+        selector.register(self.process.stderr, selectors.EVENT_READ)
+        output = b""
+        deadline = time.monotonic() + timeout
+        while (left := deadline - time.monotonic()) > 0 and selector.select(min(left, 0.5)):
+            chunk = os.read(self.process.stderr.fileno(), 65536)
+            if not chunk:
+                break
+            output += chunk
+        return output.decode(errors="replace")
 
     def initialize(self):
         response = self.request("initialize", {
@@ -2041,14 +2056,16 @@ def bus_pid():
         ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
          "--object-path", "/org/freedesktop/DBus",
          "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", APP_ID],
-        capture_output=True, text=True,
+        capture_output=True, text=True, timeout=30,
     )
     match = re.search(r"uint32 (\d+)", result.stdout)
     return int(match.group(1)) if match else None
 
 
 def gsettings_set(app, key, value):
-    subprocess.run(["gsettings", "set", APP_ID, key, value], env=app.env, check=True)
+    subprocess.run(
+        ["gsettings", "set", APP_ID, key, value], env=app.env, check=True, timeout=30
+    )
 
 
 def test_mcp_server_with_and_without_the_window(app):
@@ -2376,6 +2393,20 @@ def linked_tdlib_version(app):
     return match.group(1) if match else None
 
 
+# The longest test takes about a minute on CI; E2E_TEST_TIMEOUT changes it.
+TEST_TIMEOUT = int(os.environ.get("E2E_TEST_TIMEOUT", "600"))
+
+
+class TestTimeout(BaseException):
+    """A test ran out of time. Not a Failure, nor an Exception, so that
+    wait_for and the tests, which catch those and try again, let it through."""
+
+
+def on_test_timeout(signum, frame):
+    raise TestTimeout(f"the test took longer than {TEST_TIMEOUT} s, in {frame.f_code.co_name} "
+                  f"({pathlib.Path(frame.f_code.co_filename).name}:{frame.f_lineno})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", required=True, help="the Devel paper-plane binary")
@@ -2394,12 +2425,19 @@ def main():
         print(f"=== {name}", flush=True)
         app = App(args, SCENARIOS / scenario, name)
         error = None
+        # A test that hangs (a read or a wait without a timeout) fails after
+        # TEST_TIMEOUT instead of holding the CI job until it is cancelled,
+        # which uploads no logs.
+        signal.signal(signal.SIGALRM, on_test_timeout)
+        signal.alarm(TEST_TIMEOUT)
         try:
             test(app)
-        except (Failure, AssertionError) as e:
+        except (Failure, AssertionError, TestTimeout) as e:
             error = e or "assertion failed"
         except Exception as e:  # noqa: BLE001 - a broken expectation fails the test
             error = f"{type(e).__name__}: {e}"
+        finally:
+            signal.alarm(0)
         diagnostics = app.diagnostics() if error else ""
         log = app.close(args.artifacts)
         panics = [l for l in log.splitlines() if "panicked" in l]

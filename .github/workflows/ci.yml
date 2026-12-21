@@ -159,6 +159,9 @@ jobs:
         # The scrolls of the chat history are logged: the scroll-down tests
         # fail now and then only here, and app.log of a failed test is in
         # the uploaded logs.
+        # Each test fails after 10 minutes (TEST_TIMEOUT); the whole run
+        # takes about 15.
+        timeout-minutes: 60
         env:
           RUST_LOG: warn,paper_plane::ui::session::content::chat_history=debug
         run: |
@@ -168,7 +171,7 @@ jobs:
               --fake-lib tests/e2e/fake-tdjson/target/debug/libtdjson.so \
               --artifacts "$PWD/_artifacts/e2e"
       - name: Upload the logs
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: logs-system
