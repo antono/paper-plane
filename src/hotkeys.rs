@@ -224,6 +224,13 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         NC_("shortcut window", "Accounts"),
         &["<Control><Shift>a"],
     ),
+    hotkey(
+        "app.ghost-mode",
+        G::App,
+        S::General,
+        NC_("shortcut window", "Ghost Mode (Read Without Receipts)"),
+        &[],
+    ),
     // Chat list
     hotkey(
         "session.begin-chats-search",

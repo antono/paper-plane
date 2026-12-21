@@ -698,6 +698,11 @@ impl Application {
             .map(|state| state.type_().name().to_owned())
             .unwrap_or_else(|| "none".to_owned());
         out.push_str(&format!("client-state\t{state}\n"));
+        let ghost_mode = self
+            .action_state("ghost-mode")
+            .and_then(|state| state.get::<bool>())
+            .unwrap_or_default();
+        out.push_str(&format!("ghost-mode\t{ghost_mode}\n"));
         if let Some(window) = self.auto_window() {
             // The focused widget: its type and those of its parents.
             let focus =
