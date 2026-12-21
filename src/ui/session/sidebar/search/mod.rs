@@ -38,6 +38,8 @@ mod imp {
         #[template_child]
         pub(super) stack: TemplateChild<gtk::Stack>,
         #[template_child]
+        pub(super) list_view: TemplateChild<gtk::ListView>,
+        #[template_child]
         pub(super) selection: TemplateChild<gtk::NoSelection>,
     }
 
@@ -176,6 +178,20 @@ impl Search {
                 }
             })
             .collect()
+    }
+
+    /// Activates the first result listed as `name` (see `result_names`), as
+    /// a click or a tap on its row does. Returns whether there was one.
+    pub(crate) fn activate_result(&self, name: &str) -> bool {
+        match self.result_names().iter().position(|n| n == name) {
+            Some(position) => {
+                self.imp()
+                    .list_view
+                    .emit_by_name::<()>("activate", &[&(position as u32)]);
+                true
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn set_session(&self, session: Option<&model::ClientStateSession>) {
@@ -371,30 +387,28 @@ impl Search {
     async fn list_activate(&self, position: u32) {
         let item = self.imp().selection.item(position).unwrap();
         let session = self.session().unwrap();
-        let sidebar = utils::ancestor::<_, ui::Sidebar>(self);
 
-        if let Some(chat) = item.downcast_ref::<model::Chat>() {
-            sidebar.set_selected_chat(Some(chat));
-
-            if let Err(e) =
-                tdlib::functions::add_recently_found_chat(chat.id(), session.client_().id()).await
-            {
-                log::warn!("Failed to add recently found chat: {:?}", e);
-            }
+        // A found user is listed instead of their private chat, whose id is
+        // the id of the user, when the session has no such chat yet.
+        let chat_id = if let Some(chat) = item.downcast_ref::<model::Chat>() {
+            chat.id()
         } else if let Some(user) = item.downcast_ref::<model::User>() {
-            // TODO
-            // session.select_chat(chat);
-
-            if let Err(e) =
-                tdlib::functions::add_recently_found_chat(user.id(), session.client_().id()).await
-            {
-                log::warn!("Failed to add recently found chat: {:?}", e);
-            }
+            user.id()
         } else {
-            log::warn!("Unexpected item type: {:?}", item);
-        }
+            // A section title.
+            return;
+        };
 
+        // Close the search, and open the chat as a tap on its row in the
+        // chat list does: on a phone, the chat is shown instead of the list.
         self.emit_by_name::<()>("close", &[]);
+        utils::ancestor::<_, ui::Session>(self).open_chat(chat_id);
+
+        if let Err(e) =
+            tdlib::functions::add_recently_found_chat(chat_id, session.client_().id()).await
+        {
+            log::warn!("Failed to add recently found chat: {:?}", e);
+        }
     }
 }
 

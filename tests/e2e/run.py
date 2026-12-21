@@ -1097,6 +1097,62 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     app.assert_all_requests_supported()
 
 
+def test_search_opens_the_found_chat(app):
+    """A chat found by the search opens with a click or a tap on it, and
+    the chat list highlights it once the search is closed.
+
+    On a phone, where the chat list and the chat are not side by side, the
+    tap used to only select the chat and go back to the chat list, without
+    showing the chat. A contact without a chat yet (a user in the results)
+    did nothing at all; now its private chat is created and opened."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+
+    def search_and_open(query, name, chat_id, phone):
+        app.action("auto-begin-search")
+        app.action("auto-search", f"'{query}'")
+        app.wait_for(
+            f"{name} in the results of {query!r}",
+            lambda: name in app.state().get("search-results", []),
+        )
+        app.action("auto-search-activate", f"'{name}'")
+        state = app.wait_for(
+            f"chat {chat_id} open",
+            lambda: (s := app.state()).get("open-chat", [""])[0] == str(chat_id) and s,
+        )
+        # The search is closed, the found chat is the selected one, and
+        # on a phone the chat is what is shown.
+        assert state.get("sidebar-page") == ["chats"], state
+        assert state.get("selected-chat") == [str(chat_id)], state
+        if phone:
+            assert state.get("split") == ["true", "true"], state
+        else:
+            assert state.get("split", [""])[0] == "false", state
+        return state
+
+    app.action("auto-window-size", "(360, 720)")
+    app.wait_for("the phone layout", lambda: app.state().get("split", [""])[0] == "true")
+    search_and_open("alice", "Alice Example", 1001, phone=True)
+    app.screenshot("search-opened-on-a-phone")
+    # The Saved Messages are found by their name too.
+    search_and_open("saved", "Test User", 137, phone=True)
+    # A contact without a chat: its private chat is created and opened.
+    search_and_open("dave", "Dave", 1004, phone=True)
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [1004]
+
+    # The window is widened once the chat has slid in: GTK warns about
+    # a transition of the split view that is cut short by a resize.
+    time.sleep(1)
+    app.action("auto-window-size", "(1280, 800)")
+    app.wait_for("the wide layout", lambda: app.state().get("split", [""])[0] == "false")
+    search_and_open("bob", "Bob Example", 1002, phone=False)
+
+    found = [r["request"]["chat_id"] for r in app.requests("addRecentlyFoundChat")]
+    assert found == [1001, 137, 1004, 1002], found
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_new_group_and_channel(app):
     """A group is created with the chosen contacts and a channel with its
     description, from the dialog of the main menu; each new chat is opened.
@@ -1795,6 +1851,7 @@ TESTS = [
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
     ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
     ("register-a-new-account", "registration.json", test_register_a_new_account),
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),

@@ -24,6 +24,11 @@ pub struct Scenario {
     /// list.
     #[serde(default)]
     pub public: Vec<Person>,
+    /// Contacts without a chat yet: their users are known from the start,
+    /// searchContacts finds them, and createPrivateChat creates their chat,
+    /// which is in no chat list.
+    #[serde(default)]
+    pub contacts: Vec<Person>,
     /// Requests (by `@type`) that fail with the given error.
     #[serde(default)]
     pub fail: std::collections::HashMap<String, Failure>,

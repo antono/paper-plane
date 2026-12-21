@@ -237,6 +237,14 @@ impl Sidebar {
         imp.navigation_view.push_by_tag("search");
     }
 
+    /// The tag of the page the sidebar shows: `chats`, `search`, ….
+    pub(crate) fn visible_page_tag(&self) -> Option<glib::GString> {
+        self.imp()
+            .navigation_view
+            .visible_page()
+            .and_then(|page| adw::prelude::NavigationPageExt::tag(&page))
+    }
+
     pub(crate) fn show_archived_chats(&self) {
         self.imp().navigation_view.push_by_tag("archived-chats");
     }

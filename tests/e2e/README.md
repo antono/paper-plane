@@ -89,6 +89,13 @@ directory.
   both. The fake keeps a `td.binlog` in the database directory, as TDLib
   does, so the restarted application finds the session again.
 
+- **search-opens-the-found-chat**: a chat found by the sidebar search
+  (a person's chat, the Saved Messages, a contact without a chat yet, whose
+  private chat is then created) opens with a tap on its result: the search
+  closes, the chat list selects the found chat, and on a phone (360×720) the
+  chat is shown instead of the chat list (`auto-begin-search`,
+  `auto-search-activate`, the `split`, `sidebar-page` and `selected-chat`
+  lines of `auto-state`).
 - **new-group-and-channel**: a group is created from the dialog of the main
   menu with two contacts, one of whom the privacy settings keep out (the
   scenario's `uninvitable`, named in a toast), and a channel with a

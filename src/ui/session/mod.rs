@@ -249,8 +249,20 @@ impl Session {
     }
 
     pub(crate) fn select_chat(&self, id: ChatId) {
+        self.select_chat_and_show(id, false);
+    }
+
+    /// Selects the chat `id` and shows it, also where the chat list and the
+    /// chat are not side by side (on a phone), as a tap on its row does.
+    pub(crate) fn open_chat(&self, id: ChatId) {
+        self.select_chat_and_show(id, true);
+    }
+
+    /// Selects the chat `id`, creating the private chat of the user `id` if
+    /// there is none yet, and shows it if `show`.
+    fn select_chat_and_show(&self, id: ChatId, show: bool) {
         match self.model().unwrap().try_chat(id) {
-            Some(chat) => self.imp().sidebar.set_selected_chat(Some(&chat)),
+            Some(chat) => self.set_selected_chat(&chat, show),
             None => utils::spawn(clone!(
                 #[weak(rename_to = obj)]
                 self,
@@ -262,14 +274,24 @@ impl Session {
                     )
                     .await
                     {
-                        Ok(tdlib::enums::Chat::Chat(data)) => obj
-                            .imp()
-                            .sidebar
-                            .set_selected_chat(obj.model().unwrap().try_chat(data.id).as_ref()),
+                        Ok(tdlib::enums::Chat::Chat(data)) => {
+                            match obj.model().unwrap().try_chat(data.id) {
+                                Some(chat) => obj.set_selected_chat(&chat, show),
+                                None => log::warn!("The private chat {} is not known", data.id),
+                            }
+                        }
                         Err(e) => log::warn!("Failed to create private chat: {:?}", e),
                     }
                 }
             )),
+        }
+    }
+
+    fn set_selected_chat(&self, chat: &model::Chat, show: bool) {
+        let imp = self.imp();
+        imp.sidebar.set_selected_chat(Some(chat));
+        if show {
+            imp.split_view.set_show_content(true);
         }
     }
 
