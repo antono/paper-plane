@@ -112,6 +112,13 @@ of the chat tell their topic; reading the mention unmarks the topic:
 `unit:model::forum_topic::tests::found_mentions_mark_topics_whose_count_lags`,
 and the `topic-mentions` mutations in tests/mutations.py.
 
+Opening a chat found by the search (fix/search-open-chat): a tap on a
+result closes the search, selects the found chat and shows it, also on a
+phone, where the chat list and the chat are not side by side; a contact
+without a chat gets its private chat created and opened:
+`e2e:search-opens-the-found-chat`, and the `search-open` mutations in
+tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
