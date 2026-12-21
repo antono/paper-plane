@@ -156,6 +156,11 @@ jobs:
         run: |
           TDLIB_RS_TL_FILE=tl/api_$(pkg-config --modversion tdjson).tl cargo build
       - name: End-to-end tests
+        # The scrolls of the chat history are logged: the scroll-down tests
+        # fail now and then only here, and app.log of a failed test is in
+        # the uploaded logs.
+        env:
+          RUST_LOG: warn,paper_plane::ui::session::content::chat_history=debug
         run: |
           GSETTINGS_SCHEMA_DIR=$PWD/_inst/share/glib-2.0/schemas \
             dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \

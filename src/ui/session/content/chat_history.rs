@@ -489,6 +489,13 @@ mod imp {
                                 if obj.imp().is_scroll_loading.replace(false) {
                                     obj.imp().is_loading_messages.set(false);
                                 }
+                                let adj = obj.imp().list_view.vadjustment().unwrap();
+                                log::debug!(
+                                    "Scroll-triggered load done (adj.value = {}, adj.upper = {}, adj.page_size = {})",
+                                    adj.value(),
+                                    adj.upper(),
+                                    adj.page_size(),
+                                );
                                 obj.update_sticky_after_loading();
 
                                 if let Err(model::ChatHistoryError::AlreadyLoading) = result {
@@ -509,6 +516,7 @@ mod imp {
                 obj,
                 move |_| {
                     if obj.sticky() || obj.imp().is_auto_scrolling.get() {
+                        log::debug!("Upper changed at the bottom, scrolling down");
                         obj.scroll_down();
                     }
                 }
@@ -1733,6 +1741,7 @@ impl ChatHistory {
             return;
         }
 
+        log::debug!("Sticky = {sticky}");
         self.imp().sticky.set(sticky);
         self.update_scroll_down_button();
         self.notify("sticky");
@@ -1778,13 +1787,19 @@ impl ChatHistory {
 
         imp.is_auto_scrolling.set(true);
 
+        let adj = imp.list_view.vadjustment().unwrap();
+        log::debug!(
+            "Scrolling down (adj.value = {}, adj.upper = {}, adj.page_size = {})",
+            adj.value(),
+            adj.upper(),
+            adj.page_size(),
+        );
         imp.scrolled_window
             .emit_by_name::<bool>("scroll-child", &[&gtk::ScrollType::End, &false]);
 
         // Already at the bottom, the scroll changes nothing and no change of
         // the position would end it: the flag stayed up, and scrolling up
         // later kept the view sticky and the scroll-down button hidden.
-        let adj = imp.list_view.vadjustment().unwrap();
         if adj.value() + adj.page_size() >= adj.upper() {
             imp.is_auto_scrolling.set(false);
             self.set_sticky(true);
@@ -1995,6 +2010,7 @@ impl ChatHistory {
             .borrow()
             .as_ref()
             .is_none_or(|model| model.at_newest());
+        log::debug!("Scroll-down button pressed (at_newest = {at_newest})");
 
         match scroll_down_move(at_newest) {
             ScrollDownMove::ScrollToBottom => {

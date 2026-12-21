@@ -82,7 +82,7 @@ class App:
                 "GSETTINGS_BACKEND": "memory",
                 "GTK_A11Y": "none",
                 "RUST_BACKTRACE": "1",
-                "RUST_LOG": env.get("RUST_LOG", "info"),
+                "RUST_LOG": env.get("RUST_LOG", "warn"),
             }
         )
         # A Devel build installed into a prefix finds
