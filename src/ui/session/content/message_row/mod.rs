@@ -340,6 +340,63 @@ impl Row {
         }
     }
 
+    /// Makes a click or a tap on the avatar open the profile of the user, bot
+    /// or chat it shows. In the selection mode (or with Ctrl) the selection
+    /// click claims the press first, in the capture phase, so it selects.
+    fn setup_avatar_click(&self, avatar: &ui::Avatar) {
+        let click = gtk::GestureClick::builder().button(1).build();
+        click.connect_released(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            avatar,
+            move |click, n_press, _, _| {
+                let Some(item) = avatar.item() else {
+                    return;
+                };
+                // Also keeps a double click from replying to the message.
+                click.set_state(gtk::EventSequenceState::Claimed);
+                if n_press == 1 {
+                    obj.open_profile_of(item);
+                }
+            }
+        ));
+        avatar.add_controller(click);
+    }
+
+    /// Opens the profile of `item`, a user (in their private chat) or a chat.
+    fn open_profile_of(&self, item: glib::Object) {
+        let Some(history) = self
+            .ancestor(ui::ChatHistory::static_type())
+            .and_downcast::<ui::ChatHistory>()
+        else {
+            return;
+        };
+
+        if let Some(chat) = item.downcast_ref::<model::Chat>() {
+            history.open_profile(chat);
+        } else if let Ok(user) = item.downcast::<model::User>() {
+            utils::spawn(async move {
+                let session = user.session_();
+                match tdlib::functions::create_private_chat(
+                    user.id(),
+                    false,
+                    session.client_().id(),
+                )
+                .await
+                {
+                    Ok(tdlib::enums::Chat::Chat(data)) => match session.try_chat(data.id) {
+                        Some(chat) => history.open_profile(&chat),
+                        None => log::warn!("The private chat {} is not known", data.id),
+                    },
+                    Err(e) => {
+                        log::warn!("Error opening the profile of user {}: {e:?}", user.id())
+                    }
+                }
+            });
+        }
+    }
+
     /// Creates the check mark and puts it first, before the avatar and the
     /// content.
     fn ensure_check(&self) {
@@ -583,6 +640,7 @@ impl Row {
                         let avatar = ui::Avatar::new();
                         avatar.set_size(AVATAR_SIZE);
                         avatar.set_valign(gtk::Align::End);
+                        self.setup_avatar_click(&avatar);
 
                         // Insert after the check mark, at the beginning
                         self.ensure_check();
@@ -617,6 +675,9 @@ impl Row {
                     avatar.set_custom_text(None);
                     avatar.set_item(Some(avatar_item));
                 }
+
+                // A hidden sender of a forward has no profile to open.
+                avatar.set_cursor_from_name(avatar.item().is_some().then_some("pointer"));
             } else {
                 if let Some(avatar) = imp.avatar.borrow().as_ref() {
                     avatar.unparent();

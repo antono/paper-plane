@@ -150,6 +150,11 @@ order of the controllers and the text views, Shift+Tab) were checked with
 xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
 which the fake does not have.
 
+A click or a tap on the avatar of a sender in a group opens their profile
+(feature/avatar-opens-profile), a user's in their private chat, created first
+if needed: `e2e:avatar-opens-the-profile-of-the-sender`, and the
+`avatar-profile` mutation in tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
