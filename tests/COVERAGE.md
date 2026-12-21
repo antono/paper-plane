@@ -86,6 +86,15 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+Saving files to disk: "Save As…" in the message menu (photos, videos, GIFs,
+documents, audio, voice and video notes; in an album the tile the menu was
+opened on) and in the media viewer (a button in the header, Ctrl+S, the menu
+of a right click or a long press): `gtk:media viewer: save the displayed
+item`, `unit:ui::session::content::save_media::tests::documents_keep_their_name`,
+`unit:ui::session::content::save_media::tests::photos_get_a_name_from_the_date`,
+`unit:ui::session::content::save_media::tests::text_has_nothing_to_save`. The
+file dialog and the copy are not covered.
+
 Creating groups and channels from the main menu (the members are chosen among
 the contacts, a channel gets a description; the new chat is opened, and the
 members whose privacy settings keep them out are named in a toast):

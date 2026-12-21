@@ -107,6 +107,9 @@ mod imp {
         /// Whether the text of the message is selectable (it is the only
         /// selected message).
         pub(super) text_selectable: Cell<bool>,
+        /// The message whose file "Save" stores: the one of the tile the
+        /// menu was opened on in a media album, else the message of the row.
+        pub(super) save_target: RefCell<Option<model::Message>>,
         /// Whether the current press may toggle the selection on release.
         pub(super) selection_armed: Cell<bool>,
         /// How often the selection click claimed its sequence.
@@ -152,6 +155,9 @@ mod imp {
             );
             klass.install_action("message-row.forget-deleted", None, move |widget, _, _| {
                 widget.forget_deleted()
+            });
+            klass.install_action("message-row.save", None, move |widget, _, _| {
+                widget.save_file()
             });
         }
 
@@ -709,6 +715,25 @@ impl Row {
         if let Some(message) = self.message().downcast_ref::<model::Message>() {
             message.fetch_properties();
         }
+    }
+
+    /// Sets the message whose file the menu about to be shown saves.
+    pub(super) fn set_save_target(&self, message: Option<model::Message>) {
+        let savable = message.as_ref().is_some_and(|m| {
+            !m.is_deleted() && super::save_media::message_savable_file(m).is_some()
+        });
+        self.imp().save_target.replace(message);
+        self.action_set_enabled("message-row.save", savable);
+    }
+
+    fn save_file(&self) {
+        let Some(message) = self.imp().save_target.borrow().clone() else {
+            return;
+        };
+        let Some(file) = super::save_media::message_savable_file(&message) else {
+            return;
+        };
+        super::save_media::save(self, &message.chat_().session_(), file);
     }
 
     fn copy_text(&self) {

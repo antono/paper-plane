@@ -300,6 +300,11 @@ impl MediaPhotoTile {
         ));
     }
 
+    /// The message this tile displays.
+    pub(crate) fn message(&self) -> Option<model::Message> {
+        self.imp().message.upgrade()
+    }
+
     /// Sets the message this tile displays.
     pub(crate) fn set_message(&self, message: &model::Message) {
         self.imp().message.set(Some(message));

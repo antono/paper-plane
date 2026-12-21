@@ -126,6 +126,9 @@ mod imp {
             let obj = &*self.obj();
             let row = utils::ancestor::<_, ui::MessageRow>(obj);
             row.prepare_message_menu();
+            row.set_save_target(
+                media_message_at(obj, x, y).or_else(|| row.message().downcast().ok()),
+            );
 
             let chat_history = utils::ancestor::<_, ui::ChatHistory>(obj);
             chat_history
@@ -178,6 +181,25 @@ fn tap_opens_menu(base: &gtk::Widget, x: f64, y: f64) -> bool {
         }
     }
     true
+}
+
+/// The message of the media album tile at `x`, `y` of `base`, if there is
+/// one, so that "Save" stores the tile the menu was opened on.
+fn media_message_at(base: &impl IsA<gtk::Widget>, x: i32, y: i32) -> Option<model::Message> {
+    let mut widget = base.pick(x as f64, y as f64, gtk::PickFlags::DEFAULT);
+    while let Some(current) = widget {
+        if let Some(tile) = current.downcast_ref::<ui::MediaPhotoTile>() {
+            return tile.message();
+        }
+        if let Some(tile) = current.downcast_ref::<ui::MediaVideoTile>() {
+            return tile.message();
+        }
+        if current == *base.upcast_ref() {
+            break;
+        }
+        widget = current.parent();
+    }
+    None
 }
 
 /// Whether the widget has its own gesture for primary clicks.
