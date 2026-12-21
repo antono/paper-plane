@@ -171,6 +171,8 @@ class App:
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
                 state.setdefault("search-results", []).append(fields[1])
+            elif fields[0] == "contact":
+                state.setdefault("contacts", []).append(fields[1])
             else:
                 state[fields[0]] = fields[1:]
         return state
@@ -1158,6 +1160,49 @@ def test_search_opens_the_found_chat(app):
 
     found = [r["request"]["chat_id"] for r in app.requests("addRecentlyFoundChat")]
     assert found == [1001, 137, 1004, 1002], found
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_contacts_open_the_chosen_chat(app):
+    """A contact chosen in the contacts window opens: the window closes,
+    the chat is selected and, on a phone, shown instead of the chat list.
+    A contact without a chat gets its private chat created first. As the
+    search did, the window only selected the chat, and a phone stayed on
+    the chat list."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+
+    def choose(name, chat_id, phone):
+        app.action("auto-show-contacts")
+        app.wait_for(
+            f"{name} in the contacts",
+            lambda: name in app.state().get("contacts", []),
+        )
+        app.action("auto-contacts-activate", f"'{name}'")
+        state = app.wait_for(
+            f"chat {chat_id} open",
+            lambda: (s := app.state()).get("open-chat", [""])[0] == str(chat_id) and s,
+        )
+        assert "contacts" not in state, state
+        assert state.get("selected-chat") == [str(chat_id)], state
+        if phone:
+            assert state.get("split") == ["true", "true"], state
+        else:
+            assert state.get("split", [""])[0] == "false", state
+
+    app.action("auto-window-size", "(360, 720)")
+    app.wait_for("the phone layout", lambda: app.state().get("split", [""])[0] == "true")
+    choose("Alice Example", 1001, phone=True)
+    choose("Dave Example", 1004, phone=True)
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [1004]
+
+    # The window is widened once the chat has slid in: GTK warns about
+    # a transition of the split view that is cut short by a resize.
+    time.sleep(1)
+    app.action("auto-window-size", "(1280, 800)")
+    app.wait_for("the wide layout", lambda: app.state().get("split", [""])[0] == "false")
+    choose("Bob Example", 1002, phone=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -2166,6 +2211,7 @@ TESTS = [
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
     ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
+    ("contacts-open-the-chosen-chat", "search-open.json", test_contacts_open_the_chosen_chat),
     ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
     ("register-a-new-account", "registration.json", test_register_a_new_account),
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),

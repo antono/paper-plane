@@ -504,6 +504,10 @@ MUTATIONS = [
      "            user.id()\n",
      "            let _ = user;\n            return;\n",
      "e2e:search-opens-the-found-chat"),
+    ("contacts-open", "the contacts window opens the chosen chat", "src/ui/session/mod.rs",
+     "                        widget.open_chat(user_id);",
+     "                        widget.select_chat(user_id);",
+     "e2e:contacts-open-the-chosen-chat"),
     # Creating groups and channels
     ("new-chat", "the members are sent with the new group", "src/model/client_state_session.rs",
      "tdlib::functions::create_new_basic_group_chat(user_ids, title, 0, self.client_().id())",

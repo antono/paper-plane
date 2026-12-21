@@ -139,7 +139,9 @@ mod imp {
                     #[weak]
                     widget,
                     move |_, user_id| {
-                        widget.select_chat(user_id);
+                        // As a tap on a row of the chat list: on a phone,
+                        // the chat is shown instead of the list.
+                        widget.open_chat(user_id);
                     }
                 ));
 

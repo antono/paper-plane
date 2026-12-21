@@ -353,6 +353,18 @@ impl Application {
                 app.auto_search(&query);
             }
         });
+        self.add_auto_action("auto-show-contacts", None, |app, _| {
+            app.auto_show_contacts()
+        });
+        self.add_auto_action(
+            "auto-contacts-activate",
+            Some(glib::VariantTy::STRING),
+            |app, p| {
+                if let Some(name) = p.and_then(|p| p.get::<String>()) {
+                    app.auto_contacts_activate(&name);
+                }
+            },
+        );
         self.add_auto_action("auto-begin-search", None, |app, _| app.auto_begin_search());
         self.add_auto_action(
             "auto-search-activate",
@@ -848,6 +860,11 @@ impl Application {
                 out.push_str(&format!("reply\t{reply}\n"));
             }
         }
+        if let Some(window) = self.auto_contacts_window() {
+            for name in window.contact_names() {
+                out.push_str(&format!("contact\t{name}\n"));
+            }
+        }
         if let Some(search) = self
             .auto_window()
             .and_then(|w| descendant::<ui::SidebarSearch>(w.upcast_ref()))
@@ -999,6 +1016,43 @@ impl Application {
         dialog.set_details(title, description);
         if let Err(e) = dialog.activate_action("new-chat.create", None) {
             log::warn!("auto-new-chat-create: {e}");
+        }
+    }
+
+    /// Opens the contacts window, as the Contacts item of the main menu does.
+    fn auto_show_contacts(&self) {
+        match self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+        {
+            Some(session) => {
+                if let Err(e) = session.activate_action("session.show-contacts", None) {
+                    log::warn!("auto-show-contacts: {e}");
+                }
+            }
+            None => log::warn!("auto-show-contacts: no session"),
+        }
+    }
+
+    /// The open contacts window, which is not one of the windows of the
+    /// application.
+    fn auto_contacts_window(&self) -> Option<ui::ContactsWindow> {
+        let toplevels = gtk::Window::toplevels();
+        (0..toplevels.n_items())
+            .filter_map(|i| toplevels.item(i).and_downcast::<ui::ContactsWindow>())
+            .find(|w| w.is_visible())
+    }
+
+    /// Activates the contact listed as `name` in the contacts window, as a
+    /// click or a tap on its row does.
+    fn auto_contacts_activate(&self, name: &str) {
+        match self.auto_contacts_window() {
+            Some(window) => {
+                if !window.activate_contact(name) {
+                    log::warn!("auto-contacts-activate: no contact {name}");
+                }
+            }
+            None => log::warn!("auto-contacts-activate: no contacts window"),
         }
     }
 

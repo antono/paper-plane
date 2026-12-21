@@ -119,6 +119,12 @@ without a chat gets its private chat created and opened:
 `e2e:search-opens-the-found-chat`, and the `search-open` mutations in
 tests/mutations.py.
 
+Opening a chat from the contacts window (fix/contacts-open-chat), as from
+the search: the window closes, and the chosen chat is selected and shown,
+also on a phone; a contact without a chat gets its private chat created:
+`e2e:contacts-open-the-chosen-chat`, and the `contacts-open` mutation in
+tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
