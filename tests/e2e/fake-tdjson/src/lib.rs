@@ -685,6 +685,7 @@ impl Engine {
                     .iter()
                     .filter(|c| c.forum.is_none())
                     .map(|c| c.with.id)
+                    .chain(self.scenario.contacts.iter().map(|p| p.id))
                     .collect();
                 self.emit(
                     client_id,

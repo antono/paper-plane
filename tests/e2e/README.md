@@ -96,6 +96,10 @@ directory.
   chat is shown instead of the chat list (`auto-begin-search`,
   `auto-search-activate`, the `split`, `sidebar-page` and `selected-chat`
   lines of `auto-state`).
+- **contacts-open-the-chosen-chat**: a contact chosen in the contacts window
+  (`auto-show-contacts`, `auto-contacts-activate`, the `contact` lines of
+  `auto-state`) opens as a found chat does: the window closes, the chat is
+  selected and, on a phone, shown; a contact without a chat gets one.
 - **new-group-and-channel**: a group is created from the dialog of the main
   menu with two contacts, one of whom the privacy settings keep out (the
   scenario's `uninvitable`, named in a toast), and a channel with a
