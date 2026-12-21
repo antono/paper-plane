@@ -86,6 +86,13 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+Ghost mode (a toggle with a ghost in the header of the chat list, kept in
+the `ghost-mode` setting for all accounts): viewed messages are not reported
+with `viewMessages`, so they stay unread and their senders get no read
+receipt; once it is off, the messages viewed from then on are read:
+`e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutation in
+tests/mutations.py.
+
 Saving files to disk: "Save As…" in the message menu (photos, videos, GIFs,
 documents, audio, voice and video notes; in an album the tile the menu was
 opened on) and in the media viewer (a button in the header, Ctrl+S, the menu

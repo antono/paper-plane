@@ -808,6 +808,35 @@ def history_ids(app, chat_id):
     return s, [id_ for id_, _ in s["messages"]]
 
 
+def test_ghost_mode_keeps_viewed_messages_unread(app):
+    """In ghost mode the messages of an opened chat are shown but not
+    reported to TDLib: they stay unread, and the sender gets no read
+    receipt. Off again, the messages viewed from then on are read."""
+    app.wait_until_logged_in()
+    unread_before = {r[0]: r[2] for r in app.chat_rows()}["1004"]
+    assert unread_before != "0", unread_before
+
+    app.action("ghost-mode")
+    app.open_chat(1004)
+    app.wait_for("the history of Dave's chat", lambda: history_ids(app, 1004))
+    app.action("auto-scroll", "0.5")
+    # Longer than the delay of the reports of viewed messages.
+    time.sleep(2)
+    assert not app.requests("viewMessages"), app.requests("viewMessages")
+    rows = {r[0]: r[2] for r in app.chat_rows()}
+    assert rows["1004"] == unread_before, rows
+
+    app.action("ghost-mode")
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.wait_for("the viewMessages request", lambda: app.requests("viewMessages"))
+    app.wait_for(
+        "the chat read",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}["1004"] == "0",
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_scrolling_loads_older_messages(app):
     """Scrolling to the top of a long chat loads older messages, and the
     scroll-down button brings the view back to the bottom."""
@@ -2215,6 +2244,7 @@ TESTS = [
     ("scroll-down-button-is-hidden-in-a-short-chat", "two-chats.json", test_scroll_down_button_is_hidden_in_a_short_chat),
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
+    ("ghost-mode-keeps-viewed-messages-unread", "long-chat.json", test_ghost_mode_keeps_viewed_messages_unread),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
     ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
