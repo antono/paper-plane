@@ -910,8 +910,14 @@ def test_scroll_down_button_follows_new_messages(app):
     assert 302 in viewed, "the new message was not viewed"
 
     # Once more at the bottom, after the button brought the view there.
+    # With the message there: the view was at the bottom already before it
+    # came, and scrolled up before it, the message would be counted unread.
     app.action("auto-search", "'zzthird'")
-    expect_corner(app, "the third message read at the bottom", False, 0, bottom=True)
+    app.wait_for(
+        "the third message read at the bottom",
+        lambda: (r := history_ids(app, 1005)) and 303 in r[1] and at_bottom(r[0])
+        and corner(r[0]) == (False, 0, 0) and r,
+    )
     app.action("auto-scroll", "0.5")
     expect_corner(app, "the button above the bottom again", True, 0, bottom=False)
     app.quit()
