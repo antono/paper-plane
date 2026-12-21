@@ -33,7 +33,7 @@
                     <property name="hscrollbar-policy">never</property>
 
                     <child>
-                      <object class="GtkListView">
+                      <object class="GtkListView" id="list_view">
                         <property name="single-click-activate">True</property>
                         <signal name="activate" handler="list_activate" swapped="true"/>
                         <property name="model">

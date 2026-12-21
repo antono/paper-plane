@@ -353,6 +353,16 @@ impl Application {
                 app.auto_search(&query);
             }
         });
+        self.add_auto_action("auto-begin-search", None, |app, _| app.auto_begin_search());
+        self.add_auto_action(
+            "auto-search-activate",
+            Some(glib::VariantTy::STRING),
+            |app, p| {
+                if let Some(name) = p.and_then(|p| p.get::<String>()) {
+                    app.auto_search_activate(&name);
+                }
+            },
+        );
         self.add_auto_action(
             "auto-send-file",
             Some(glib::VariantTy::new("(sb)").unwrap()),
@@ -594,6 +604,30 @@ impl Application {
                 window.width(),
                 window.height()
             ));
+        }
+
+        // Whether the sidebar and the content are side by side, and, when
+        // they are not (on a phone), whether the content is the one shown.
+        if let Some(split_view) = self
+            .auto_window()
+            .and_then(|w| descendant::<adw::NavigationSplitView>(w.upcast_ref()))
+        {
+            out.push_str(&format!(
+                "split\t{}\t{}\n",
+                split_view.is_collapsed(),
+                split_view.shows_content()
+            ));
+        }
+        if let Some(sidebar) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Sidebar>(w.upcast_ref()))
+        {
+            if let Some(tag) = sidebar.visible_page_tag() {
+                out.push_str(&format!("sidebar-page\t{tag}\n"));
+            }
+            if let Some(chat) = sidebar.selected_chat() {
+                out.push_str(&format!("selected-chat\t{}\n", chat.id()));
+            }
         }
 
         let history = self
@@ -968,6 +1002,17 @@ impl Application {
         }
     }
 
+    /// Opens the search of the sidebar, as the search button does.
+    fn auto_begin_search(&self) {
+        match self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+        {
+            Some(session) => session.begin_chats_search(),
+            None => log::warn!("auto-begin-search: no session"),
+        }
+    }
+
     /// Searches for `query` in the sidebar; the results are in state.txt.
     fn auto_search(&self, query: &str) {
         match self
@@ -976,6 +1021,22 @@ impl Application {
         {
             Some(search) => search.set_query(query),
             None => log::warn!("auto-search: no search"),
+        }
+    }
+
+    /// Activates the search result listed as `name`, as a click or a tap on
+    /// its row does.
+    fn auto_search_activate(&self, name: &str) {
+        match self
+            .auto_window()
+            .and_then(|w| descendant::<ui::SidebarSearch>(w.upcast_ref()))
+        {
+            Some(search) => {
+                if !search.activate_result(name) {
+                    log::warn!("auto-search-activate: no result {name}");
+                }
+            }
+            None => log::warn!("auto-search-activate: no search"),
         }
     }
 

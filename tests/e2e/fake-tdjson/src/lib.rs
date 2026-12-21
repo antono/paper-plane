@@ -491,6 +491,10 @@ impl Engine {
     fn ready(&mut self, client_id: i32) {
         let me = scenario::user(&self.scenario.me);
         self.update(client_id, enums::Update::User(types::UpdateUser { user: me }));
+        for contact in self.scenario.contacts.clone() {
+            let user = scenario::user(&contact);
+            self.update(client_id, enums::Update::User(types::UpdateUser { user }));
+        }
         self.auth_state(client_id, enums::AuthorizationState::Ready);
     }
 
@@ -621,8 +625,10 @@ impl Engine {
                     .scenario
                     .chats
                     .iter()
-                    .filter(|c| c.with.name.to_lowercase().contains(&query))
-                    .map(|c| c.with.id)
+                    .map(|c| &c.with)
+                    .chain(&self.scenario.contacts)
+                    .filter(|p| p.name.to_lowercase().contains(&query))
+                    .map(|p| p.id)
                     .collect();
                 self.emit(
                     client_id,
@@ -789,13 +795,24 @@ impl Engine {
                         );
                         self.emit(client_id, enums::Chat::Chat(chat), extra);
                     }
-                    None => self.error(client_id, extra, 400, "USER_ID_INVALID"),
+                    None => match self.scenario.contacts.iter().find(|p| p.id == user_id) {
+                        Some(contact) => {
+                            let chat = scenario::unlisted_chat(contact);
+                            self.update(
+                                client_id,
+                                enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                            );
+                            self.emit(client_id, enums::Chat::Chat(chat), extra);
+                        }
+                        None => self.error(client_id, extra, 400, "USER_ID_INVALID"),
+                    },
                 }
             }
             "getUser" => {
                 let id = request["user_id"].as_i64().unwrap_or_default();
                 let person = std::iter::once(&self.scenario.me)
                     .chain(self.scenario.chats.iter().map(|c| &c.with))
+                    .chain(&self.scenario.contacts)
                     .find(|p| p.id == id)
                     .cloned();
                 match person {

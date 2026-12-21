@@ -12,11 +12,10 @@ use std::collections::HashMap;
 
 use gio::prelude::*;
 use gio::subclass::prelude::*;
-use glib::Properties;
 use glib::clone;
+use glib::Properties;
 use gtk::gio;
 use gtk::glib;
-
 
 use crate::model;
 use crate::types::MessageId;
