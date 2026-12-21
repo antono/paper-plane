@@ -77,16 +77,21 @@ fn main() -> glib::ExitCode {
                     .expect("Could not load UI gresource file"),
             );
 
-            let log_level = match dict.lookup::<String>("log-level") {
+            let log_filter = match dict.lookup::<String>("log-level") {
                 Ok(Some(level)) => match log::Level::from_str(&level) {
-                    Ok(level) => level,
+                    Ok(level) => level.as_str().to_owned(),
                     Err(e) => {
                         eprintln!("Invalid log level '{level}': {e}");
                         return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
                     }
                 },
-                // Standard log levels if not specified by user
-                Ok(None) => log::Level::Warn,
+                // Without the option, a filter of the environment (as
+                // `warn,paper_plane::ui::session::content::chat_history=debug`
+                // of the end-to-end tests), else the standard level.
+                Ok(None) => std::env::var("RUST_LOG")
+                    .ok()
+                    .filter(|filter| !filter.is_empty())
+                    .unwrap_or_else(|| log::Level::Warn.as_str().to_owned()),
                 Err(e) => {
                     eprintln!("Could not read log-level option: {e}");
                     return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
@@ -95,7 +100,7 @@ fn main() -> glib::ExitCode {
 
             let mut application_opts = ApplicationOptions::default();
 
-            std::env::set_var("RUST_LOG", log_level.as_str());
+            std::env::set_var("RUST_LOG", &log_filter);
             pretty_env_logger::init();
 
             if dict.contains("test-dc") {
