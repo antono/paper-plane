@@ -64,6 +64,10 @@ mod imp {
         pub(super) snow: TemplateChild<ui::Snow>,
         #[template_child]
         pub(super) folder_bar: TemplateChild<ui::SidebarChatFolderBar>,
+        #[template_child]
+        pub(super) chat_list: TemplateChild<ChatList>,
+        #[template_child]
+        pub(super) archive_chat_list: TemplateChild<ChatList>,
     }
 
     #[glib::object_subclass]
@@ -86,6 +90,50 @@ mod imp {
 
             klass.install_action("sidebar.show-archived-chats", None, move |widget, _, _| {
                 widget.show_archived_chats();
+            });
+
+            klass.install_action("sidebar.next-chat", None, |widget, _, _| {
+                widget.visible_chat_list().open_relative(1, false);
+            });
+            klass.install_action("sidebar.prev-chat", None, |widget, _, _| {
+                widget.visible_chat_list().open_relative(-1, false);
+            });
+            klass.install_action("sidebar.next-unread-chat", None, |widget, _, _| {
+                widget.visible_chat_list().open_relative(1, true);
+            });
+            klass.install_action("sidebar.prev-unread-chat", None, |widget, _, _| {
+                widget.visible_chat_list().open_relative(-1, true);
+            });
+            klass.install_action(
+                "sidebar.select-chat",
+                Some(glib::VariantTy::INT32),
+                |widget, _, variant| {
+                    let n: i32 = variant.and_then(|v| v.get()).unwrap();
+                    if n > 0 {
+                        widget.visible_chat_list().open_position(n as u32 - 1);
+                    }
+                },
+            );
+            klass.install_action("sidebar.next-folder", None, |widget, _, _| {
+                widget.imp().folder_bar.select_relative(1);
+            });
+            klass.install_action("sidebar.prev-folder", None, |widget, _, _| {
+                widget.imp().folder_bar.select_relative(-1);
+            });
+            klass.install_action("sidebar.toggle-pin", None, |widget, _, _| {
+                if let Some(item) = widget.selected_item() {
+                    row::toggle_pinned(&item);
+                }
+            });
+            klass.install_action("sidebar.toggle-archive", None, |widget, _, _| {
+                if let Some(item) = widget.selected_item() {
+                    row::toggle_archived(widget, &item);
+                }
+            });
+            klass.install_action("sidebar.toggle-read", None, |widget, _, _| {
+                if let Some(chat) = widget.selected_chat() {
+                    row::toggle_read(&chat);
+                }
             });
         }
 
@@ -247,6 +295,27 @@ impl Sidebar {
 
     pub(crate) fn show_archived_chats(&self) {
         self.imp().navigation_view.push_by_tag("archived-chats");
+    }
+
+    /// The chat list on screen: the archive while it is shown, else the
+    /// chats of the selected folder.
+    fn visible_chat_list(&self) -> ChatList {
+        let imp = self.imp();
+        if self.visible_page_tag().as_deref() == Some("archived-chats") {
+            imp.archive_chat_list.get()
+        } else {
+            imp.chat_list.get()
+        }
+    }
+
+    /// The item of the selected chat: in the list on screen, else in the main
+    /// list or the archive.
+    fn selected_item(&self) -> Option<model::ChatListItem> {
+        let imp = self.imp();
+        self.visible_chat_list()
+            .selected_item()
+            .or_else(|| imp.chat_list.selected_item())
+            .or_else(|| imp.archive_chat_list.selected_item())
     }
 }
 

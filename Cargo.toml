@@ -55,6 +55,7 @@ shumate = { version = "0.8", package = "libshumate" }
 tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 temp-dir = "0.2"
 thiserror = "2"
+toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde"] }
 webkit = { version = "0.6", package = "webkit6" }
 
 [build-dependencies]

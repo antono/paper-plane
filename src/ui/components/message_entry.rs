@@ -269,6 +269,67 @@ impl MessageEntry {
         buffer.end_user_action();
     }
 
+    /// The text as it is typed, with the Markdown marks.
+    pub(crate) fn text(&self) -> String {
+        let buffer = self.imp().text_view.buffer();
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string()
+    }
+
+    /// Whether the text is empty.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.imp().text_view.buffer().char_count() == 0
+    }
+
+    /// The icon that opens the emoji chooser.
+    pub(crate) fn emoji_button(&self) -> gtk::Image {
+        self.imp().emoji_button.get()
+    }
+
+    /// Puts the Markdown marks `before` and `after` around the selected text,
+    /// which stays selected, or inserts them at the cursor, which is put
+    /// between them.
+    pub(crate) fn wrap_selection(&self, before: &str, after: &str) {
+        let buffer = self.imp().text_view.buffer();
+        buffer.begin_user_action();
+        let selected = buffer.selection_bounds();
+        let text = match &selected {
+            Some((start, end)) => buffer.text(start, end, false).to_string(),
+            None => String::new(),
+        };
+        let mut iter = match selected {
+            Some((mut start, mut end)) => {
+                buffer.delete(&mut start, &mut end);
+                start
+            }
+            None => buffer.iter_at_mark(&buffer.get_insert()),
+        };
+        buffer.insert(&mut iter, &format!("{before}{text}{after}"));
+        // `iter` is at the end of the inserted text.
+        let mut text_end = iter;
+        text_end.backward_chars(after.chars().count() as i32);
+        let mut text_start = text_end;
+        text_start.backward_chars(text.chars().count() as i32);
+        buffer.select_range(&text_start, &text_end);
+        buffer.end_user_action();
+        self.imp().text_view.grab_focus();
+    }
+
+    /// Makes the selected text a Markdown link with the cursor where its
+    /// address goes, or inserts an empty link with the cursor at its text.
+    pub(crate) fn insert_link(&self) {
+        let buffer = self.imp().text_view.buffer();
+        if buffer.selection_bounds().is_none() {
+            self.wrap_selection("[", "]()");
+            return;
+        }
+        self.wrap_selection("[", "]()");
+        let mut cursor = buffer.iter_at_mark(&buffer.selection_bound());
+        cursor.forward_chars(2);
+        buffer.place_cursor(&cursor);
+    }
+
     /// Opens the menu of the text (paste, emoji...) with the cursor at the
     /// point `x`, `y` of the text view.
     fn show_menu_at(&self, x: f64, y: f64) {

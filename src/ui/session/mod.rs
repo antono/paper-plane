@@ -15,7 +15,6 @@ use std::sync::OnceLock;
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use glib::clone;
-use gtk::gdk;
 use gtk::glib;
 use gtk::CompositeTemplate;
 
@@ -88,6 +87,7 @@ pub(crate) use self::sidebar::SearchSectionType as SidebarSearchSectionType;
 pub(crate) use self::sidebar::Selection as SidebarSelection;
 pub(crate) use self::sidebar::Sidebar;
 pub(crate) use self::switcher::Switcher;
+use crate::hotkeys;
 use crate::model;
 use crate::types::ChatId;
 use crate::ui;
@@ -155,22 +155,16 @@ mod imp {
                 widget.show_new_chat_dialog(ui::NewChatKind::Channel);
             });
 
-            klass.add_binding_action(
-                gdk::Key::F,
-                gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
-                "session.begin-chats-search",
-            );
             klass.install_action("session.begin-chats-search", None, |widget, _, _| {
                 widget.begin_chats_search();
             });
-
-            klass.add_binding_action(
-                gdk::Key::v,
-                gdk::ModifierType::CONTROL_MASK,
-                "session.paste",
-            );
             klass.install_action("session.paste", None, move |widget, _, _| {
                 widget.handle_paste_action();
+            });
+            klass.install_action("session.open-saved-messages", None, |widget, _, _| {
+                if let Some(model) = widget.model() {
+                    widget.open_chat(model.me_().id());
+                }
             });
         }
 
@@ -207,6 +201,28 @@ mod imp {
 
         fn constructed(&self) {
             self.parent_constructed();
+
+            let obj = &*self.obj();
+            // Before the focused widget, so that a text view does not take
+            // Ctrl+Tab; only with the focus in this session (an account).
+            for (group, capture) in [
+                (hotkeys::Group::Session, true),
+                (hotkeys::Group::SessionLocal, false),
+            ] {
+                hotkeys::attach(
+                    obj,
+                    group,
+                    capture,
+                    gtk::ShortcutScope::Local,
+                    clone!(
+                        #[weak]
+                        obj,
+                        #[upgrade_or]
+                        false,
+                        move |action, arg| obj.handle_hotkey(action, arg)
+                    ),
+                );
+            }
 
             // Going back (the edge swipe on a phone, where Escape does not
             // exist) leaves the selection mode, which would otherwise outlive
@@ -346,6 +362,20 @@ impl Session {
         let imp = self.imp();
         imp.split_view.set_show_content(false);
         imp.sidebar.begin_chats_search();
+    }
+
+    /// Handles a hotkey of the session or of the chat list.
+    fn handle_hotkey(&self, action: &str, arg: Option<i32>) -> bool {
+        let imp = self.imp();
+        // The media viewer has keys of its own (Ctrl+0).
+        if imp.media_viewer.is_visible() {
+            return false;
+        }
+        if action.starts_with("sidebar.") {
+            hotkeys::activate(&*imp.sidebar, action, arg)
+        } else {
+            hotkeys::activate(self, action, arg)
+        }
     }
 }
 

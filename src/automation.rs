@@ -170,6 +170,14 @@ impl Application {
         );
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
+            "auto-hotkey",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(keys) => app.auto_hotkey(&keys),
+                None => log::warn!("auto-hotkey: missing keys"),
+            },
+        );
+        self.add_auto_action(
             "auto-composer-text",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()) {
@@ -417,6 +425,88 @@ impl Application {
         self.add_action(&action);
     }
 
+    /// Presses `keys` (a GTK accelerator) as far as the hotkeys go: the
+    /// accelerators of the application, then the controllers of `hotkeys` on
+    /// the way from the window to the focused widget, those that capture the
+    /// keys first, as GTK runs them. Without a display server to type into,
+    /// this runs the keys of `hotkeys.toml` through the same controllers and
+    /// handlers as the keyboard.
+    fn auto_hotkey(&self, keys: &str) {
+        let Some((key, modifiers)) = crate::hotkeys::parse_accel(keys) else {
+            log::warn!("auto-hotkey: `{keys}` is not a key");
+            return;
+        };
+        let Some(window) = self.auto_window() else {
+            log::warn!("auto-hotkey: no window");
+            return;
+        };
+
+        let name = gtk::accelerator_name(key, modifiers);
+        for action in self.actions_for_accel(&name) {
+            let handled = match action.strip_prefix("app.") {
+                Some(action) => {
+                    self.activate_action(action, None);
+                    true
+                }
+                None => WidgetExt::activate_action(&window, &action, None).is_ok(),
+            };
+            if handled {
+                log::info!("auto-hotkey {keys}: {action}");
+                return;
+            }
+        }
+
+        // The focused widget and its ancestors, up to the window.
+        let mut chain = Vec::new();
+        let mut widget = gtk::prelude::RootExt::focus(&window);
+        while let Some(w) = widget {
+            widget = w.parent();
+            chain.push(w);
+        }
+        let capture = chain
+            .iter()
+            .rev()
+            .map(|w| (w, gtk::PropagationPhase::Capture));
+        let bubble = chain.iter().map(|w| (w, gtk::PropagationPhase::Bubble));
+        for (widget, phase) in capture.chain(bubble) {
+            let controllers = widget.observe_controllers();
+            for i in 0..controllers.n_items() {
+                let Some(controller) = controllers
+                    .item(i)
+                    .and_downcast::<gtk::ShortcutController>()
+                else {
+                    continue;
+                };
+                let is_hotkeys = controller.name().is_some_and(|n| n.starts_with("hotkeys-"));
+                if !is_hotkeys || controller.propagation_phase() != phase {
+                    continue;
+                }
+                for j in 0..controller.n_items() {
+                    let Some(shortcut) = controller.item(j).and_downcast::<gtk::Shortcut>() else {
+                        continue;
+                    };
+                    let matches = shortcut
+                        .trigger()
+                        .and_downcast::<gtk::KeyvalTrigger>()
+                        .is_some_and(|t| t.keyval() == key && t.modifiers() == modifiers);
+                    let handled = matches
+                        && shortcut.action().is_some_and(|action| {
+                            action.activate(gtk::ShortcutActionFlags::empty(), widget, None)
+                        });
+                    if handled {
+                        log::info!(
+                            "auto-hotkey {keys}: {} of {}",
+                            controller.name().unwrap_or_default(),
+                            widget.type_().name()
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+        log::info!("auto-hotkey {keys}: not handled");
+    }
+
     /// The main window, also while it is hidden (running in the background).
     /// Resizes the window, e.g. to the size of a phone to check the
     /// adaptive layouts.
@@ -609,6 +699,14 @@ impl Application {
             .unwrap_or_else(|| "none".to_owned());
         out.push_str(&format!("client-state\t{state}\n"));
         if let Some(window) = self.auto_window() {
+            // The focused widget: its type and those of its parents.
+            let focus =
+                std::iter::successors(gtk::prelude::RootExt::focus(&window), |w| w.parent())
+                    .take(3)
+                    .map(|w| w.type_().name().to_owned())
+                    .collect::<Vec<_>>()
+                    .join("<");
+            out.push_str(&format!("focus\t{focus}\n"));
             out.push_str(&format!(
                 "window\t{}\t{}\t{}x{}\n",
                 window.is_mapped(),
@@ -676,6 +774,18 @@ impl Application {
             }
             if let Some(entry) = self.auto_composer() {
                 out.push_str(&format!("composer\t{}\n", entry.auto_state()));
+            }
+            if let Some(entry) = self.auto_composer() {
+                out.push_str(&format!(
+                    "composer-text\t{}\n",
+                    entry.text().replace('\n', "\\n")
+                ));
+            }
+            if let Some(bar) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+            {
+                out.push_str(&format!("action-bar\t{}\n", bar.auto_state()));
             }
             if let Some(notice) = self
                 .auto_window()

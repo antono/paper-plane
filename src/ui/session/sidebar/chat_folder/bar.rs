@@ -137,6 +137,23 @@ glib::wrapper! {
 }
 
 impl Bar {
+    /// Shows the folder `delta` folders after the selected one (before it
+    /// if negative).
+    pub(crate) fn select_relative(&self, delta: i32) -> bool {
+        let selection = &*self.imp().selection;
+        let n_items = selection.n_items();
+        let current = self
+            .selected_chat_list()
+            .map(|list| selection.find_item_position(&list, 0, n_items))
+            .filter(|&pos| pos != gtk::INVALID_LIST_POSITION)
+            .unwrap_or(0);
+        let target = current as i64 + delta as i64;
+        if !self.is_visible() || target < 0 || target >= n_items as i64 {
+            return false;
+        }
+        selection.select_item(target as u32, true)
+    }
+
     pub(crate) fn popover_menu(&self) -> gtk::PopoverMenu {
         self.imp()
             .popover_menu

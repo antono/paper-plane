@@ -1967,6 +1967,7 @@ dependencies = [
  "tdlib-rs",
  "temp-dir 0.2.0",
  "thiserror",
+ "toml",
  "webkit6",
 ]
 

@@ -707,6 +707,21 @@ impl Row {
         }
     }
 
+    /// Prepares the actions of this message for a hotkey, as the context
+    /// menu does: the properties of the message, the file to save.
+    pub(crate) fn prepare_keyboard_action(&self) {
+        self.prepare_message_menu();
+        self.set_save_target(self.message().downcast().ok());
+    }
+
+    /// Opens the context menu of this message, as from the keyboard.
+    pub(crate) fn show_menu(&self) {
+        let content = self.imp().content.borrow().clone();
+        if let Some(base) = content.and_downcast::<MessageBase>() {
+            base.open_menu();
+        }
+    }
+
     /// Prepares the context menu of this message.
     ///
     /// The `can_be_*` properties of a message are only fetched when its
