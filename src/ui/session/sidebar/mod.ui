@@ -195,6 +195,15 @@
                           </object>
                         </child>
 
+                        <!-- Ghost mode: viewed messages stay unread -->
+                        <child type="end">
+                          <object class="GtkToggleButton">
+                            <property name="action-name">app.ghost-mode</property>
+                            <property name="icon-name">ghost-symbolic</property>
+                            <property name="tooltip-text" translatable="yes">Ghost Mode: Read Without Read Receipts</property>
+                          </object>
+                        </child>
+
                       </object>
                     </child>
 

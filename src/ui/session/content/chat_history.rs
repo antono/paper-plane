@@ -141,7 +141,7 @@ mod imp {
         pub(super) is_picking_chat: Cell<bool>,
         /// Whether the view is narrow, as on phones, see `narrow`.
         pub(super) narrow: Cell<bool>,
-        /// The settings, kept to follow `forum-topics-position`. They are
+        /// The settings, kept to follow `forum-topics-position` and `ghost-mode`. They are
         /// missing in unit tests, which have no settings schema.
         pub(super) settings: OnceCell<Option<gio::Settings>>,
         #[template_child]
@@ -1208,6 +1208,16 @@ impl ChatHistory {
         self.connect_notify_local(Some("topic"), |obj, _| obj.update_topics_bars());
     }
 
+    /// Whether the `ghost-mode` setting is on, off without a settings schema
+    /// (unit tests).
+    fn ghost_mode(&self) -> bool {
+        self.imp()
+            .settings
+            .get()
+            .and_then(Option::as_ref)
+            .is_some_and(|settings| settings.boolean("ghost-mode"))
+    }
+
     /// Shows the other topics of a forum beside the messages of a topic: on
     /// the left with their names when there is room, at the top as icons
     /// otherwise, or as the `forum-topics-position` setting says.
@@ -2095,6 +2105,14 @@ impl ChatHistory {
 
         if imp.viewed_message_ids_changed.get() {
             imp.viewed_message_ids_changed.set(false);
+
+            // In ghost mode nothing is reported: the messages stay unread and
+            // their senders get no read receipt. Messages still on screen once
+            // it is turned off are reported with the next change of the view.
+            if self.ghost_mode() {
+                log::debug!("Ghost mode: viewed messages are not reported to TDLib");
+                return;
+            }
 
             // The report is delayed, and the chat may have been closed in
             // the meantime (switching chats, quitting).

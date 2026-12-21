@@ -263,6 +263,10 @@ impl Application {
         ));
         self.add_action(&action_about);
 
+        // Ghost mode, the toggle of the `ghost-mode` setting: viewed messages
+        // are not reported to TDLib and stay unread.
+        self.add_action(&gio::Settings::new(config::APP_ID).create_action("ghost-mode"));
+
         // Select chat
         let action_select_chat =
             gio::SimpleAction::new("select-chat", Some(glib::VariantTy::new("(ix)").unwrap()));

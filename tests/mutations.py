@@ -771,6 +771,10 @@ MUTATIONS = [
      "MessageRichMessage(data) => crate::rich_message::plain_text(&data.message),",
      "MessageRichMessage(_) => String::new(),",
      "unit:strings::tests::rich_messages_are_shown_as_plain_text"),
+    ("ghost mode", "ghost mode: viewed messages are not reported", "src/ui/session/content/chat_history.rs",
+     "            if self.ghost_mode() {\n",
+     "            if false {\n",
+     "e2e:ghost-mode-keeps-viewed-messages-unread"),
 ]
 
 

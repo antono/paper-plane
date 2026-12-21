@@ -88,6 +88,11 @@
       <summary>Forum Topics Position</summary>
       <description>Where the other topics of a forum are shown while a topic is open: "auto" shows them on the left with their names when there is room, and as icons at the top otherwise.</description>
     </key>
+    <key name="ghost-mode" type="b">
+      <default>false</default>
+      <summary>Ghost Mode</summary>
+      <description>Whether messages are read without telling Telegram: the messages that are viewed stay unread, and their senders get no read receipt.</description>
+    </key>
     <key name="mcp-mode" type="s">
       <choices>
         <choice value="off"/>
