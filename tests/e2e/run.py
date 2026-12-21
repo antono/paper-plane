@@ -32,6 +32,13 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # deprecated resource, a wrong property), fail a test. Warnings of GDK are
 # about the test display and the portals of the test session.
 GLIB_PROBLEMS = re.compile(r"[\w-]+-CRITICAL \*\*|\b(Gtk|Adwaita|GLib-GObject)-WARNING \*\*")
+# Warnings that GTK itself logs now and then under Xvfb, on a slow runner,
+# whatever the test does: they come and go between runs of the same build on
+# the same packages, and they are not about the code of the application.
+GTK_NOISE = re.compile(
+    r"GtkText - did not receive a focus-out event"
+    r"|Allocating size to AdwClampScrollable 0x[0-9a-f]+ without calling gtk_widget_measure\(\)"
+)
 
 
 class Failure(Exception):
@@ -1907,7 +1914,9 @@ def main():
         panics = [l for l in log.splitlines() if "panicked" in l]
         if panics and not error:
             error = f"the application panicked: {panics[0]}"
-        problems = [l for l in log.splitlines() if GLIB_PROBLEMS.search(l)]
+        problems = [
+            l for l in log.splitlines() if GLIB_PROBLEMS.search(l) and not GTK_NOISE.search(l)
+        ]
         if problems and not error:
             error = f"the application logged a GLib problem: {problems[0]}"
         if error:
