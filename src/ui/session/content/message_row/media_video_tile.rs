@@ -805,6 +805,11 @@ impl MediaVideoTile {
             .emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     }
 
+    /// The message this tile displays.
+    pub(crate) fn message(&self) -> Option<model::Message> {
+        self.imp().message.upgrade()
+    }
+
     /// Sets the message this tile displays.
     pub(crate) fn set_message(&self, message: &model::Message) {
         self.imp().message.set(Some(message));

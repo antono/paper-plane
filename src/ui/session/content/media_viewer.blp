@@ -21,6 +21,14 @@ template $PaplMediaViewer: Gtk.Widget {
       }
 
       [end]
+      Gtk.Button save_button {
+        icon-name: "document-save-symbolic";
+        action-name: "media-viewer.save";
+        tooltip-text: _("Save As…");
+        css-classes: ["osd", "circular"];
+      }
+
+      [end]
       Gtk.Box zoom_box {
         spacing: 6;
         visible: false;
@@ -69,5 +77,14 @@ template $PaplMediaViewer: Gtk.Widget {
         }
       };
     };
+  }
+}
+
+menu context_menu_model {
+  section {
+    item {
+      label: _("_Save As…");
+      action: "media-viewer.save";
+    }
   }
 }
