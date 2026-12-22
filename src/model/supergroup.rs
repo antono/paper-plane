@@ -29,6 +29,10 @@ mod imp {
         /// topics.
         #[property(get)]
         pub(super) is_forum: Cell<bool>,
+        /// Whether those who join by a link must be approved by an
+        /// administrator first.
+        #[property(get)]
+        pub(super) join_by_request: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -75,6 +79,7 @@ impl From<tdlib::types::Supergroup> for Supergroup {
         imp.status
             .replace(model::BoxedChatMemberStatus(td_supergroup.status));
         imp.is_forum.set(td_supergroup.is_forum);
+        imp.join_by_request.set(td_supergroup.join_by_request);
 
         obj
     }
@@ -113,8 +118,17 @@ impl Supergroup {
         self.notify_is_forum();
     }
 
+    fn set_join_by_request(&self, join_by_request: bool) {
+        if self.join_by_request() == join_by_request {
+            return;
+        }
+        self.imp().join_by_request.set(join_by_request);
+        self.notify_join_by_request();
+    }
+
     pub(crate) fn update(&self, td_supergroup: tdlib::types::Supergroup) {
         self.set_is_forum(td_supergroup.is_forum);
+        self.set_join_by_request(td_supergroup.join_by_request);
         self.set_username(
             td_supergroup
                 .usernames

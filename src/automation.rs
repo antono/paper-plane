@@ -318,6 +318,28 @@ impl Application {
                 None => log::warn!("auto-info-activate: missing parameters"),
             },
         );
+        self.add_auto_action(
+            "auto-member-action",
+            Some(glib::VariantTy::new("(xs)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, String)>()) {
+                Some((id, action)) => match app.info_dialog() {
+                    Some(dialog) if dialog.automation_member_action(id, &action) => {}
+                    _ => log::warn!("auto-member-action: no {action} for member {id}"),
+                },
+                None => log::warn!("auto-member-action: missing parameters"),
+            },
+        );
+        self.add_auto_action(
+            "auto-manage",
+            Some(glib::VariantTy::new("(ss)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(String, String)>()) {
+                Some((what, arg)) => match app.info_dialog() {
+                    Some(dialog) if dialog.automation_manage(&what, &arg) => {}
+                    _ => log::warn!("auto-manage: cannot {what}"),
+                },
+                None => log::warn!("auto-manage: missing parameters"),
+            },
+        );
         self.add_auto_action("auto-copy-selected", None, |app, _| {
             app.auto_copy_selected()
         });
@@ -529,16 +551,20 @@ impl Application {
     /// Activates the `index`th item of a tab (`media`, `files`, `links`,
     /// `voice`, `music`) of the open chat info dialog, as a click does.
     fn auto_info_activate(&self, page: &str, index: i32) {
-        let Some(dialog) = self
-            .auto_window()
-            .and_then(|w| descendant::<ui::ChatInfoWindow>(w.upcast_ref()))
-        else {
+        let Some(dialog) = self.info_dialog() else {
             log::warn!("auto-info-activate: no chat info dialog");
             return;
         };
         if !dialog.activate_shared_item(page, index) {
             log::warn!("auto-info-activate: no item {index} in {page}");
         }
+    }
+
+    /// The chat info dialog on top, e.g. that of a member over that of
+    /// their group.
+    fn info_dialog(&self) -> Option<ui::ChatInfoWindow> {
+        self.auto_window()
+            .and_then(|w| descendants::<ui::ChatInfoWindow>(w.upcast_ref()).pop())
     }
 
     fn auto_window(&self) -> Option<ui::Window> {
@@ -1036,12 +1062,11 @@ impl Application {
                 }
             });
         }
-        if let Some(chat) = self
-            .auto_window()
-            .and_then(|w| descendant::<ui::ChatInfoWindow>(w.upcast_ref()))
-            .and_then(|dialog| dialog.chat().cloned())
-        {
-            out.push_str(&format!("profile\t{}\n", chat.id()));
+        if let Some(dialog) = self.info_dialog() {
+            if let Some(chat) = dialog.chat() {
+                out.push_str(&format!("profile\t{}\n", chat.id()));
+            }
+            out.push_str(&dialog.automation_state());
         }
         if let Some(dialog) = self.new_chat_dialog() {
             out.push_str(&format!(

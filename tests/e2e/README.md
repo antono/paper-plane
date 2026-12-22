@@ -115,6 +115,28 @@ directory.
   back (the `focus`, `action-bar` and `composer-text` lines of `auto-state`).
   Then `hotkeys.toml` is written: its key replaces the default at once, and a
   wrong entry is shown in a toast.
+- **group-members-and-management**: the profile of a forum the user owns
+  (`forum-owner.json`) shows its members first, with their roles and the
+  actions of their menus (the `member`, `management` and `invite-link`
+  lines of `auto-state`); through `auto-member-action` the owner makes Alice
+  an admin (`setChatMemberStatus`, without the right to promote) and
+  dismisses her, and removes Bob (`banChatMember`); `auto-manage` searches
+  the members (`getSupergroupMembers` with a query), copies the primary
+  invite link (made once, `replacePrimaryChatInviteLink`), creates another
+  (`createChatInviteLink`), resets the primary one and turns on the approval
+  of new members (`toggleSupergroupJoinByRequest`); a click on Alice opens
+  her profile over that of the group.
+- **group-members-without-admin-rights**: an ordinary member of the forum
+  sees the members and their roles, with no actions and no management of
+  the links.
+- **group-made-public-and-private**: the owner of a new basic group types
+  its public link (`auto-manage` `username`): a taken one (the scenario's
+  `taken_usernames`) and a short one are refused with a toast after
+  `checkChatUsername`, with nothing changed; a pasted `https://t.me/…` link
+  makes a supergroup of the group (`upgradeBasicGroupChatToSupergroupChat`,
+  then `setSupergroupUsername`), which is opened with its profile instead of
+  the basic group (the `public-link` line of `auto-state`); an empty link
+  makes it private again.
 - **mcp-server-with-and-without-the-window**: the MCP server (`src/mcp`)
   through `paper-plane --mcp`, with settings in a key file shared with the
   bridge and a short runtime directory of its own. Next to the open window: a

@@ -63,6 +63,12 @@ template $PaplChatInfoWindow : Adw.Dialog {
                 selection-mode: none;
               }
 
+              // Adding members and the links to join a group, for those who
+              // may; filled in once the rights of the user are known.
+              Adw.PreferencesGroup management_group {
+                visible: false;
+              }
+
               Box shared_media_box {
                 styles ["shared-media"]
 
@@ -94,6 +100,21 @@ template $PaplChatInfoWindow : Adw.Dialog {
                   // garbage for a long list, and is slow on phones.
                   enable-transitions: false;
                   notify::visible-child-name => $on_visible_page_changed() swapped;
+
+                  // The members of a group, with their roles; the first tab
+                  // of a group, as in Telegram.
+                  Adw.ViewStackPage {
+                    name: "members";
+                    title: _("Members");
+                    visible: false;
+
+                    child: ListBox members_list {
+                      styles ["boxed-list"]
+
+                      selection-mode: none;
+                      valign: start;
+                    };
+                  }
 
                   Adw.ViewStackPage {
                     name: "media";

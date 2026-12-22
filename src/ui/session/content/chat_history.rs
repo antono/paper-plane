@@ -1115,6 +1115,26 @@ impl ChatHistory {
     /// of a message in it.
     pub(crate) fn open_profile(&self, chat: &model::Chat) {
         let dialog = ui::ChatInfoWindow::new(chat);
+        // E.g. a member of a group opens over the profile of the group.
+        dialog.connect_open_profile(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat| obj.open_profile(&chat)
+        ));
+        // A basic group made public is a new supergroup chat.
+        dialog.connect_chat_upgraded(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat| {
+                if let Some(session) = obj
+                    .ancestor(ui::Session::static_type())
+                    .and_downcast::<ui::Session>()
+                {
+                    session.open_chat(chat.id());
+                }
+                obj.open_profile(&chat);
+            }
+        ));
         // A shared media, file or link activated in the profile is shown in
         // the history while its chat is the open one. The profile of another
         // chat, e.g. of a sender, opens that chat instead.
