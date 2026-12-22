@@ -213,9 +213,8 @@ mod imp {
         /// A line between the column of folders and the chats.
         fn update_folder_separator(&self) {
             let bar = &*self.folder_bar;
-            self.folder_separator.set_visible(
-                bar.is_visible() && bar.orientation() == gtk::Orientation::Vertical,
-            );
+            self.folder_separator
+                .set_visible(bar.is_visible() && bar.orientation() == gtk::Orientation::Vertical);
         }
 
         #[template_callback]
