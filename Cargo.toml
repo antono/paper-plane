@@ -69,6 +69,27 @@ tdlib = { version = "1.5", package = "tdlib-rs", default-features = false, featu
 lto = true
 codegen-units = 1
 
+# The image decoders are optimized in debug builds too: unoptimized, a
+# photo of the media viewer takes ~300 ms to decode instead of ~11 ms.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+
 # tdlib-rs 1.5.0 of the fork of Paper Plane (not on crates.io yet), as
 # packaged by `cargo package`: the API is generated from the TL schema of the
 # TDLib it is built against (see crates/tdlib-rs/build.rs).
