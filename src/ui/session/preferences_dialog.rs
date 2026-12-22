@@ -14,6 +14,10 @@ use crate::config;
 use crate::ui;
 use crate::utils;
 
+/// The values of the `chat-folders-position` setting, in the order of the
+/// preferences row.
+const CHAT_FOLDERS_POSITIONS: [&str; 2] = ["top", "left"];
+
 /// The values of the `forum-topics-position` setting, in the order of the
 /// preferences row.
 const FORUM_TOPICS_POSITIONS: [&str; 4] = ["auto", "left", "top", "hidden"];
@@ -37,6 +41,8 @@ mod imp {
         pub(super) follow_system_colors_switch: TemplateChild<gtk::Switch>,
         #[template_child]
         pub(super) dark_theme_switch: TemplateChild<gtk::Switch>,
+        #[template_child]
+        pub(super) chat_folders_position_row: TemplateChild<adw::ComboRow>,
         #[template_child]
         pub(super) forum_topics_position_row: TemplateChild<adw::ComboRow>,
         #[template_child]
@@ -243,6 +249,29 @@ impl PreferencesDialog {
                 &*imp.run_in_background_switch,
                 "active",
             )
+            .build();
+
+        // Where the chat folders are shown, in the order of the row.
+        settings
+            .bind(
+                "chat-folders-position",
+                &*imp.chat_folders_position_row,
+                "selected",
+            )
+            .mapping(|variant, _| {
+                let value = variant.get::<String>()?;
+                let index = CHAT_FOLDERS_POSITIONS
+                    .iter()
+                    .position(|position| *position == value)
+                    .unwrap_or(0);
+                Some((index as u32).to_value())
+            })
+            .set_mapping(|value, _| {
+                let index = value.get::<u32>().ok()? as usize;
+                CHAT_FOLDERS_POSITIONS
+                    .get(index)
+                    .map(|position| position.to_variant())
+            })
             .build();
 
         // Where the topics of a forum are shown, in the order of the row.

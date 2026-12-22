@@ -77,6 +77,15 @@
       <summary>Keep Messages For</summary>
       <description>The number of days the copies of messages are kept after they were last seen or deleted. 0 keeps them forever.</description>
     </key>
+    <key name="chat-folders-position" type="s">
+      <choices>
+        <choice value="top"/>
+        <choice value="left"/>
+      </choices>
+      <default>'top'</default>
+      <summary>Chat Folders Position</summary>
+      <description>Where the chat folders are shown in the list of chats: "top" shows them in a row above the chats, "left" in a column beside them.</description>
+    </key>
     <key name="forum-topics-position" type="s">
       <choices>
         <choice value="auto"/>

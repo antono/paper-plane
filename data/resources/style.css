@@ -65,6 +65,15 @@ chatfolderbar .navigation-tabbar row chatfolderrow {
   padding: 6px;
 }
 
+/* The folders in a column on the left of the chats. */
+chatfolderbar.vertical .navigation-tabbar {
+  margin: 3px 0;
+}
+
+chatfolderbar.vertical .navigation-tabbar row {
+  margin: 1px 4px;
+}
+
 .unread-count {
   background-color: @accent_bg_color;
   color: @accent_fg_color;
