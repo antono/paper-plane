@@ -199,7 +199,13 @@ mod imp {
         #[template_child]
         pub(super) action_bar_stack: TemplateChild<gtk::Stack>,
         #[template_child]
+        pub(super) auto_delete_box: TemplateChild<gtk::Box>,
+        #[template_child]
         pub(super) auto_delete_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) keep_history_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) keep_history_switch: TemplateChild<gtk::Switch>,
     }
 
     #[glib::object_subclass]
@@ -430,6 +436,16 @@ mod imp {
                 move |_| obj.open_bot_menu()
             ));
 
+            self.keep_history_switch.connect_active_notify(clone!(
+                #[weak]
+                obj,
+                move |switch| {
+                    if let Some(chat) = obj.chat() {
+                        chat.set_keeps_history(switch.is_active());
+                    }
+                }
+            ));
+
             obj.create_signal_groups();
         }
 
@@ -439,7 +455,7 @@ mod imp {
                     bot.disconnect(handler);
                 }
             }
-            self.auto_delete_label.unparent();
+            self.auto_delete_box.unparent();
             self.top_bar_revealer.unparent();
             self.reply_keyboard_revealer.unparent();
             self.command_suggestions_revealer.unparent();
@@ -496,6 +512,16 @@ impl ChatActionBar {
         );
         chat_signal_group.connect_notify_local(
             Some("message-auto-delete-time"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_auto_delete_notice();
+                }
+            ),
+        );
+        chat_signal_group.connect_notify_local(
+            Some("keeps-history"),
             clone!(
                 #[weak(rename_to = obj)]
                 self,
@@ -1659,24 +1685,49 @@ impl ChatActionBar {
 
     /// The notice of how soon the messages are deleted, if it is shown.
     pub(crate) fn auto_delete_notice(&self) -> Option<glib::GString> {
-        let label = &self.imp().auto_delete_label;
-        label.is_visible().then(|| label.label())
+        let imp = self.imp();
+        imp.auto_delete_box
+            .is_visible()
+            .then(|| imp.auto_delete_label.label())
+    }
+
+    /// Whether the "Keep history" switch is shown and on, if it is shown.
+    pub(crate) fn keeps_history_switch(&self) -> Option<bool> {
+        let imp = self.imp();
+        (imp.auto_delete_box.is_visible() && imp.keep_history_box.is_visible())
+            .then(|| imp.keep_history_switch.is_active())
+    }
+
+    /// Flips the "Keep history" switch, as a click would.
+    pub(crate) fn set_keeps_history_switch(&self, keep: bool) {
+        self.imp().keep_history_switch.set_active(keep);
     }
 
     /// Shows how soon the messages are deleted above the composer, in a chat
-    /// whose messages are deleted automatically.
+    /// whose messages are deleted automatically, with a switch to keep their
+    /// history anyway (not in secret chats, which are never archived).
     fn update_auto_delete_notice(&self) {
         let imp = self.imp();
-        let time = self
-            .chat()
+        let chat = self.chat();
+        let time = chat
+            .as_ref()
             .map_or(0, |chat| chat.message_auto_delete_time());
         let shown =
             time > 0 && imp.action_bar_stack.visible_child_name().as_deref() == Some("entry");
-        if shown {
-            imp.auto_delete_label
-                .set_label(&strings::auto_delete_notice(time));
+        if let Some(chat) = chat.filter(|_| shown) {
+            let can_keep = !matches!(chat.chat_type(), model::ChatType::Secret(_));
+            let keeps_history = can_keep && chat.keeps_history();
+            imp.auto_delete_label.set_label(&if keeps_history {
+                strings::auto_delete_kept_notice(time)
+            } else {
+                strings::auto_delete_notice(time)
+            });
+            imp.keep_history_box.set_visible(can_keep);
+            if imp.keep_history_switch.is_active() != keeps_history {
+                imp.keep_history_switch.set_active(keeps_history);
+            }
         }
-        imp.auto_delete_label.set_visible(shown);
+        imp.auto_delete_box.set_visible(shown);
     }
 
     fn update_signal_groups(&self) {

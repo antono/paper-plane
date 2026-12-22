@@ -16,5 +16,8 @@
         { "id": 1, "text": "Bob says hello", "ago": 86400 }
       ]
     }
+  ],
+  "remote": [
+    { "after_sent": "time is up", "chat": 1001, "delete": [1] }
   ]
 }

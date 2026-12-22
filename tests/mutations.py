@@ -796,6 +796,14 @@ MUTATIONS = [
      "            if self.ghost_mode() {\n",
      "            if false {\n",
      "e2e:ghost-mode-keeps-viewed-messages-unread"),
+    ("keep history", "keep history: auto-deleting messages are archived", "src/model/message_archive.rs",
+     "&& (message.auto_delete_in == 0.0 || keeps_history)",
+     "&& message.auto_delete_in == 0.0",
+     "unit:model::chat::tests::kept_history_keeps_auto_deleted_messages"),
+    ("keep history", "keep history: without keep-deleted-messages", "src/model/message_archive.rs",
+     "        self.is_enabled() || self.keeps_history(chat_id)\n",
+     "        self.is_enabled()\n",
+     "e2e:keep-history-keeps-auto-deleted-messages"),
 ]
 
 

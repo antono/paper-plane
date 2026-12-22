@@ -870,10 +870,11 @@ impl Row {
             "message-row.show-edit-history",
             message.as_ref().is_some_and(|message| {
                 message.is_edited()
-                    && message
-                        .chat_()
-                        .session()
-                        .is_some_and(|session| session.message_archive().is_enabled())
+                    && message.chat_().session().is_some_and(|session| {
+                        session
+                            .message_archive()
+                            .is_enabled_for(message.chat_().id())
+                    })
             }),
         );
 

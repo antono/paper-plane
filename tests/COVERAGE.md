@@ -93,6 +93,17 @@ receipt; once it is off, the messages viewed from then on are read:
 `e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutation in
 tests/mutations.py.
 
+Keeping the history of a chat with auto-delete (the "Keep history" switch
+next to the auto-delete notice above the composer, kept per chat in the
+message archive): its auto-deleting messages are archived, also the ones
+already shown and while `keep-deleted-messages` is off, so they stay in the
+chat marked as deleted, and the notice says so:
+`e2e:keep-history-keeps-auto-deleted-messages`,
+`unit:model::chat::tests::kept_history_keeps_auto_deleted_messages`,
+`unit:model::message_archive::tests::kept_chats_are_archived_while_disabled`,
+`unit:model::message_archive::tests::kept_chats_are_saved_and_survive_clearing`
+and the `keep history` mutations in tests/mutations.py.
+
 Saving files to disk: "Save As…" in the message menu (photos, videos, GIFs,
 documents, audio, voice and video notes; in an album the tile the menu was
 opened on) and in the media viewer (a button in the header, Ctrl+S, the menu
