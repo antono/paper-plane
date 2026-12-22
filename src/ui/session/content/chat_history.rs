@@ -142,6 +142,8 @@ mod imp {
         pub(super) is_picking_chat: Cell<bool>,
         /// Whether the view is narrow, as on phones, see `narrow`.
         pub(super) narrow: Cell<bool>,
+        /// Whether ghost mode is on, see `ghost_mode`.
+        pub(super) ghost_mode: Cell<bool>,
         /// The settings, kept to follow `forum-topics-position` and `ghost-mode`. They are
         /// missing in unit tests, which have no settings schema.
         pub(super) settings: OnceCell<Option<gio::Settings>>,
@@ -357,6 +359,9 @@ mod imp {
                     glib::ParamSpecBoolean::builder("narrow")
                         .explicit_notify()
                         .build(),
+                    glib::ParamSpecBoolean::builder("ghost-mode")
+                        .explicit_notify()
+                        .build(),
                 ]
             })
         }
@@ -372,6 +377,7 @@ mod imp {
                 "topic" => obj.set_topic(value.get().unwrap()),
                 "sticky" => obj.set_sticky(value.get().unwrap()),
                 "narrow" => obj.set_narrow(value.get().unwrap()),
+                "ghost-mode" => obj.set_ghost_mode(value.get().unwrap()),
                 _ => unimplemented!(),
             }
         }
@@ -386,6 +392,7 @@ mod imp {
                 "sticky" => obj.sticky().to_value(),
                 "is-secret-chat" => obj.is_secret_chat().to_value(),
                 "narrow" => obj.narrow().to_value(),
+                "ghost-mode" => obj.ghost_mode().to_value(),
                 _ => unimplemented!(),
             }
         }
@@ -1411,6 +1418,12 @@ impl ChatHistory {
                 .map(|_| gio::Settings::new(crate::config::APP_ID))
         });
         if let Some(settings) = settings {
+            // Ghost mode follows the setting, which the toggle and the
+            // hotkey of `app.ghost-mode` change.
+            settings
+                .bind("ghost-mode", self, "ghost-mode")
+                .get()
+                .build();
             settings.connect_changed(
                 Some("forum-topics-position"),
                 clone!(
@@ -1424,14 +1437,21 @@ impl ChatHistory {
         self.connect_notify_local(Some("topic"), |obj, _| obj.update_topics_bars());
     }
 
-    /// Whether the `ghost-mode` setting is on, off without a settings schema
-    /// (unit tests).
-    fn ghost_mode(&self) -> bool {
-        self.imp()
-            .settings
-            .get()
-            .and_then(Option::as_ref)
-            .is_some_and(|settings| settings.boolean("ghost-mode"))
+    /// Whether ghost mode is on: the `ghost-mode` setting, off without a
+    /// settings schema (unit tests).
+    pub(crate) fn ghost_mode(&self) -> bool {
+        self.imp().ghost_mode.get()
+    }
+
+    /// Turns ghost mode on or off: viewed messages are then not reported,
+    /// and the background shows ghosts, so that the mode is seen.
+    pub(crate) fn set_ghost_mode(&self, ghost_mode: bool) {
+        let imp = self.imp();
+        if imp.ghost_mode.replace(ghost_mode) == ghost_mode {
+            return;
+        }
+        imp.background.set_ghost(ghost_mode);
+        self.notify("ghost-mode");
     }
 
     /// Shows the other topics of a forum beside the messages of a topic: on
@@ -2487,6 +2507,7 @@ pub(crate) fn gtk_check() {
     selection_gtk_check();
     message_tap_gtk_check();
     corner_buttons_gtk_check();
+    ghost_background_gtk_check();
 
     eprintln!("secret chat style in the chat history");
 
@@ -2724,6 +2745,44 @@ fn corner_buttons_gtk_check() {
         assert_eq!(history.corner_buttons(), (false, 0, 1));
 
         history.set_chat(None);
+    });
+}
+
+/// The background shows the ghosts while ghost mode is on, and the usual
+/// pattern again once it is off; the history is off without a setting.
+#[cfg(test)]
+fn ghost_background_gtk_check() {
+    use crate::model::test_support::*;
+
+    eprintln!("ghost mode: the background shows ghosts");
+    isolated(|| {
+        let history = ChatHistory::new();
+        let background = &history.imp().background;
+        assert!(!history.ghost_mode());
+        assert!(!background.is_ghost());
+        assert!(!background.has_css_class("ghost"));
+
+        history.set_property("ghost-mode", true);
+        assert!(history.ghost_mode());
+        assert!(background.has_css_class("ghost"));
+
+        // Turned on twice, it is still on; turned off, the ghosts go away.
+        history.set_ghost_mode(true);
+        assert!(background.is_ghost());
+        history.set_property("ghost-mode", false);
+        assert!(!history.ghost_mode());
+        assert!(!background.has_css_class("ghost"));
+
+        // A widget that follows the setting through a binding.
+        let source = gtk::Switch::new();
+        source
+            .bind_property("active", &history, "ghost-mode")
+            .sync_create()
+            .build();
+        source.set_active(true);
+        assert!(background.is_ghost());
+        source.set_active(false);
+        assert!(!background.is_ghost());
     });
 }
 
