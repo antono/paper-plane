@@ -9,6 +9,8 @@ use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::time::Duration;
 
 use gio::prelude::*;
 use gio::subclass::prelude::*;
@@ -270,6 +272,13 @@ mod list_imp {
         pub(super) mentions: RefCell<HashMap<i32, i32>>,
         pub(super) is_syncing_mentions: Cell<bool>,
         pub(super) needs_mention_sync: Cell<bool>,
+        /// Whether `load_all` is loading the pages of topics.
+        pub(super) is_loading_all: Cell<bool>,
+        /// The topics being fetched again by `refresh`.
+        pub(super) refreshing: RefCell<HashSet<i32>>,
+        /// The topics to fetch again once their running refresh is over, as
+        /// it may have missed a change, e.g. another new message.
+        pub(super) needs_refresh: RefCell<HashSet<i32>>,
     }
 
     #[glib::object_subclass]
@@ -348,6 +357,62 @@ impl ForumTopicList {
         self.imp().is_loading.get()
     }
 
+    /// The unread messages of all topics, or `None` while some topics are
+    /// not loaded yet.
+    pub(crate) fn total_unread_count(&self) -> Option<i32> {
+        if self.has_more() {
+            return None;
+        }
+        Some(
+            self.imp()
+                .list
+                .borrow()
+                .iter()
+                .map(ForumTopic::unread_count)
+                .sum(),
+        )
+    }
+
+    /// Updates the unread count of the chat, which follows the topics.
+    fn update_chat_unread_count(&self) {
+        if let Some(chat) = self.imp().chat.upgrade() {
+            chat.update_unread_count();
+        }
+    }
+
+    /// Loads all the pages of topics in the background, e.g. to count the
+    /// unread messages of the chat.
+    pub(crate) fn load_all(&self) {
+        let imp = self.imp();
+        if !self.has_more() || imp.is_loading_all.replace(true) {
+            return;
+        }
+        let obj = self.downgrade();
+        crate::utils::spawn(async move {
+            loop {
+                let Some(list) = obj.upgrade() else {
+                    return;
+                };
+                if !list.has_more() {
+                    break;
+                }
+                // A page that the topic list is loading on scroll.
+                if list.is_loading() {
+                    drop(list);
+                    glib::timeout_future(Duration::from_millis(100)).await;
+                    continue;
+                }
+                if let Err(e) = list.load_more().await {
+                    log::warn!("Couldn't load the forum topics: {e:?}");
+                    break;
+                }
+            }
+            if let Some(list) = obj.upgrade() {
+                list.imp().is_loading_all.set(false);
+            }
+        });
+    }
+
     /// Loads the next page of topics. Returns whether more topics can be
     /// loaded.
     pub(crate) async fn load_more(&self) -> Result<bool, tdlib::types::Error> {
@@ -402,6 +467,7 @@ impl ForumTopicList {
         if is_first_page {
             self.sync_mentions();
         }
+        self.update_chat_unread_count();
 
         Ok(has_more)
     }
@@ -429,6 +495,7 @@ impl ForumTopicList {
                 topic
             }
         };
+        self.update_chat_unread_count();
 
         Some(topic)
     }
@@ -467,19 +534,28 @@ impl ForumTopicList {
         if let Some(position) = position {
             imp.list.borrow_mut().remove(position);
             self.items_changed(position as u32, 1, 0);
+            self.update_chat_unread_count();
         }
     }
 
     /// Fetches the topic with the id `id` again, e.g. after a new message,
     /// as TDLib doesn't send updates of the unread count and the order of
     /// the topics.
+    ///
+    /// A topic is fetched once at a time: the refreshes asked for meanwhile,
+    /// e.g. by a burst of messages in a busy forum, make one more fetch.
     pub(crate) fn refresh(&self, id: i32) {
-        let Some(chat) = self.imp().chat.upgrade() else {
+        let imp = self.imp();
+        let Some(chat) = imp.chat.upgrade() else {
             return;
         };
         let Ok(client_id) = chat.client_id() else {
             return;
         };
+        if !imp.refreshing.borrow_mut().insert(id) {
+            imp.needs_refresh.borrow_mut().insert(id);
+            return;
+        }
         let chat_id = chat.id();
         let obj = self.downgrade();
 
@@ -488,6 +564,10 @@ impl ForumTopicList {
             let Some(obj) = obj.upgrade() else {
                 return;
             };
+            obj.imp().refreshing.borrow_mut().remove(&id);
+            if obj.imp().needs_refresh.borrow_mut().remove(&id) {
+                obj.refresh(id);
+            }
             match result {
                 Ok(tdlib::enums::ForumTopic::ForumTopic(topic)) => {
                     obj.upsert(topic);
@@ -765,6 +845,42 @@ mod tests {
             assert_eq!(news.unread_mention_count(), 3);
             list.upsert(forum_topic(-100, 3, "Off-topic", 20, false));
             assert_eq!(off.unread_mention_count(), 2);
+        });
+    }
+
+    /// TDLib doesn't follow the reads of the topics in the unread count of
+    /// the forum, so once all topics are loaded, it is the sum of theirs.
+    #[test]
+    fn unread_count_of_a_forum_follows_its_topics() {
+        isolated(|| {
+            let session = session();
+            let chat = add_forum_chat(&session, -100);
+            session.handle_update(tdlib::enums::Update::ChatReadInbox(
+                types::UpdateChatReadInbox {
+                    chat_id: -100,
+                    last_read_inbox_message_id: 0,
+                    unread_count: 7,
+                },
+            ));
+            assert_eq!(chat.unread_count(), 7);
+
+            let list = chat.forum_topics().unwrap();
+            let mut news = forum_topic(-100, 2, "News", 30, false);
+            news.unread_count = 2;
+            list.upsert(news);
+            // Some topics are not loaded yet: TDLib's count is kept.
+            assert_eq!(chat.unread_count(), 7);
+
+            list.set_has_more(false);
+            let mut off = forum_topic(-100, 3, "Off-topic", 20, false);
+            off.unread_count = 1;
+            list.upsert(off);
+            assert_eq!(chat.unread_count(), 3);
+
+            // All topics read: no unread messages, whatever TDLib reports.
+            list.upsert(forum_topic(-100, 2, "News", 30, false));
+            list.upsert(forum_topic(-100, 3, "Off-topic", 20, false));
+            assert_eq!(chat.unread_count(), 0);
         });
     }
 

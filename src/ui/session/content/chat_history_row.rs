@@ -22,6 +22,8 @@ mod imp {
         /// The selection this row follows while it is mapped.
         pub(super) selection_handler:
             RefCell<Option<(ui::MessageSelection, glib::SignalHandlerId)>>,
+        /// The "New Messages" bar above the oldest new message.
+        pub(super) new_messages_bar: gtk::Label,
     }
 
     #[glib::object_subclass]
@@ -29,9 +31,35 @@ mod imp {
         const NAME: &'static str = "PaplChatHistoryRow";
         type Type = super::ChatHistoryRow;
         type ParentType = adw::Bin;
+
+        fn class_init(klass: &mut Self::Class) {
+            // The bar above the message or event row.
+            klass.set_layout_manager_type::<gtk::BoxLayout>();
+        }
     }
 
     impl ObjectImpl for ChatHistoryRow {
+        fn constructed(&self) {
+            self.parent_constructed();
+            let obj = self.obj();
+
+            if let Some(layout) = obj.layout_manager().and_downcast::<gtk::BoxLayout>() {
+                layout.set_orientation(gtk::Orientation::Vertical);
+            }
+
+            let bar = &self.new_messages_bar;
+            bar.set_label(&gettext("New Messages"));
+            bar.add_css_class("new-messages-bar");
+            bar.set_visible(false);
+            // The first child: the message or event row of the bin comes
+            // after it.
+            bar.insert_after(&*obj, None::<&gtk::Widget>);
+        }
+
+        fn dispose(&self) {
+            self.new_messages_bar.unparent();
+        }
+
         fn properties() -> &'static [glib::ParamSpec] {
             static PROPERTIES: OnceLock<Vec<glib::ParamSpec>> = OnceLock::new();
             PROPERTIES.get_or_init(|| {
@@ -77,6 +105,7 @@ mod imp {
             }
             obj.sync_selection();
             obj.sync_highlight();
+            obj.sync_new_messages_bar();
         }
 
         fn unmap(&self) {
@@ -187,6 +216,7 @@ impl ChatHistoryRow {
         self.imp().item.replace(item);
         self.sync_selection();
         self.sync_highlight();
+        self.sync_new_messages_bar();
         self.notify("item");
     }
 
@@ -210,6 +240,23 @@ impl ChatHistoryRow {
     /// Tints the row if it shows the message that was jumped to. Like the
     /// selection, the state is computed from the item, as the row is
     /// recycled.
+    /// Shows the "New Messages" bar above the oldest new message of the
+    /// chat history. Like the highlight, it is computed from the item, as
+    /// the list view recycles the row.
+    pub(crate) fn sync_new_messages_bar(&self) {
+        let first_new = self
+            .chat_history()
+            .map(|history| history.first_new_message_id())
+            .unwrap_or_default();
+        let shown = first_new != 0
+            && self.item().is_some_and(|item| {
+                item.downcast_ref::<model::ChatHistoryItem>()
+                    .and_then(model::ChatHistoryItem::message)
+                    .is_some_and(|message| message.id() == first_new)
+            });
+        self.imp().new_messages_bar.set_visible(shown);
+    }
+
     pub(crate) fn sync_highlight(&self) {
         if !self.is_mapped() {
             return;
