@@ -2479,6 +2479,23 @@ def mcp_server_with_and_without_the_window(app, runtime):
     time.sleep(5)
     app.assert_alive()
 
+    # Quitting Paper Plane while a client is connected: the bridge starts it
+    # again without a window, and the session of the client goes on.
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.quit()
+    assert [c["id"] for c in mcp.call("list_chats")["chats"]] == [1001, 1002]
+    headless = bus_pid()
+    assert headless and headless != pid, "the bridge did not start Paper Plane again"
+    app.process = Pid(headless)
+    assert app.state()["window"][0] == "false", "the application started with a window"
+    result = subprocess.run(
+        [app.args.app], env=app.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    app.wait_for("the window", lambda: app.state()["window"][0] == "true")
+    mcp.close()
+
     # Closing the window while a client is connected keeps it for the client,
     # even without run-in-background; it quits after the client leaves.
     mcp = McpClient(app)
@@ -2526,6 +2543,12 @@ def test_hotkeys_follow_the_config_file(app):
         app.action("auto-hotkey", f"'{keys}'")
 
     app.wait_for("Alice's chat", lambda: open_chat() == "1001")
+    # The keys move from the selected chat: wait for it and the next one.
+    app.wait_for(
+        "both chats in the chat list, Alice's selected",
+        lambda: {"1001", "1002"} <= {row[0] for row in app.chat_rows()}
+        and app.state().get("selected-chat", [None])[0] == "1001",
+    )
 
     # The chat list
     press("<Control>Tab")
@@ -2541,6 +2564,8 @@ def test_hotkeys_follow_the_config_file(app):
     # Escape ends it; Ctrl+Up and Ctrl+Down choose the message to reply to.
     app.action("auto-composer-text", "''")
     app.wait_for("the focused composer", lambda: "GtkTextView" in app.state()["focus"][0])
+    # Up edits a shown message: wait for the history of the chat opened again.
+    app.wait_for("the last own message", lambda: (r := history_ids(app, 1001)) and 2 in r[1])
     press("Up")
     app.wait_for("the edit of the last own message", lambda: bar() == "Editing(2)")
     press("Escape")
