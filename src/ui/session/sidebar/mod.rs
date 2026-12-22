@@ -12,6 +12,7 @@ use std::cell::OnceCell;
 use glib::clone;
 use glib::closure;
 use glib::Properties;
+use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -68,6 +69,13 @@ mod imp {
         pub(super) chat_list: TemplateChild<ChatList>,
         #[template_child]
         pub(super) archive_chat_list: TemplateChild<ChatList>,
+        #[template_child]
+        pub(super) content_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) folder_separator: TemplateChild<gtk::Separator>,
+        /// The settings, kept to follow `chat-folders-position`. They are
+        /// missing where the schema is not installed, as in the tests.
+        pub(super) settings: OnceCell<Option<gio::Settings>>,
     }
 
     #[glib::object_subclass]
@@ -166,6 +174,50 @@ mod imp {
             obj.notify_session();
         }
 
+        /// Shows the chat folders in a row above the chats or in a column
+        /// on their left, as the `chat-folders-position` setting says.
+        fn update_folder_bar_position(&self) {
+            let left = self
+                .settings
+                .get()
+                .and_then(Option::as_ref)
+                .is_some_and(|settings| settings.string("chat-folders-position") == "left");
+            self.place_folder_bar(left);
+        }
+
+        /// Puts the folder bar in a column on the left of the chats, or in
+        /// a row above them.
+        pub(super) fn place_folder_bar(&self, left: bool) {
+            let bar = self.folder_bar.get();
+            let content_box = self.content_box.upcast_ref::<gtk::Widget>();
+            let in_column = bar.parent().as_ref() == Some(content_box);
+
+            if left && !in_column {
+                self.main_view.remove(&bar);
+                self.content_box.prepend(&bar);
+            } else if !left && in_column {
+                self.content_box.remove(&bar);
+                // The folder bar is the last of the top bars.
+                self.main_view.add_top_bar(&bar);
+            }
+
+            bar.set_orientation(if left {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+
+            self.update_folder_separator();
+        }
+
+        /// A line between the column of folders and the chats.
+        fn update_folder_separator(&self) {
+            let bar = &*self.folder_bar;
+            self.folder_separator.set_visible(
+                bar.is_visible() && bar.orientation() == gtk::Orientation::Vertical,
+            );
+        }
+
         #[template_callback]
         fn close_search(&self) {
             self.navigation_view.pop_to_tag("chats");
@@ -196,6 +248,29 @@ mod imp {
                 .chain_property::<model::ClientStateSession>("chat-folder-list")
                 .chain_property::<model::ChatFolderList>("has-folders")
                 .bind(&self.folder_bar.get(), "visible", Some(obj));
+
+            self.folder_bar.connect_visible_notify(clone!(
+                #[weak]
+                obj,
+                move |_| obj.imp().update_folder_separator()
+            ));
+
+            let settings = self.settings.get_or_init(|| {
+                gio::SettingsSchemaSource::default()
+                    .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                    .map(|_| gio::Settings::new(crate::config::APP_ID))
+            });
+            if let Some(settings) = settings {
+                settings.connect_changed(
+                    Some("chat-folders-position"),
+                    clone!(
+                        #[weak]
+                        obj,
+                        move |_, _| obj.imp().update_folder_bar_position()
+                    ),
+                );
+            }
+            self.update_folder_bar_position();
 
             let archive_chat_list_expr =
                 session_expr.chain_property::<model::ClientStateSession>("archive-chat-list");
@@ -324,6 +399,39 @@ impl Sidebar {
 pub(crate) fn gtk_checks() {
     row::gtk_check();
     selection::gtk_check();
+    gtk_check_folder_bar_position();
     chat_list::gtk_check();
     chat_list::gtk_check_row_pool();
+}
+
+/// The folder bar moves between the top bars and a column on the left.
+#[cfg(test)]
+fn gtk_check_folder_bar_position() {
+    eprintln!("chat folders on the left and at the top");
+
+    let sidebar: Sidebar = glib::Object::new();
+    let imp = sidebar.imp();
+    let bar = imp.folder_bar.get();
+    bar.set_visible(true);
+    let content_box = imp.content_box.get().upcast::<gtk::Widget>();
+
+    for _ in 0..2 {
+        imp.place_folder_bar(true);
+        assert_eq!(bar.parent(), Some(content_box.clone()));
+        assert_eq!(content_box.first_child(), Some(bar.clone().upcast()));
+        assert_eq!(bar.orientation(), gtk::Orientation::Vertical);
+        assert!(bar.has_css_class("vertical"));
+        assert!(imp.folder_separator.is_visible());
+
+        bar.set_visible(false);
+        assert!(!imp.folder_separator.is_visible());
+        bar.set_visible(true);
+
+        imp.place_folder_bar(false);
+        assert_ne!(bar.parent(), Some(content_box.clone()));
+        assert!(bar.parent().is_some());
+        assert_eq!(bar.orientation(), gtk::Orientation::Horizontal);
+        assert!(!bar.has_css_class("vertical"));
+        assert!(!imp.folder_separator.is_visible());
+    }
 }

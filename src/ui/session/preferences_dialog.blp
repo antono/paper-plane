@@ -41,6 +41,22 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
+      title: _("Chat Folders");
+
+      Adw.ComboRow chat_folders_position_row {
+        title: _("Folder Position");
+        subtitle: _("Where the chat folders are shown beside the chats");
+
+        model: StringList {
+          strings [
+            _("Top"),
+            _("Left"),
+          ]
+        };
+      }
+    }
+
+    Adw.PreferencesGroup {
       title: _("Forums");
 
       Adw.ComboRow forum_topics_position_row {
