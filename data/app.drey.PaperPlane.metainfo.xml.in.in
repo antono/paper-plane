@@ -43,6 +43,14 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.1" date="2026-12-22">
+      <description translate="no">
+        <p>Paper Plane 0.4.1 opens the profile of a sender on a click on their avatar.</p>
+        <ul>
+          <li>New: Open the profile of a sender on a click on their avatar.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-21">
       <description translate="no">
         <p>Paper Plane 0.4.0 adds a ghost mode to read messages without read receipts, and keys for the main actions.</p>
