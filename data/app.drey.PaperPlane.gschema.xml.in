@@ -67,7 +67,7 @@
       <description>The maximum size (in bytes) of a file that should be downloaded automatically. Files larger than this will be shown as a preview with a download button.</description>
     </key>
     <key name="keep-deleted-messages" type="b">
-      <default>false</default>
+      <default>true</default>
       <summary>Keep Deleted Messages and Edits</summary>
       <description>Whether to keep a copy of the messages that are received, so that deleted messages and the previous versions of edited messages can be shown. Messages of secret chats and disappearing messages are never kept.</description>
     </key>
