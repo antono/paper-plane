@@ -230,9 +230,9 @@ pub(crate) fn new_admin_rights(is_forum: bool) -> ChatAdministratorRights {
 /// The status that makes a member an administrator with `rights`.
 pub(crate) fn admin_status(rights: ChatAdministratorRights) -> ChatMemberStatus {
     ChatMemberStatus::Administrator(tdlib::types::ChatMemberStatusAdministrator {
-        // TDLib 1.8.71 moved the title of an administrator to the tag of
+        // TDLib 1.8.65 moved the title of an administrator to the tag of
         // the member.
-        #[cfg(not(tdlib_1_8_71))]
+        #[cfg(not(tdlib_1_8_65))]
         custom_title: String::new(),
         can_be_edited: true,
         rights,
@@ -371,7 +371,7 @@ mod tests {
 
     fn admin(can_be_edited: bool, rights: ChatAdministratorRights) -> ChatMemberStatus {
         ChatMemberStatus::Administrator(ChatMemberStatusAdministrator {
-            #[cfg(not(tdlib_1_8_71))]
+            #[cfg(not(tdlib_1_8_65))]
             custom_title: String::new(),
             can_be_edited,
             rights,
