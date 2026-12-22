@@ -2298,6 +2298,12 @@ def test_hotkeys_follow_the_config_file(app):
         app.action("auto-hotkey", f"'{keys}'")
 
     app.wait_for("Alice's chat", lambda: open_chat() == "1001")
+    # The keys move from the selected chat: wait for it and the next one.
+    app.wait_for(
+        "both chats in the chat list, Alice's selected",
+        lambda: {"1001", "1002"} <= {row[0] for row in app.chat_rows()}
+        and app.state().get("selected-chat", [None])[0] == "1001",
+    )
 
     # The chat list
     press("<Control>Tab")
@@ -2313,6 +2319,8 @@ def test_hotkeys_follow_the_config_file(app):
     # Escape ends it; Ctrl+Up and Ctrl+Down choose the message to reply to.
     app.action("auto-composer-text", "''")
     app.wait_for("the focused composer", lambda: "GtkTextView" in app.state()["focus"][0])
+    # Up edits a shown message: wait for the history of the chat opened again.
+    app.wait_for("the last own message", lambda: (r := history_ids(app, 1001)) and 2 in r[1])
     press("Up")
     app.wait_for("the edit of the last own message", lambda: bar() == "Editing(2)")
     press("Escape")
