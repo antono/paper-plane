@@ -61,6 +61,33 @@ struct State {
     failures: RefCell<VecDeque<Instant>>,
     listeners: RefCell<Vec<Box<dyn Fn() -> bool>>>,
     idle_generation: Cell<u64>,
+    /// Connections accepted whose client is not known yet: they keep
+    /// Paper Plane started for MCP clients from quitting, see [`Pending`].
+    pending: Cell<usize>,
+}
+
+/// A connection in its handshake. Paper Plane started for MCP clients
+/// quits when no client is connected for a while; a bridge that connected
+/// just before that lost the connection in its handshake ("connection reset
+/// by peer"). Once the handshake is over without a client, the wait for
+/// one starts again.
+struct Pending(Rc<State>);
+
+impl Pending {
+    fn new(state: &Rc<State>) -> Self {
+        state.pending.set(state.pending.get() + 1);
+        Self(state.clone())
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let state = &self.0;
+        state.pending.set(state.pending.get() - 1);
+        if state.pending.get() == 0 && state.connections.borrow().is_empty() {
+            schedule_idle_quit();
+        }
+    }
 }
 
 thread_local! {
@@ -289,7 +316,10 @@ pub(crate) fn schedule_idle_quit() {
     state.idle_generation.set(generation);
     glib::timeout_add_local_once(idle_quit(), move || {
         let state = self::state();
-        if state.idle_generation.get() != generation || !state.connections.borrow().is_empty() {
+        if state.idle_generation.get() != generation
+            || state.pending.get() > 0
+            || !state.connections.borrow().is_empty()
+        {
             return;
         }
         if let Some(app) = application() {
@@ -323,6 +353,7 @@ fn peer(stream: &gio::SocketConnection) -> Option<(u32, Option<i32>)> {
 
 async fn handle(stream: gio::SocketConnection) {
     let state = state();
+    let pending = Pending::new(&state);
 
     // SAFETY: getuid() cannot fail.
     let own_uid = unsafe { libc::getuid() };
@@ -394,6 +425,7 @@ async fn handle(stream: gio::SocketConnection) {
             outgoing: outgoing.clone(),
         },
     );
+    drop(pending);
     notify_listeners();
 
     // Answers go out in the order they are ready.
