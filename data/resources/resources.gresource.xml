@@ -19,6 +19,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/status/padlock2-symbolic.svg</file>
 
     <file compressed="true">images/pattern.svg</file>
+    <file compressed="true">images/ghost-pattern.svg</file>
 
     <file compressed="true">style.css</file>
   </gresource>

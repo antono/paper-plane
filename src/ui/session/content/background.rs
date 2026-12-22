@@ -64,6 +64,8 @@ mod imp {
 
         pub(super) shader: RefCell<Option<gsk::GLShader>>,
         pub(super) pattern: OnceCell<gdk::Texture>,
+        /// The ghosts shown instead of `pattern` in ghost mode, see `set_ghost`.
+        pub(super) ghost_pattern: OnceCell<gdk::Texture>,
 
         pub(super) animation: OnceCell<adw::Animation>,
         pub(super) progress: Cell<f32>,
@@ -90,6 +92,9 @@ mod imp {
             let pattern = gdk::Texture::from_resource("/app/drey/paper-plane/images/pattern.svg");
 
             self.pattern.set(pattern).unwrap();
+            let ghost_pattern =
+                gdk::Texture::from_resource("/app/drey/paper-plane/images/ghost-pattern.svg");
+            self.ghost_pattern.set(ghost_pattern).unwrap();
 
             let style_manager = adw::StyleManager::default();
             obj.set_theme(hard_coded_themes(style_manager.is_dark()));
@@ -157,7 +162,17 @@ mod imp {
             let widget = self.obj();
 
             if widget.has_css_class("fallback") {
-                // fallback code
+                // fallback code: the plain background of the CSS, with the
+                // ghosts drawn over it in ghost mode.
+                if widget.is_ghost() {
+                    let bounds = graphene::Rect::new(
+                        0.0,
+                        0.0,
+                        widget.width() as f32,
+                        widget.height() as f32,
+                    );
+                    self.snapshot_tiles(snapshot, &bounds, true);
+                }
                 if let Some(child) = widget.child() {
                     widget.snapshot_child(&child, snapshot);
                 }
@@ -208,7 +223,24 @@ mod imp {
 
         fn snapshot_pattern(&self, snapshot: &gtk::Snapshot, bounds: &graphene::Rect) {
             let widget = self.obj();
-            let pattern = self.pattern.get().unwrap();
+
+            self.snapshot_tiles(snapshot, bounds, false);
+
+            if let Some(child) = widget.child() {
+                widget.snapshot_child(&child, snapshot);
+            }
+        }
+
+        /// Tiles the pattern, the ghosts in ghost mode, over the bounds. Its
+        /// lines are black on transparent: over the gradient they darken it
+        /// in the light theme and cut through a dark veil in the dark one;
+        /// over the plain fallback they are faint lines of the text color.
+        fn snapshot_tiles(&self, snapshot: &gtk::Snapshot, bounds: &graphene::Rect, plain: bool) {
+            let pattern = if self.obj().is_ghost() {
+                self.ghost_pattern.get().unwrap()
+            } else {
+                self.pattern.get().unwrap()
+            };
 
             let pattern_bounds = graphene::Rect::new(
                 0.0,
@@ -219,7 +251,12 @@ mod imp {
 
             let mut matrix = [0.0; 16];
             let mut offset = [0.0; 4];
-            if self.dark.get() {
+            if plain {
+                matrix[15] = 0.1;
+                if self.dark.get() {
+                    offset = [1.0, 1.0, 1.0, 0.0];
+                }
+            } else if self.dark.get() {
                 matrix[15] = -0.3;
                 offset = [0.08; 4];
                 offset[3] = 1.0;
@@ -234,10 +271,6 @@ mod imp {
             snapshot.append_texture(pattern, &pattern_bounds);
             snapshot.pop();
             snapshot.pop();
-
-            if let Some(child) = widget.child() {
-                widget.snapshot_child(&child, snapshot);
-            }
         }
 
         fn gradient_shader_node(&self, bounds: &graphene::Rect) -> gsk::GLShaderNode {
@@ -358,6 +391,25 @@ impl Background {
 
         imp.gradient_texture.take();
         self.queue_draw();
+    }
+
+    /// Shows the ghosts of ghost mode instead of the usual pattern, marked
+    /// with the `ghost` style class.
+    pub(crate) fn set_ghost(&self, ghost: bool) {
+        if ghost == self.is_ghost() {
+            return;
+        }
+        if ghost {
+            self.add_css_class("ghost");
+        } else {
+            self.remove_css_class("ghost");
+        }
+        self.queue_draw();
+    }
+
+    /// Whether the ghosts of ghost mode are shown, see `set_ghost`.
+    pub(crate) fn is_ghost(&self) -> bool {
+        self.has_css_class("ghost")
     }
 
     pub(crate) fn animate(&self) {
