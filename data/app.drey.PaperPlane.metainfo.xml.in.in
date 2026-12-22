@@ -43,6 +43,15 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.3" date="2026-12-22">
+      <description translate="no">
+        <p>Paper Plane 0.4.3 keeps deleted messages and edits by default and shows ghosts on the chat background in ghost mode.</p>
+        <ul>
+          <li>New: Keep deleted messages and previous versions of edits by default.</li>
+          <li>New: Show ghosts on the chat background in ghost mode.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-12-22">
       <description translate="no">
         <p>Paper Plane 0.4.2 keeps the MCP connection while Paper Plane started without a window is about to quit.</p>
