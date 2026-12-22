@@ -70,7 +70,13 @@ mod imp {
         #[template_child]
         pub(super) archive_chat_list: TemplateChild<ChatList>,
         #[template_child]
-        pub(super) content_box: TemplateChild<gtk::Box>,
+        pub(super) main_header: TemplateChild<adw::HeaderBar>,
+        #[template_child]
+        pub(super) main_avatar_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) folder_column: TemplateChild<adw::ToolbarView>,
+        #[template_child]
+        pub(super) folder_column_box: TemplateChild<gtk::Box>,
         #[template_child]
         pub(super) folder_separator: TemplateChild<gtk::Separator>,
         /// The settings, kept to follow `chat-folders-position`. They are
@@ -189,14 +195,14 @@ mod imp {
         /// a row above them.
         pub(super) fn place_folder_bar(&self, left: bool) {
             let bar = self.folder_bar.get();
-            let content_box = self.content_box.upcast_ref::<gtk::Widget>();
-            let in_column = bar.parent().as_ref() == Some(content_box);
+            let column_box = self.folder_column_box.upcast_ref::<gtk::Widget>();
+            let in_column = bar.parent().as_ref() == Some(column_box);
 
             if left && !in_column {
                 self.main_view.remove(&bar);
-                self.content_box.prepend(&bar);
+                self.folder_column_box.append(&bar);
             } else if !left && in_column {
-                self.content_box.remove(&bar);
+                self.folder_column_box.remove(&bar);
                 // The folder bar is the last of the top bars.
                 self.main_view.add_top_bar(&bar);
             }
@@ -207,14 +213,23 @@ mod imp {
                 gtk::Orientation::Horizontal
             });
 
-            self.update_folder_separator();
+            self.update_folder_column();
         }
 
-        /// A line between the column of folders and the chats.
-        fn update_folder_separator(&self) {
+        /// Shows the column of folders, with a line between it and the
+        /// chats, when the folders are on the left. The column runs the
+        /// full height of the page: the avatar and the window buttons of
+        /// the start move to its header.
+        fn update_folder_column(&self) {
             let bar = &*self.folder_bar;
-            self.folder_separator
-                .set_visible(bar.is_visible() && bar.orientation() == gtk::Orientation::Vertical);
+            // Its own flag: inside the hidden column the bar is not "visible"
+            // in the sense of `is_visible()`, which looks at the parents.
+            let shown = bar.get_visible() && bar.orientation() == gtk::Orientation::Vertical;
+
+            self.folder_column.set_visible(shown);
+            self.folder_separator.set_visible(shown);
+            self.main_avatar_button.set_visible(!shown);
+            self.main_header.set_show_start_title_buttons(!shown);
         }
 
         #[template_callback]
@@ -251,7 +266,7 @@ mod imp {
             self.folder_bar.connect_visible_notify(clone!(
                 #[weak]
                 obj,
-                move |_| obj.imp().update_folder_separator()
+                move |_| obj.imp().update_folder_column()
             ));
 
             let settings = self.settings.get_or_init(|| {
@@ -403,7 +418,8 @@ pub(crate) fn gtk_checks() {
     chat_list::gtk_check_row_pool();
 }
 
-/// The folder bar moves between the top bars and a column on the left.
+/// The folder bar moves between the top bars and a column on the left
+/// that runs the full height of the page, with the avatar above it.
 #[cfg(test)]
 fn gtk_check_folder_bar_position() {
     eprintln!("chat folders on the left and at the top");
@@ -412,25 +428,38 @@ fn gtk_check_folder_bar_position() {
     let imp = sidebar.imp();
     let bar = imp.folder_bar.get();
     bar.set_visible(true);
-    let content_box = imp.content_box.get().upcast::<gtk::Widget>();
+    let column = imp.folder_column.get();
+
+    let shows_column = |shown: bool| {
+        assert_eq!(column.get_visible(), shown);
+        assert_eq!(imp.folder_separator.get_visible(), shown);
+        assert_eq!(imp.main_avatar_button.get_visible(), !shown);
+        assert_eq!(imp.main_header.shows_start_title_buttons(), !shown);
+    };
 
     for _ in 0..2 {
         imp.place_folder_bar(true);
-        assert_eq!(bar.parent(), Some(content_box.clone()));
-        assert_eq!(content_box.first_child(), Some(bar.clone().upcast()));
+        assert_eq!(bar.parent(), Some(imp.folder_column_box.get().upcast()));
+        // The column is beside the whole toolbar view, header included.
+        assert_eq!(
+            column.parent(),
+            imp.main_view.parent(),
+            "the column is not beside the header of the chats"
+        );
         assert_eq!(bar.orientation(), gtk::Orientation::Vertical);
         assert!(bar.has_css_class("vertical"));
-        assert!(imp.folder_separator.is_visible());
+        shows_column(true);
 
         bar.set_visible(false);
-        assert!(!imp.folder_separator.is_visible());
+        shows_column(false);
         bar.set_visible(true);
+        shows_column(true);
 
         imp.place_folder_bar(false);
-        assert_ne!(bar.parent(), Some(content_box.clone()));
+        assert_eq!(imp.folder_column_box.first_child(), None);
         assert!(bar.parent().is_some());
         assert_eq!(bar.orientation(), gtk::Orientation::Horizontal);
         assert!(!bar.has_css_class("vertical"));
-        assert!(!imp.folder_separator.is_visible());
+        shows_column(false);
     }
 }
