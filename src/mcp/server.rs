@@ -228,6 +228,14 @@ fn start(state: &Rc<State>) -> Result<(), String> {
     Ok(())
 }
 
+/// Stops serving as the application quits: the clients see the end of the
+/// connection and the socket is gone at once, instead of when the process
+/// is, so that their bridges start Paper Plane again rather than talk to
+/// one that is quitting.
+pub(crate) fn shutdown() {
+    stop(&state());
+}
+
 fn stop(state: &Rc<State>) {
     if let Some(service) = state.service.take() {
         service.stop();

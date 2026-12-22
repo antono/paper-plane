@@ -114,6 +114,7 @@ mod imp {
 
                 glib::Propagation::Stop
             } else {
+                crate::mcp::shutdown();
                 // Let TDLib save its state and stop before the process exits
                 self.obj()
                     .client_manager_view()

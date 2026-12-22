@@ -46,6 +46,7 @@ pub(crate) use server::connected_clients;
 pub(crate) use server::connection_count;
 pub(crate) use server::schedule_idle_quit;
 pub(crate) use server::setup;
+pub(crate) use server::shutdown;
 
 use crate::config;
 

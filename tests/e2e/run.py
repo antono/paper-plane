@@ -2251,6 +2251,23 @@ def mcp_server_with_and_without_the_window(app, runtime):
     time.sleep(5)
     app.assert_alive()
 
+    # Quitting Paper Plane while a client is connected: the bridge starts it
+    # again without a window, and the session of the client goes on.
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.quit()
+    assert [c["id"] for c in mcp.call("list_chats")["chats"]] == [1001, 1002]
+    headless = bus_pid()
+    assert headless and headless != pid, "the bridge did not start Paper Plane again"
+    app.process = Pid(headless)
+    assert app.state()["window"][0] == "false", "the application started with a window"
+    result = subprocess.run(
+        [app.args.app], env=app.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    app.wait_for("the window", lambda: app.state()["window"][0] == "true")
+    mcp.close()
+
     # Closing the window while a client is connected keeps it for the client,
     # even without run-in-background; it quits after the client leaves.
     mcp = McpClient(app)

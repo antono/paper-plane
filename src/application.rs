@@ -84,6 +84,12 @@ mod imp {
             obj.setup_accels();
             obj.load_color_scheme();
         }
+
+        fn shutdown(&self) {
+            log::debug!("GtkApplication<Application>::shutdown");
+            crate::mcp::shutdown();
+            self.parent_shutdown();
+        }
     }
 
     impl GtkApplicationImpl for Application {}
@@ -165,6 +171,7 @@ impl Application {
 
     /// Quits the application that ran only for MCP clients.
     pub(crate) fn quit_mcp_only(&self) {
+        crate::mcp::shutdown();
         self.main_window()
             .client_manager_view()
             .client_manager()
@@ -242,6 +249,7 @@ impl Application {
                 if let Err(err) = app.main_window().save_window_size() {
                     log::warn!("Failed to save window state, {}", err);
                 }
+                crate::mcp::shutdown();
                 // Let TDLib save its state and stop before the process exits
                 app.main_window()
                     .client_manager_view()
