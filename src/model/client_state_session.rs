@@ -199,6 +199,20 @@ impl ClientStateSession {
                     let _ = imp.archive_settings.set(settings);
                 }
 
+                glib::spawn_future_local(clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    #[strong]
+                    archive,
+                    async move {
+                        for id in archive.load_kept_chats().await {
+                            if let Some(chat) = obj.try_chat(id) {
+                                chat.notify_keeps_history();
+                            }
+                        }
+                    }
+                ));
+
                 archive
             })
             .clone()

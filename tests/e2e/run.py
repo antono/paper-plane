@@ -2128,6 +2128,55 @@ def test_auto_delete_notice_above_the_composer(app):
     assert "auto-delete-notice" not in state, state["auto-delete-notice"]
 
 
+def test_keep_history_keeps_auto_deleted_messages(app):
+    """The "Keep history" switch next to the auto-delete notice keeps the
+    messages of the chat when they are deleted automatically, without the
+    keep-deleted-messages setting, and changes the notice."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    state = app.wait_for(
+        "the switch in Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001"
+        and len(s["messages"]) == 2
+        and s.get("keep-history-switch")
+        and s,
+    )
+    assert state["keep-history-switch"] == ["false"], state["keep-history-switch"]
+
+    app.action("auto-keep-history", "true")
+    state = app.wait_for(
+        "the switch on",
+        lambda: (s := app.state()).get("keep-history-switch") == ["true"] and s,
+    )
+    assert state["auto-delete-notice"] == [
+        "Messages are set to auto-delete after 1 day, "
+        "but their history is kept on this device"
+    ], state["auto-delete-notice"]
+    # The messages already shown are archived too.
+    app.wait_for("the loaded messages", lambda: app.requests("getMessages"))
+    app.screenshot("keep-history")
+
+    # Message 1 is deleted automatically: it stays, marked as deleted.
+    app.action("auto-send-text", "'time is up'")
+    state = app.wait_for(
+        "message 1 marked as deleted",
+        lambda: (s := app.state())["archive"].get(1, ("", ""))[0] == "deleted" and s,
+    )
+    assert (1, "Let's keep this chat tidy") in state["messages"], state["messages"]
+
+    app.action("auto-keep-history", "false")
+    state = app.wait_for(
+        "the switch off",
+        lambda: (s := app.state()).get("keep-history-switch") == ["false"] and s,
+    )
+    assert state["auto-delete-notice"] == [
+        "New messages are deleted automatically after 1 day"
+    ], state["auto-delete-notice"]
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 # --- the MCP server --------------------------------------------------------
 
 MCP_TOKEN = "ppmcp_" + "0" * 61 + "137"
@@ -2603,6 +2652,7 @@ TESTS = [
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
+    ("keep-history-keeps-auto-deleted-messages", "auto-delete.json", test_keep_history_keeps_auto_deleted_messages),
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
 ]

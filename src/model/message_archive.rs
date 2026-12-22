@@ -11,7 +11,8 @@
 //!
 //! Only what the client saw is archived: a message sent and deleted while the
 //! application was not running never reaches it. Messages of secret chats and
-//! self-destructing or auto-deleting messages are never archived.
+//! self-destructing messages are never archived; auto-deleting ones only in
+//! the chats where the user chose to keep the history (see `kept_chats`).
 //!
 //! The database is used from a worker thread, so that the disk never blocks
 //! the main loop. Writes are queued and forgotten; reads are awaited. The
@@ -19,6 +20,8 @@
 //! before it.
 
 use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -66,6 +69,12 @@ const SCHEMA: &str = "
     );
 
     CREATE INDEX IF NOT EXISTS edits_of_message ON edits (chat_id, message_id);
+
+    -- The chats whose history is kept, auto-deleting messages included, even
+    -- while the archive is disabled.
+    CREATE TABLE IF NOT EXISTS kept_chats (
+        chat_id INTEGER PRIMARY KEY
+    );
 ";
 
 /// A version of the content of a message.
@@ -96,11 +105,16 @@ pub(crate) struct ArchiveStatistics {
 }
 
 /// Whether a message may be archived: never the messages of secret chats, nor
-/// messages that disappear by design (self-destructing or auto-deleting ones).
-pub(crate) fn is_archivable(message: &tdlib::types::Message, is_secret_chat: bool) -> bool {
+/// self-destructing ones; auto-deleting ones only if `keeps_history`, the user
+/// chose to keep the history of the chat.
+pub(crate) fn is_archivable(
+    message: &tdlib::types::Message,
+    is_secret_chat: bool,
+    keeps_history: bool,
+) -> bool {
     !is_secret_chat
         && message.self_destruct_type.is_none()
-        && message.auto_delete_in == 0.0
+        && (message.auto_delete_in == 0.0 || keeps_history)
         && message.sending_state.is_none()
         && message.scheduling_state.is_none()
 }
@@ -472,7 +486,31 @@ impl Store {
         transaction.commit()
     }
 
-    /// Removes everything from the archive.
+    /// The chats whose history is kept.
+    pub(crate) fn kept_chats(&self) -> rusqlite::Result<Vec<ChatId>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT chat_id FROM kept_chats ORDER BY chat_id")?;
+        let ids = statement.query_map([], |row| row.get(0))?;
+        ids.collect()
+    }
+
+    pub(crate) fn set_keeps_history(
+        &mut self,
+        chat_id: ChatId,
+        keeps_history: bool,
+    ) -> rusqlite::Result<()> {
+        let sql = if keeps_history {
+            "INSERT OR IGNORE INTO kept_chats (chat_id) VALUES (?1)"
+        } else {
+            "DELETE FROM kept_chats WHERE chat_id = ?1"
+        };
+        self.connection.execute(sql, params![chat_id])?;
+        Ok(())
+    }
+
+    /// Removes every message from the archive. The chats whose history is
+    /// kept stay so.
     pub(crate) fn clear(&mut self) -> rusqlite::Result<()> {
         self.connection
             .execute_batch("DELETE FROM messages; DELETE FROM edits;")?;
@@ -540,12 +578,16 @@ type Job = Box<dyn FnOnce(&mut Store) + Send>;
 /// The archive of a session: a [`Store`] on a worker thread.
 ///
 /// The archive does nothing while it is disabled (the `keep-deleted-messages`
-/// setting): it neither saves messages nor returns any. Clones share the
-/// worker and the switch; the worker stops once every clone is dropped.
+/// setting): it neither saves messages nor returns any, except for the chats
+/// whose history is kept. Clones share the worker, the switch and the kept
+/// chats; the worker stops once every clone is dropped.
 #[derive(Clone, Debug)]
 pub(crate) struct MessageArchive {
     jobs: mpsc::Sender<Job>,
     enabled: Rc<Cell<bool>>,
+    /// The chats whose history is kept, loaded from the database by
+    /// [`Self::load_kept_chats`].
+    kept_chats: Rc<RefCell<HashSet<ChatId>>>,
 }
 
 impl MessageArchive {
@@ -584,11 +626,51 @@ impl MessageArchive {
         Self {
             jobs,
             enabled: Rc::new(Cell::new(false)),
+            kept_chats: Rc::default(),
         }
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled.get()
+    }
+
+    /// Whether the archive keeps the messages of a chat: while it is enabled,
+    /// or if the user chose to keep the history of the chat.
+    pub(crate) fn is_enabled_for(&self, chat_id: ChatId) -> bool {
+        self.is_enabled() || self.keeps_history(chat_id)
+    }
+
+    /// Whether the user chose to keep the history of a chat, its
+    /// auto-deleting messages included.
+    pub(crate) fn keeps_history(&self, chat_id: ChatId) -> bool {
+        self.kept_chats.borrow().contains(&chat_id)
+    }
+
+    pub(crate) fn set_keeps_history(&self, chat_id: ChatId, keeps_history: bool) {
+        let changed = if keeps_history {
+            self.kept_chats.borrow_mut().insert(chat_id)
+        } else {
+            self.kept_chats.borrow_mut().remove(&chat_id)
+        };
+        if !changed {
+            return;
+        }
+        let _ = self.jobs.send(Box::new(move |store| {
+            if let Err(e) = store.set_keeps_history(chat_id, keeps_history) {
+                log::warn!("Could not save whether to keep the history of a chat: {e}");
+            }
+        }));
+    }
+
+    /// Loads the chats whose history is kept and returns them.
+    pub(crate) async fn load_kept_chats(&self) -> Vec<ChatId> {
+        let ids = self
+            .read("read the chats whose history is kept", |store| {
+                store.kept_chats()
+            })
+            .await;
+        self.kept_chats.borrow_mut().extend(&ids);
+        ids
     }
 
     pub(crate) fn set_enabled(&self, enabled: bool) {
@@ -600,9 +682,10 @@ impl MessageArchive {
     fn write(
         &self,
         what: &'static str,
+        chat_id: ChatId,
         f: impl FnOnce(&mut Store) -> rusqlite::Result<()> + Send + 'static,
     ) {
-        if !self.is_enabled() {
+        if !self.is_enabled_for(chat_id) {
             return;
         }
         let _ = self.jobs.send(Box::new(move |store| {
@@ -635,7 +718,7 @@ impl MessageArchive {
 
     pub(crate) fn save_message(&self, message: tdlib::types::Message) {
         let now = now();
-        self.write("save a message", move |store| {
+        self.write("save a message", message.chat_id, move |store| {
             store.save_message(&message, now)
         });
     }
@@ -647,20 +730,20 @@ impl MessageArchive {
         content: tdlib::enums::MessageContent,
     ) {
         let now = now();
-        self.write("update a message", move |store| {
+        self.write("update a message", chat_id, move |store| {
             store.update_content(chat_id, message_id, &content, now)
         });
     }
 
     pub(crate) fn set_edit_date(&self, chat_id: ChatId, message_id: MessageId, edit_date: i32) {
-        self.write("set the date of an edit", move |store| {
+        self.write("set the date of an edit", chat_id, move |store| {
             store.set_edit_date(chat_id, message_id, edit_date)
         });
     }
 
     pub(crate) fn mark_deleted(&self, chat_id: ChatId, message_ids: Vec<MessageId>) {
         let now = now();
-        self.write("mark messages as deleted", move |store| {
+        self.write("mark messages as deleted", chat_id, move |store| {
             store.mark_deleted(chat_id, &message_ids, now)
         });
     }
@@ -681,7 +764,7 @@ impl MessageArchive {
         lower: MessageId,
         upper: MessageId,
     ) -> Vec<DeletedMessage> {
-        if !self.is_enabled() || lower > upper {
+        if !self.is_enabled_for(chat_id) || lower > upper {
             return Vec::new();
         }
         self.read("read the deleted messages", move |store| {
@@ -922,22 +1005,62 @@ mod tests {
     #[test]
     fn disappearing_messages_are_not_archivable() {
         let message = chat_message(1, text("one"));
-        assert!(is_archivable(&message, false));
-        assert!(!is_archivable(&message, true));
-        assert!(!is_archivable(
-            &tdlib::types::Message {
-                auto_delete_in: 86400.0,
-                ..message.clone()
-            },
-            false
-        ));
-        assert!(!is_archivable(
-            &tdlib::types::Message {
-                self_destruct_type: Some(tdlib::enums::MessageSelfDestructType::Immediately),
-                ..message.clone()
-            },
-            false
-        ));
+        let auto_deleting = tdlib::types::Message {
+            auto_delete_in: 86400.0,
+            ..message.clone()
+        };
+        let self_destructing = tdlib::types::Message {
+            self_destruct_type: Some(tdlib::enums::MessageSelfDestructType::Immediately),
+            ..message.clone()
+        };
+        assert!(is_archivable(&message, false, false));
+        assert!(!is_archivable(&message, true, false));
+        assert!(!is_archivable(&auto_deleting, false, false));
+        assert!(!is_archivable(&self_destructing, false, false));
+
+        // Keeping the history of the chat keeps the auto-deleting messages,
+        // but never the self-destructing ones nor secret chats.
+        assert!(is_archivable(&auto_deleting, false, true));
+        assert!(!is_archivable(&self_destructing, false, true));
+        assert!(!is_archivable(&auto_deleting, true, true));
+    }
+
+    #[test]
+    fn kept_chats_are_saved_and_survive_clearing() {
+        let mut store = store();
+        store.set_keeps_history(137, true).unwrap();
+        store.set_keeps_history(137, true).unwrap();
+        store.set_keeps_history(42, true).unwrap();
+        store.set_keeps_history(42, false).unwrap();
+        store.clear().unwrap();
+        assert_eq!(store.kept_chats().unwrap(), [137]);
+    }
+
+    /// The archive keeps the messages of a chat whose history is kept even
+    /// while it is disabled, and of no other chat.
+    #[test]
+    fn kept_chats_are_archived_while_disabled() {
+        isolated(|| {
+            let context = gtk::glib::MainContext::ref_thread_default();
+            let archive = MessageArchive::in_memory();
+            archive.set_keeps_history(137, true);
+            assert!(archive.is_enabled_for(137));
+            assert!(!archive.is_enabled_for(42));
+
+            archive.save_message(chat_message(1, text("kept")));
+            archive.mark_deleted(137, vec![1]);
+            assert_eq!(
+                context.block_on(archive.deleted_messages(137, 0, 10)).len(),
+                1
+            );
+
+            let reloaded = MessageArchive {
+                kept_chats: Rc::default(),
+                ..archive.clone()
+            };
+            assert_eq!(context.block_on(reloaded.load_kept_chats()), [137]);
+            assert!(reloaded.keeps_history(137));
+        });
     }
 
     /// The archive on its worker thread answers reads after the writes queued

@@ -5,18 +5,43 @@ using Adw 1;
 template $PaplChatActionBar  {
   layout-manager: BoxLayout {};
 
-  Label auto_delete_label {
-    styles [
-      "dimmed",
-      "caption"
-    ]
-
+  Box auto_delete_box {
     visible: false;
-    wrap: true;
-    justify: center;
+    spacing: 12;
+    halign: center;
     margin-top: 6;
     margin-start: 12;
     margin-end: 12;
+
+    Label auto_delete_label {
+      styles [
+        "dimmed",
+        "caption"
+      ]
+
+      wrap: true;
+      justify: center;
+    }
+
+    Box keep_history_box {
+      spacing: 6;
+      valign: center;
+
+      Label {
+        styles [
+          "dimmed",
+          "caption"
+        ]
+
+        label: _("Keep history");
+        mnemonic-widget: keep_history_switch;
+      }
+
+      Switch keep_history_switch {
+        valign: center;
+        tooltip-text: _("Keep the messages on this device after they are deleted automatically");
+      }
+    }
   }
 
   Revealer top_bar_revealer {

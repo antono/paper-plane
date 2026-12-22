@@ -140,6 +140,11 @@ impl Engine {
                         &m.text,
                         None,
                     );
+                    // As TDLib: the messages of a chat with auto-delete
+                    // disappear that long after they were sent.
+                    if chat.auto_delete_time > 0 {
+                        message.auto_delete_in = f64::from(chat.auto_delete_time - m.ago);
+                    }
                     if m.photo {
                         message.content = scenario::photo_content(
                             scenario::photo_file_id(chat.with.id, m.id),
@@ -932,6 +937,26 @@ impl Engine {
                     Some(message) => self.emit(client_id, enums::Message::Message(message), extra),
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
+            }
+            "getMessages" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let messages = request["message_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|id| {
+                        let id = id.as_i64().unwrap_or_default();
+                        self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned()
+                    })
+                    .collect::<Vec<_>>();
+                self.emit(
+                    client_id,
+                    enums::Messages::Messages(types::Messages {
+                        total_count: messages.len() as i32,
+                        messages,
+                    }),
+                    extra,
+                );
             }
             "getMessageProperties" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();

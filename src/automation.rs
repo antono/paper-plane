@@ -359,6 +359,14 @@ impl Application {
                 None => log::warn!("auto-forward-selected: missing chat id"),
             },
         );
+        self.add_auto_action(
+            "auto-keep-history",
+            Some(glib::VariantTy::BOOLEAN),
+            |app, p| match p.and_then(|p| p.get::<bool>()) {
+                Some(keep) => app.auto_keep_history(keep),
+                None => log::warn!("auto-keep-history: missing flag"),
+            },
+        );
         self.add_auto_action("auto-delete-options", None, |app, _| {
             app.auto_delete_options()
         });
@@ -861,6 +869,13 @@ impl Application {
             {
                 out.push_str(&format!("auto-delete-notice\t{notice}\n"));
             }
+            if let Some(keeps) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+                .and_then(|bar| bar.keeps_history_switch())
+            {
+                out.push_str(&format!("keep-history-switch\t{keeps}\n"));
+            }
             if let Some(model) = chat.history() {
                 out.push_str(&format!(
                     "history\t{}\t{}\n",
@@ -1141,6 +1156,19 @@ impl Application {
             return;
         };
         utils::spawn(async move { history.forward_selected_to(&chat).await });
+    }
+
+    /// Turns the "Keep history" switch of the open chat on or off, as a click
+    /// would.
+    fn auto_keep_history(&self, keep: bool) {
+        let Some(bar) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+        else {
+            log::warn!("auto-keep-history: no chat action bar");
+            return;
+        };
+        bar.set_keeps_history_switch(keep);
     }
 
     /// Writes what the delete dialog would offer for the selection to
