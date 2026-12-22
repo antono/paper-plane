@@ -72,6 +72,14 @@ pub struct Engine {
     /// The last read incoming message of the forum topics whose messages
     /// were viewed, by chat and topic id.
     topic_last_read: HashMap<(i64, i32), i64>,
+    /// The members of the forums whose members were asked for, by chat id.
+    members: HashMap<i64, Vec<types::ChatMember>>,
+    /// The supergroups sent to the app, by id, as they are now.
+    supergroups: HashMap<i64, types::Supergroup>,
+    /// The titles of the basic groups the user created, by chat id.
+    basic_group_titles: HashMap<i64, String>,
+    /// The number of invite links made so far, which numbers the next one.
+    invite_links: u32,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -187,6 +195,10 @@ impl Engine {
             reactions,
             last_read: HashMap::new(),
             topic_last_read: HashMap::new(),
+            members: HashMap::new(),
+            supergroups: HashMap::new(),
+            basic_group_titles: HashMap::new(),
+            invite_links: 0,
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -715,6 +727,7 @@ impl Engine {
                 let (basic_group, chat) =
                     scenario::new_basic_group(id, &title, added.len() as i32 + 1);
                 let chat_id = chat.id;
+                self.basic_group_titles.insert(chat_id, title.clone());
                 self.update(client_id, enums::Update::BasicGroup(types::UpdateBasicGroup { basic_group }));
                 self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
                 self.created_chat_on_top(client_id, chat_id);
@@ -748,6 +761,7 @@ impl Engine {
                 }
                 let id = self.next_created_chat_id();
                 let (supergroup, chat) = scenario::new_channel(id, &title);
+                self.supergroups.insert(id, supergroup.clone());
                 self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
                 self.update(
                     client_id,
@@ -1013,6 +1027,99 @@ impl Engine {
                 self.emit(client_id, reactions, extra);
             }
             "sendMessage" => self.send_message(client_id, request, extra),
+            "getSupergroupMembers" => self.get_supergroup_members(client_id, request, extra),
+            "setChatMemberStatus" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let user_id = request["member_id"]["user_id"].as_i64().unwrap_or_default();
+                let status: Option<enums::ChatMemberStatus> =
+                    serde_json::from_value(request["status"].clone()).ok();
+                let member = self
+                    .group_members(chat_id)
+                    .iter_mut()
+                    .find(|m| member_user_id(m) == user_id);
+                match (member, status) {
+                    (Some(member), Some(status)) => {
+                        member.status = status;
+                        self.ok(client_id, extra);
+                    }
+                    _ => self.error(client_id, extra, 400, "USER_NOT_PARTICIPANT"),
+                }
+            }
+            "banChatMember" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let user_id = request["member_id"]["user_id"].as_i64().unwrap_or_default();
+                self.group_members(chat_id).retain(|m| member_user_id(m) != user_id);
+                self.ok(client_id, extra);
+            }
+            "addChatMember" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let user_id = request["user_id"].as_i64().unwrap_or_default();
+                let members = self.group_members(chat_id);
+                if !members.iter().any(|m| member_user_id(m) == user_id) {
+                    members.push(scenario::chat_member(user_id, scenario::member_status()));
+                }
+                let failed = enums::FailedToAddMembers::FailedToAddMembers(
+                    types::FailedToAddMembers {
+                        failed_to_add_members: vec![],
+                    },
+                );
+                self.emit(client_id, failed, extra);
+            }
+            "replacePrimaryChatInviteLink" | "createChatInviteLink" => {
+                self.invite_links += 1;
+                let is_primary = request["@type"] == "replacePrimaryChatInviteLink";
+                let link = scenario::invite_link(
+                    format!("https://t.me/+fake{}", self.invite_links),
+                    self.scenario.me.id,
+                    is_primary,
+                );
+                self.emit(client_id, enums::ChatInviteLink::ChatInviteLink(link), extra);
+            }
+            "toggleSupergroupJoinByRequest" => {
+                let join_by_request = request["join_by_request"].as_bool().unwrap_or_default();
+                self.change_supergroup(client_id, request, extra, |supergroup| {
+                    supergroup.join_by_request = join_by_request;
+                });
+            }
+            "setSupergroupUsername" => {
+                let username = request["username"].as_str().unwrap_or_default().to_owned();
+                self.change_supergroup(client_id, request, extra, |supergroup| {
+                    supergroup.usernames = scenario::usernames(&username);
+                });
+            }
+            "checkChatUsername" => {
+                let username = request["username"].as_str().unwrap_or_default();
+                let valid = (5..=32).contains(&username.len())
+                    && username.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                let result = if !valid {
+                    enums::CheckChatUsernameResult::UsernameInvalid
+                } else if self.scenario.taken_usernames.iter().any(|u| u == username) {
+                    enums::CheckChatUsernameResult::UsernameOccupied
+                } else {
+                    enums::CheckChatUsernameResult::Ok
+                };
+                self.emit(client_id, result, extra);
+            }
+            // As TDLib does, the new chat comes with its updates before the
+            // result.
+            "upgradeBasicGroupChatToSupergroupChat" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let Some(title) = self.basic_group_titles.get(&chat_id).cloned() else {
+                    self.error(client_id, extra, 400, "fake-tdjson upgrades only created groups");
+                    return true;
+                };
+                let id = self.next_created_chat_id();
+                let (supergroup, chat) = scenario::new_supergroup(id, &title, false);
+                self.supergroups.insert(id, supergroup.clone());
+                self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
+                self.update(
+                    client_id,
+                    enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                );
+                self.created_chat_on_top(client_id, chat.id);
+                self.emit(client_id, enums::Chat::Chat(chat), extra);
+            }
             // A group without bots, nor anything else of interest.
             "getSupergroupFullInfo" => {
                 let info = enums::SupergroupFullInfo::SupergroupFullInfo(types::SupergroupFullInfo {
@@ -1180,6 +1287,89 @@ impl Engine {
         true
     }
 
+    /// Whether the user owns the supergroup of the chat `chat_id`.
+    fn owns_supergroup(&self, chat_id: i64) -> bool {
+        self.supergroups.get(&-chat_id).is_some_and(|supergroup| {
+            matches!(supergroup.status, enums::ChatMemberStatus::Creator(_))
+        })
+    }
+
+    /// Changes the supergroup of the request with `change`, tells the app
+    /// and answers ok.
+    fn change_supergroup(
+        &mut self,
+        client_id: i32,
+        request: &Value,
+        extra: Option<&Value>,
+        change: impl FnOnce(&mut types::Supergroup),
+    ) {
+        let id = request["supergroup_id"].as_i64().unwrap_or_default();
+        let Some(supergroup) = self.supergroups.get_mut(&id) else {
+            self.error(client_id, extra, 400, "CHANNEL_INVALID");
+            return;
+        };
+        change(supergroup);
+        let supergroup = supergroup.clone();
+        self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
+        self.ok(client_id, extra);
+    }
+
+    /// The members of the supergroup chat `chat_id`: the user, the author of
+    /// its messages if it is a forum, and the people of the other chats, in
+    /// that order.
+    fn group_members(&mut self, chat_id: i64) -> &mut Vec<types::ChatMember> {
+        if !self.members.contains_key(&chat_id) {
+            let me = self.scenario.me.id;
+            let owner = self.owns_supergroup(chat_id);
+            let mut members = vec![scenario::chat_member(
+                me,
+                if owner { scenario::creator() } else { scenario::member_status() },
+            )];
+            let others = self.scenario.chats.iter().filter_map(|c| match &c.forum {
+                Some(forum) if c.with.id == chat_id => Some(forum.author.id),
+                None if c.with.id > 0 && c.with.id != me => Some(c.with.id),
+                _ => None,
+            });
+            members.extend(others.map(|id| scenario::chat_member(id, scenario::member_status())));
+            self.members.insert(chat_id, members);
+        }
+        self.members.get_mut(&chat_id).unwrap()
+    }
+
+    /// The name of every person of the scenario, by id.
+    fn person_name(&self, id: i64) -> String {
+        let people = std::iter::once(&self.scenario.me)
+            .chain(self.scenario.contacts.iter())
+            .chain(self.scenario.chats.iter().map(|c| &c.with))
+            .chain(self.scenario.chats.iter().filter_map(|c| c.forum.as_ref().map(|f| &f.author)));
+        people
+            .filter(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .next()
+            .unwrap_or_default()
+    }
+
+    /// A page of the members of a forum, of those whose name contains the
+    /// query of the search filter if there is one.
+    fn get_supergroup_members(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let chat_id = -request["supergroup_id"].as_i64().unwrap_or_default();
+        let query = request["filter"]["query"].as_str().unwrap_or_default().to_lowercase();
+        let offset = request["offset"].as_u64().unwrap_or_default() as usize;
+        let limit = request["limit"].as_u64().unwrap_or(200) as usize;
+        let members = self.group_members(chat_id).clone();
+        let found: Vec<_> = members
+            .into_iter()
+            .filter(|m| self.person_name(member_user_id(m)).to_lowercase().contains(&query))
+            .collect();
+        let total_count = found.len() as i32;
+        let page = found.into_iter().skip(offset).take(limit).collect();
+        let members = enums::ChatMembers::ChatMembers(types::ChatMembers {
+            total_count,
+            members: page,
+        });
+        self.emit(client_id, members, extra);
+    }
+
     fn send_chats(&mut self, client_id: i32) {
         let chats = self.scenario.chats.clone();
         let count = chats.len() as i64;
@@ -1187,7 +1377,8 @@ impl Engine {
             if let Some(forum) = &spec.forum {
                 let user = scenario::user(&forum.author);
                 self.update(client_id, enums::Update::User(types::UpdateUser { user }));
-                let supergroup = scenario::forum_supergroup(spec.with.id);
+                let supergroup = scenario::forum_supergroup(spec.with.id, forum.owner, false);
+                self.supergroups.insert(supergroup.id, supergroup.clone());
                 self.update(
                     client_id,
                     enums::Update::Supergroup(types::UpdateSupergroup { supergroup }),
@@ -2061,5 +2252,13 @@ mod tests {
         assert_eq!(data.emoji, "👋🏿");
         assert_eq!(data.animated_emoji.fitzpatrick_type, 6);
         assert_eq!(data.animated_emoji.sticker.unwrap().emoji, "👋");
+    }
+}
+
+/// The user id of a member of a group, 0 for a chat.
+fn member_user_id(member: &types::ChatMember) -> i64 {
+    match &member.member_id {
+        enums::MessageSender::User(user) => user.user_id,
+        enums::MessageSender::Chat(_) => 0,
     }
 }

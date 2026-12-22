@@ -155,6 +155,26 @@ A click or a tap on the avatar of a sender in a group opens their profile
 if needed: `e2e:avatar-opens-the-profile-of-the-sender`, and the
 `avatar-profile` mutation in tests/mutations.py.
 
+The members of a group in its profile (feature/group-admin), the first tab,
+with their roles (`members::tests::roles`, `the_owner_comes_first`), searched
+by TDLib in a supergroup; what the user may do with each of them from their own
+rights (`rights_of_the_owner_and_of_admins`,
+`members_may_only_invite_if_the_group_allows_it`, `actions_on_members`,
+`new_admins_cannot_promote`); the owner makes an admin, dismisses them,
+removes a member, manages the invite links and the approval of new members,
+and a click opens the profile of a member:
+`e2e:group-members-and-management`; a member can do none of it:
+`e2e:group-members-without-admin-rights`; and the `member-actions-self`,
+`new-admin-promotes` and `members-tab-first` mutations in tests/mutations.py.
+
+The owner makes a group public with a link and private without one
+(feature/group-admin): what is typed or pasted is taken as a username
+(`members::tests::usernames_are_taken_from_links`), a taken or a wrong one is
+refused with the reason (`only_a_free_username_is_accepted`) before anything
+changes, a basic group becomes a supergroup, opened in its place:
+`e2e:group-made-public-and-private`, and the `username-checked-first` and
+`upgraded-group-opens` mutations in tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height

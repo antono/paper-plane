@@ -50,6 +50,9 @@ pub struct Scenario {
     /// createNewBasicGroupChat creates the group without them.
     #[serde(default)]
     pub uninvitable: Vec<i64>,
+    /// Usernames of public chats of others, which a group cannot take.
+    #[serde(default)]
+    pub taken_usernames: Vec<String>,
 }
 
 /// Edits, deletions and new messages by somebody else, played once the
@@ -142,6 +145,9 @@ pub struct ForumSpec {
     /// server sends the count of a topic, which may lag behind.
     #[serde(default)]
     pub stale_mention_counts: bool,
+    /// The user owns the forum, and so may manage its members and links.
+    #[serde(default)]
+    pub owner: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -434,8 +440,10 @@ fn created_chat(id: i64, type_: enums::ChatType, title: &str) -> types::Chat {
 }
 
 /// The status of the user in a chat the user created.
-fn creator() -> enums::ChatMemberStatus {
+pub fn creator() -> enums::ChatMemberStatus {
     enums::ChatMemberStatus::Creator(types::ChatMemberStatusCreator {
+        #[cfg(not(tdlib_1_8_71))]
+        custom_title: String::new(),
         is_anonymous: false,
         is_member: true,
     })
@@ -462,6 +470,12 @@ pub fn new_basic_group(id: i64, title: &str, member_count: i32) -> (types::Basic
 /// A channel the user created, and its chat; the chat id is the negated
 /// supergroup id.
 pub fn new_channel(id: i64, title: &str) -> (types::Supergroup, types::Chat) {
+    new_supergroup(id, title, true)
+}
+
+/// A supergroup or channel the user owns, and its chat, e.g. that a basic
+/// group became; the chat id is the negated supergroup id.
+pub fn new_supergroup(id: i64, title: &str, is_channel: bool) -> (types::Supergroup, types::Chat) {
     let person = Person {
         id,
         name: title.to_owned(),
@@ -470,26 +484,26 @@ pub fn new_channel(id: i64, title: &str) -> (types::Supergroup, types::Chat) {
     let (mut supergroup, _) = channel(&person);
     supergroup.member_count = 1;
     supergroup.status = creator();
+    supergroup.is_channel = is_channel;
     let chat = created_chat(
         -id,
         enums::ChatType::Supergroup(types::ChatTypeSupergroup {
             supergroup_id: id,
-            is_channel: true,
+            is_channel,
         }),
         title,
     );
     (supergroup, chat)
 }
 
-/// The supergroup of a forum chat; its id is the negated chat id.
-pub fn forum_supergroup(chat_id: i64) -> types::Supergroup {
+/// The supergroup of a forum chat; its id is the negated chat id. The user
+/// is its owner if `owner`, else a member.
+pub fn forum_supergroup(chat_id: i64, owner: bool, join_by_request: bool) -> types::Supergroup {
     types::Supergroup {
         id: -chat_id,
         usernames: None,
         date: 0,
-        status: enums::ChatMemberStatus::Member(types::ChatMemberStatusMember {
-            member_until_date: 0,
-        }),
+        status: if owner { creator() } else { member_status() },
         member_count: 137,
         boost_level: 0,
         has_automatic_translation: false,
@@ -498,7 +512,7 @@ pub fn forum_supergroup(chat_id: i64) -> types::Supergroup {
         sign_messages: false,
         show_message_sender: false,
         join_to_send_messages: false,
-        join_by_request: false,
+        join_by_request,
         is_slow_mode_enabled: false,
         is_channel: false,
         is_broadcast_group: false,
@@ -513,6 +527,61 @@ pub fn forum_supergroup(chat_id: i64) -> types::Supergroup {
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
+    }
+}
+
+pub fn member_status() -> enums::ChatMemberStatus {
+    enums::ChatMemberStatus::Member(types::ChatMemberStatusMember {
+        member_until_date: 0,
+    })
+}
+
+/// The usernames of a public group whose username is `username`, or none
+/// for a private one.
+pub fn usernames(username: &str) -> Option<types::Usernames> {
+    (!username.is_empty()).then(|| types::Usernames {
+        active_usernames: vec![username.to_owned()],
+        disabled_usernames: vec![],
+        editable_username: username.to_owned(),
+        collectible_usernames: vec![],
+        #[cfg(tdlib_1_8_69)]
+        secondary_username: String::new(),
+    })
+}
+
+/// A member of a group, the user `user_id`.
+pub fn chat_member(user_id: i64, status: enums::ChatMemberStatus) -> types::ChatMember {
+    types::ChatMember {
+        member_id: enums::MessageSender::User(types::MessageSenderUser { user_id }),
+        #[cfg(tdlib_1_8_71)]
+        tag: String::new(),
+        inviter_user_id: 0,
+        joined_chat_date: 0,
+        status,
+    }
+}
+
+/// An invite link of a group the user created.
+pub fn invite_link(
+    link: String,
+    creator_user_id: i64,
+    is_primary: bool,
+) -> types::ChatInviteLink {
+    types::ChatInviteLink {
+        invite_link: link,
+        name: String::new(),
+        creator_user_id,
+        date: 0,
+        edit_date: 0,
+        expiration_date: 0,
+        subscription_pricing: None,
+        member_limit: 0,
+        member_count: 0,
+        expired_member_count: 0,
+        pending_join_request_count: 0,
+        creates_join_request: false,
+        is_primary,
+        is_revoked: false,
     }
 }
 

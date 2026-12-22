@@ -181,6 +181,8 @@ class App:
                 state.setdefault("search-results", []).append(fields[1])
             elif fields[0] == "contact":
                 state.setdefault("contacts", []).append(fields[1])
+            elif fields[0] == "member":
+                state.setdefault("members", []).append(fields[1:])
             else:
                 state[fields[0]] = fields[1:]
         return state
@@ -1698,6 +1700,183 @@ def test_avatar_opens_the_profile_of_the_sender(app):
     app.assert_all_requests_supported()
 
 
+def members(app):
+    """The members listed in the open profile: id, role, menu actions."""
+    return app.state().get("members", [])
+
+
+def open_forum_profile(app):
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    return app.wait_for(
+        "the members tab",
+        lambda: (s := app.state()).get("profile-page") == ["members"] and s.get("members") and s,
+    )
+
+
+def test_group_members_and_management(app):
+    """The profile of a group the user owns lists its members first, with
+    their roles: the owner makes a member an admin and dismisses them,
+    removes a member, searches the members and manages the invite links;
+    a member opens their own profile on a click."""
+    state = open_forum_profile(app)
+    assert state["members"] == [
+        ["137", "Owner", ""],
+        ["1001", "Member", "promote,remove"],
+        ["1002", "Member", "promote,remove"],
+    ], state
+    assert state["management"] == [
+        "Public Link, empty for a private group", "Add Members", "Share Group", "Invite Link",
+        "Create New Link", "Approve New Members",
+    ], state
+    time.sleep(1)
+    app.screenshot("group-members")
+
+    app.action("auto-member-action", "(int64 1001, 'promote')")
+    app.wait_for(
+        "Alice made an admin",
+        lambda: ["1001", "Admin", "dismiss,remove"] in members(app),
+    )
+    status = app.requests("setChatMemberStatus")[-1]["request"]["status"]
+    assert status["@type"] == "chatMemberStatusAdministrator", status
+    # A new admin cannot make admins of others.
+    assert status["rights"]["can_restrict_members"] and not status["rights"]["can_promote_members"]
+    app.wait_for(
+        "the toast",
+        lambda: "Alice Example is now an admin" in "".join(app.state().get("toast", [])),
+    )
+
+    app.action("auto-member-action", "(int64 1001, 'dismiss')")
+    app.wait_for(
+        "Alice dismissed",
+        lambda: ["1001", "Member", "promote,remove"] in members(app),
+    )
+    assert app.requests("setChatMemberStatus")[-1]["request"]["status"]["@type"] == "chatMemberStatusMember"
+
+    app.action("auto-member-action", "(int64 1002, 'remove')")
+    app.wait_for("Bob removed", lambda: [m[0] for m in members(app)] == ["137", "1001"])
+    banned = app.requests("banChatMember")
+    assert [r["request"]["member_id"]["user_id"] for r in banned] == [1002], banned
+    # Nobody can do anything with the owner.
+    assert app.state()["members"][0] == ["137", "Owner", ""]
+
+    app.action("auto-manage", "('search', 'ali')")
+    app.wait_for("the search", lambda: [m[0] for m in members(app)] == ["1001"])
+    assert app.requests("getSupergroupMembers")[-1]["request"]["filter"]["query"] == "ali"
+    app.action("auto-manage", "('search', '')")
+    app.wait_for("all the members", lambda: [m[0] for m in members(app)] == ["137", "1001"])
+
+    # The primary link is made on the first copy, and copied again as is.
+    app.action("auto-manage", "('copy-link', '')")
+    app.wait_for("the invite link", lambda: app.state().get("invite-link") == ["https://t.me/+fake1"])
+    app.action("auto-manage", "('copy-link', '')")
+    app.action("auto-manage", "('create-link', '')")
+    app.wait_for("a new link", lambda: app.requests("createChatInviteLink"))
+    assert len(app.requests("replacePrimaryChatInviteLink")) == 1
+    app.action("auto-manage", "('reset-link', '')")
+    app.wait_for("the reset link", lambda: app.state().get("invite-link") == ["https://t.me/+fake3"])
+
+    app.action("auto-manage", "('approve', 'true')")
+    toggled = app.wait_for(
+        "the approval of new members",
+        lambda: app.requests("toggleSupergroupJoinByRequest"),
+    )
+    assert toggled[-1]["request"]["join_by_request"] is True, toggled
+
+    # Alice's profile opens over that of the group.
+    app.action("auto-info-activate", "('members', 1)")
+    app.wait_for("Alice's profile", lambda: app.state().get("profile") == ["1001"])
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_group_members_without_admin_rights(app):
+    """A member of a group sees its members and their roles, but can do
+    nothing with them, nor with the links of the group."""
+    state = open_forum_profile(app)
+    assert state["members"] == [
+        ["137", "Member", ""],
+        ["1001", "Member", ""],
+        ["1002", "Member", ""],
+    ], state
+    assert "Invite Link" not in state.get("management", []), state
+    assert "Approve New Members" not in state.get("management", []), state
+    time.sleep(1)
+    app.screenshot("group-members-of-a-member")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_group_made_public_and_private(app):
+    """The owner of a basic group makes it public with a link, which makes
+    a supergroup of it, opened in its place, and private again; a taken or a
+    wrong link is refused before anything changes."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+    app.action("auto-new-chat", "'group'")
+    app.wait_for(
+        "the contacts in the dialog",
+        lambda: app.state().get("new-chat") == ["Group", "members", "true"],
+    )
+    app.action("auto-new-chat-create", "('Team', '', [int64 1002])")
+    state = app.wait_for(
+        "the new group opened",
+        lambda: (s := app.state()).get("open-chat", [None, None])[1] == "Team" and s,
+    )
+    group_id = int(state["open-chat"][0])
+
+    app.action("auto-history-action", "('view-info', int64 0)")
+    state = app.wait_for("the management", lambda: (s := app.state()).get("management") and s)
+    assert state["management"][0] == "Public Link, empty for a private group", state
+    assert "public-link" not in state, state
+
+    app.action("auto-manage", "('username', 'paperplane')")
+    app.wait_for(
+        "the taken link refused",
+        lambda: "This link is already taken" in "".join(app.state().get("toast", [])),
+    )
+    app.action("auto-manage", "('username', '@ab')")
+    app.wait_for(
+        "the short link refused",
+        lambda: "5 to 32" in "".join(app.state().get("toast", [])),
+    )
+    assert not app.requests("upgradeBasicGroupChatToSupergroupChat")
+    assert not app.requests("setSupergroupUsername")
+
+    # A link pasted whole is taken as its username.
+    app.action("auto-manage", "('username', 'https://t.me/team_chat')")
+    state = app.wait_for(
+        "the public supergroup",
+        lambda: (s := app.state()).get("public-link") == ["team_chat"] and s,
+    )
+    checks = [r["request"] for r in app.requests("checkChatUsername")]
+    assert checks[-1]["username"] == "team_chat" and checks[-1]["chat_id"] == 0, checks
+    upgrades = app.requests("upgradeBasicGroupChatToSupergroupChat")
+    assert [r["request"]["chat_id"] for r in upgrades] == [group_id], upgrades
+    # The supergroup is opened instead of the basic group, with its profile.
+    state = app.wait_for(
+        "the supergroup opened",
+        lambda: (s := app.state()).get("open-chat", [None])[0] not in (None, str(group_id)) and s,
+    )
+    assert state["open-chat"][1] == "Team", state
+    assert state["profile"] == state["open-chat"][:1], state
+    time.sleep(1)
+    app.screenshot("public-group")
+
+    app.action("auto-manage", "('username', '')")
+    app.wait_for("the private group", lambda: "public-link" not in app.state())
+    usernames = [r["request"]["username"] for r in app.requests("setSupergroupUsername")]
+    assert usernames == ["team_chat", ""], usernames
+    app.wait_for(
+        "the toast",
+        lambda: "The group is now private" in "".join(app.state().get("toast", [])),
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_reading_a_topic_resets_its_unread_count(app):
     """The messages viewed in a forum topic are read in the topic, as in the
     official clients: its unread count in the topic list and in the corner
@@ -2402,6 +2581,9 @@ TESTS = [
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
+    ("group-members-and-management", "forum-owner.json", test_group_members_and_management),
+    ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),
+    ("group-made-public-and-private", "new-chats.json", test_group_made_public_and_private),
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
