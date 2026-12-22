@@ -292,6 +292,15 @@ mod imp {
         /// Incremented every time the viewer is opened, used to discard the
         /// results of asynchronous operations that became out-of-date.
         pub(super) open_generation: Cell<u64>,
+        /// Whether the carousel still has to be brought to the page of the
+        /// active item once it is laid out.
+        ///
+        /// The pages are inserted while the viewer is hidden, so the
+        /// carousel only knows where they are after its next allocation:
+        /// a scroll requested before lands on whatever page the positions
+        /// of the previous opening point at, which is then shown with its
+        /// preview while another page is the active one.
+        pub(super) settle_pending: Cell<bool>,
         /// The API to keep track of the animation that fades the background.
         pub(super) fade_animation: OnceCell<adw::TimedAnimation>,
         /// Whether the navigation buttons are hidden because the user
@@ -418,6 +427,14 @@ mod imp {
             let allocation = gtk::Allocation::new(0, 0, width, height);
             self.toolbar_view.size_allocate(&allocation, baseline);
 
+            // Before anything is drawn: a carousel that shows another page
+            // than the active one is scrolled now and laid out again, so
+            // that the first frame of the opening already shows the right
+            // photo.
+            if self.obj().settle_on_active_page() {
+                self.toolbar_view.size_allocate(&allocation, baseline);
+            }
+
             if let Some(menu) = self.context_menu.get() {
                 menu.present();
             }
@@ -535,6 +552,42 @@ impl MediaViewer {
         session.show_media_viewer(parent, chat, entries, index);
     }
 
+    /// Scrolls the carousel to the page of the active item if it shows
+    /// another one, once the carousel is laid out after an opening.
+    ///
+    /// Called right after the carousel is allocated, when it knows where
+    /// its pages are and scrolls at once. Returns whether it was scrolled,
+    /// in which case it has to be allocated again.
+    fn settle_on_active_page(&self) -> bool {
+        let imp = self.imp();
+
+        if !imp.settle_pending.get() || imp.closed.get() {
+            return false;
+        }
+
+        let Some(page) = imp.active_page.upgrade() else {
+            return false;
+        };
+        let Some(position) = (0..imp.carousel.n_pages())
+            .find(|&i| imp.carousel.nth_page(i) == *page.upcast_ref::<gtk::Widget>())
+        else {
+            return false;
+        };
+
+        if (imp.carousel.position() - position as f64).abs() < 0.001 {
+            imp.settle_pending.set(false);
+            return false;
+        }
+
+        log::debug!(
+            "Media viewer: the carousel is at {} instead of {position}, scrolling",
+            imp.carousel.position()
+        );
+        imp.carousel.scroll_to(&page, false);
+
+        true
+    }
+
     /// Prepares the viewer to show the given entries, starting at `index`,
     /// and reveals it with a transition from `source_widget`.
     ///
@@ -604,6 +657,7 @@ impl MediaViewer {
             .flatten()
             .unwrap();
         imp.carousel.scroll_to(&page, false);
+        imp.settle_pending.set(true);
 
         // The transition starts before the media is displayed, so that the
         // viewer shows up with the placeholder of the active page even if
@@ -641,6 +695,7 @@ impl MediaViewer {
         }
 
         imp.closed.set(true);
+        imp.settle_pending.set(false);
 
         if let Some(page) = imp.active_page.upgrade() {
             page.deactivate();
@@ -933,6 +988,8 @@ impl MediaViewer {
         }
 
         imp.active_index.set(entry_index);
+        // The user went to another page themselves.
+        imp.settle_pending.set(false);
 
         if let Some(session) = imp.session.upgrade() {
             self.reconcile_pages(&session);

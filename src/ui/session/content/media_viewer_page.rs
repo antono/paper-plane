@@ -444,9 +444,9 @@ impl MediaViewerPage {
     ///
     /// Pages that are not displayed are decoded too, so that the whole
     /// carousel shows the full images of the media that is already
-    /// downloaded instead of the low-resolution previews. The result of a
-    /// page that stopped being displayed in the meantime is stored as its
-    /// preview rather than bound to its picture.
+    /// downloaded instead of the low-resolution previews. The result also
+    /// replaces the preview of the page, so that it is shown again when the
+    /// page is displayed anew.
     fn maybe_decode_photo(&self) {
         let imp = self.imp();
 
@@ -481,7 +481,9 @@ impl MediaViewerPage {
 
                         *imp.placeholder.borrow_mut() = Some(texture.clone().into());
 
-                        if imp.displayed.get() {
+                        // Pages next to the displayed one show the photo
+                        // too, so that a swipe does not reveal the preview.
+                        if !imp.is_stream_bound.get() {
                             imp.picture.set_paintable(Some(&texture));
                         }
                     }
