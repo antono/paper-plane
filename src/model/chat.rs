@@ -135,8 +135,13 @@ mod imp {
         pub(super) last_message: RefCell<Option<model::Message>>,
         #[property(get)]
         pub(super) unread_mention_count: Cell<i32>,
+        /// The unread messages of the chat. In a forum whose topics are
+        /// all loaded it is the sum of the unread messages of its topics,
+        /// see [`super::Chat::update_unread_count`].
         #[property(get)]
         pub(super) unread_count: Cell<i32>,
+        /// The unread count reported by TDLib.
+        pub(super) reported_unread_count: Cell<i32>,
         /// The time in seconds after which the new messages of the chat are
         /// deleted, or 0 if they aren't deleted automatically.
         #[property(get)]
@@ -248,6 +253,7 @@ impl Chat {
         );
         imp.unread_mention_count.set(td_chat.unread_mention_count);
         imp.unread_count.set(td_chat.unread_count);
+        imp.reported_unread_count.set(td_chat.unread_count);
         imp.message_auto_delete_time
             .set(td_chat.message_auto_delete_time);
         imp.draft_message
@@ -264,6 +270,8 @@ impl Chat {
             ));
         imp.reply_markup_message_id
             .set(td_chat.reply_markup_message_id);
+
+        obj.load_unread_topics();
 
         obj
     }
@@ -310,7 +318,9 @@ impl Chat {
             }
             ChatReadInbox(update) => {
                 self.set_last_read_inbox_message_id(update.last_read_inbox_message_id);
-                self.set_unread_count(update.unread_count);
+                imp.reported_unread_count.set(update.unread_count);
+                self.update_unread_count();
+                self.load_unread_topics();
             }
             ChatReadOutbox(update) => {
                 self.set_last_read_outbox_message_id(update.last_read_outbox_message_id);
@@ -519,6 +529,33 @@ impl Chat {
         }
         self.imp().unread_mention_count.set(unread_mention_count);
         self.notify_unread_mention_count();
+    }
+
+    /// Updates the unread count of the chat.
+    ///
+    /// A forum is read topic by topic, and TDLib doesn't follow these reads
+    /// in the unread count of the chat: it stays as the server last sent it,
+    /// also once every topic was read. So once all its topics are loaded,
+    /// the unread count of a forum is the sum of theirs.
+    pub(crate) fn update_unread_count(&self) {
+        let imp = self.imp();
+        let count = imp
+            .forum_topics
+            .get()
+            .and_then(model::ForumTopicList::total_unread_count)
+            .unwrap_or_else(|| imp.reported_unread_count.get());
+        self.set_unread_count(count);
+    }
+
+    /// Loads all the topics of a forum that TDLib reports unread messages
+    /// in, to count them in its topics instead (see
+    /// [`Self::update_unread_count`]).
+    fn load_unread_topics(&self) {
+        if self.imp().reported_unread_count.get() > 0 {
+            if let Some(topics) = self.forum_topics() {
+                topics.load_all();
+            }
+        }
     }
 
     fn set_unread_count(&self, unread_count: i32) {

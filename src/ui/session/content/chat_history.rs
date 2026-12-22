@@ -99,6 +99,14 @@ mod imp {
         /// chat, or of its topic, for the corner buttons.
         pub(super) unread_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
         pub(super) model: RefCell<Option<model::ChatHistoryModel>>,
+        /// Follows the messages of `model` for the "New Messages" bar.
+        pub(super) model_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The last read message when the chat, or its topic, was opened
+        /// with unread messages, or 0. The messages after it are new.
+        pub(super) new_messages_after: Cell<i64>,
+        /// The oldest new message shown, which the "New Messages" bar is
+        /// above, or 0.
+        pub(super) first_new_message_id: Cell<i64>,
         pub(super) message_menu: OnceCell<gtk::PopoverMenu>,
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
         pub(super) is_auto_scrolling: Cell<bool>,
@@ -1621,6 +1629,8 @@ impl ChatHistory {
     /// Opens the history of the chat, or of its topic, at the first unread
     /// message.
     fn open_history(&self, chat: &model::Chat) {
+        // The new messages are the ones of this chat, or topic.
+        self.imp().new_messages_after.set(0);
         match self.topic() {
             Some(topic) => {
                 let model = model::ChatHistoryModel::new_for_topic(chat, &topic);
@@ -1638,7 +1648,7 @@ impl ChatHistory {
     fn clear_history_model(&self) {
         let imp = self.imp();
         imp.list_view.set_model(None::<&gtk::SelectionModel>);
-        imp.model.replace(None);
+        self.replace_model(None);
         self.set_highlighted_message_id(0);
     }
 
@@ -1786,7 +1796,12 @@ impl ChatHistory {
         let selection = gtk::NoSelection::new(Some(list_view_model));
         imp.list_view.set_model(Some(&selection));
 
-        imp.model.replace(Some(model.clone()));
+        // The new messages stay marked when the history is opened again
+        // elsewhere, e.g. at the newest messages.
+        if model.is_unread_anchor() {
+            imp.new_messages_after.set(model.anchor());
+        }
+        self.replace_model(Some(model));
 
         let widget = self.clone();
         let model_weak = model.downgrade();
@@ -1947,6 +1962,55 @@ impl ChatHistory {
 
         self.set_highlighted_message_id(message_id);
         self.set_history_model(&chat, &model);
+    }
+
+    /// Replaces the history model, and follows its messages for the "New
+    /// Messages" bar.
+    fn replace_model(&self, model: Option<&model::ChatHistoryModel>) {
+        let imp = self.imp();
+        if let (Some(old), Some(handler)) = (imp.model.take(), imp.model_handler.take()) {
+            old.disconnect(handler);
+        }
+        if let Some(model) = model {
+            let handler = model.connect_items_changed(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _, _, _| obj.update_first_new_message_id()
+            ));
+            imp.model_handler.replace(Some(handler));
+        }
+        imp.model.replace(model.cloned());
+        self.update_first_new_message_id();
+    }
+
+    /// The oldest new message shown, which the "New Messages" bar is above,
+    /// or 0.
+    pub(crate) fn first_new_message_id(&self) -> i64 {
+        self.imp().first_new_message_id.get()
+    }
+
+    fn update_first_new_message_id(&self) {
+        let imp = self.imp();
+        let after = imp.new_messages_after.get();
+        let id = imp.model.borrow().as_ref().map_or(0, |model| {
+            first_new_message_id(
+                after,
+                model
+                    .iter::<model::ChatHistoryItem>()
+                    .filter_map(Result::ok)
+                    .filter_map(|item| item.message().map(|m| (m.id(), m.is_outgoing()))),
+            )
+        });
+        if imp.first_new_message_id.replace(id) == id {
+            return;
+        }
+        let mut child = imp.list_view.first_child();
+        while let Some(widget) = child {
+            if let Some(row) = widget.first_child().and_downcast::<ui::ChatHistoryRow>() {
+                row.sync_new_messages_bar();
+            }
+            child = widget.next_sibling();
+        }
     }
 
     /// The message that was jumped to, e.g. from the profile or a reply,
@@ -2438,6 +2502,20 @@ fn sticky_after_loading(at_bottom: bool, at_newest: bool) -> bool {
     at_bottom && at_newest
 }
 
+/// The oldest incoming message of `messages`, as their ids and whether they
+/// are outgoing, that is newer than the last read message `after`; 0 if
+/// there is none or no message was unread (`after` is 0).
+fn first_new_message_id(after: i64, messages: impl Iterator<Item = (i64, bool)>) -> i64 {
+    if after == 0 {
+        return 0;
+    }
+    messages
+        .filter(|&(id, is_outgoing)| id > after && !is_outgoing)
+        .map(|(id, _)| id)
+        .min()
+        .unwrap_or(0)
+}
+
 /// Where the viewed messages are shown, for `viewMessages`. In a forum topic
 /// TDLib reads the messages in the topic only when told so: without a source
 /// it reads the history of the whole chat, and the unread count of the topic
@@ -2670,6 +2748,23 @@ mod tests {
         assert!(!sticky_after_loading(true, false));
         assert!(!sticky_after_loading(false, true));
         assert!(!sticky_after_loading(false, false));
+    }
+
+    /// The bar is above the oldest incoming message after the last read one.
+    #[test]
+    fn new_messages_start_after_the_last_read_message() {
+        let messages = [
+            (14, false),
+            (13, true),
+            (12, false),
+            (11, true),
+            (10, false),
+        ];
+        assert_eq!(first_new_message_id(10, messages.into_iter()), 12);
+        // Only own messages after it: nothing is new.
+        assert_eq!(first_new_message_id(10, [(11, true)].into_iter()), 0);
+        // The chat had no unread messages.
+        assert_eq!(first_new_message_id(0, messages.into_iter()), 0);
     }
 
     /// The messages viewed in a forum topic are read in the topic, so that

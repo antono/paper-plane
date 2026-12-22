@@ -708,6 +708,17 @@ messagesticker {
   padding: 3px 6px;
 }
 
+/* The band above the oldest new message of a chat history */
+.new-messages-bar {
+  background-color: alpha(black, 0.2);
+  font-size: smaller;
+  font-weight: bold;
+  color: white;
+  padding: 4px 6px;
+  margin: 6px 0;
+  border-radius: 6px;
+}
+
 .sender-text-red {
   color: #c03d33;
 }
