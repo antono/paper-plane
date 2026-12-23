@@ -304,6 +304,9 @@
               }
               ''
                 export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR
+                # The mime types of the files to send are guessed from the
+                # shared-mime-info database, as on a desktop.
+                export XDG_DATA_DIRS=${pkgs.shared-mime-info}/share
                 mkdir -p $out
                 GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 \
                   dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf \
