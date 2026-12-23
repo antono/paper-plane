@@ -536,7 +536,7 @@ mod tests {
     fn the_owner_comes_first() {
         let member = |id, status| tdlib::types::ChatMember {
             member_id: MessageSender::User(tdlib::types::MessageSenderUser { user_id: id }),
-            #[cfg(tdlib_1_8_71)]
+            #[cfg(tdlib_1_8_65)]
             tag: String::new(),
             inviter_user_id: 0,
             joined_chat_date: 0,
