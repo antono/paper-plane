@@ -261,6 +261,7 @@ mod imp {
                 move |widget, _, variant| {
                     let message_id = variant.and_then(|v| v.get()).unwrap();
                     widget.imp().chat_action_bar.reply_to_message_id(message_id);
+                    widget.focus_composer();
                 },
             );
             klass.install_action(
@@ -277,6 +278,7 @@ mod imp {
                 move |widget, _, variant| {
                     let message_id = variant.and_then(|v| v.get()).unwrap();
                     widget.imp().chat_action_bar.edit_message_id(message_id);
+                    widget.focus_composer();
                 },
             );
             klass.install_action(
