@@ -83,6 +83,11 @@ template $PaplMediaViewer: Gtk.Widget {
 menu context_menu_model {
   section {
     item {
+      label: _("_Copy");
+      action: "media-viewer.copy";
+    }
+
+    item {
       label: _("_Save As…");
       action: "media-viewer.save";
     }

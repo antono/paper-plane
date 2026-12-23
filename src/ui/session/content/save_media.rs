@@ -3,6 +3,7 @@
 
 use adw::prelude::*;
 use gettextrs::gettext;
+use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 
@@ -144,6 +145,75 @@ pub(crate) fn save(
     });
 }
 
+/// What "Copy" puts on the clipboard for a downloaded file: the file itself,
+/// which a file manager or another chat pastes, and for a photo also its
+/// image, which an image editor pastes.
+fn clipboard_content(path: &str, texture: Option<&gdk::Texture>) -> gdk::ContentProvider {
+    let files = gdk::FileList::from_array(&[gio::File::for_path(path)]);
+    let files = gdk::ContentProvider::for_value(&files.to_value());
+    match texture {
+        Some(texture) => gdk::ContentProvider::new_union(&[
+            gdk::ContentProvider::for_value(&texture.to_value()),
+            files,
+        ]),
+        None => files,
+    }
+}
+
+/// Copies the file to the clipboard, a photo (`is_photo`) also as an image.
+/// The file is downloaded if it isn't yet. The result is reported with a
+/// toast.
+pub(crate) fn copy(
+    widget: &impl IsA<gtk::Widget>,
+    session: &model::ClientStateSession,
+    file_id: i32,
+    is_photo: bool,
+) {
+    // As in `save`: the widget may leave the window meanwhile.
+    let toast_overlay = widget
+        .ancestor(adw::ToastOverlay::static_type())
+        .and_downcast::<adw::ToastOverlay>();
+    let clipboard = widget.clipboard();
+    let session = session.clone();
+
+    utils::spawn(async move {
+        let toast = |title: String| {
+            if let Some(overlay) = &toast_overlay {
+                overlay.add_toast(adw::Toast::builder().title(title).timeout(3).build());
+            }
+        };
+
+        let path = match session.download_file(file_id).await {
+            Ok(downloaded) if downloaded.local.is_downloading_completed => downloaded.local.path,
+            Ok(_) => {
+                toast(gettext("Could not download the file"));
+                return;
+            }
+            Err(e) => {
+                log::warn!("Error downloading a file to copy: {e:?}");
+                toast(gettext("Could not download the file"));
+                return;
+            }
+        };
+
+        let texture = if is_photo {
+            crate::ui::texture_loader::decode(&path)
+                .await
+                .inspect_err(|e| log::warn!("Error decoding a photo to copy: {e}"))
+                .ok()
+        } else {
+            None
+        };
+        match clipboard.set_content(Some(&clipboard_content(&path, texture.as_ref()))) {
+            Ok(()) => toast(gettext("Copied to clipboard")),
+            Err(e) => {
+                log::warn!("Error copying a file to the clipboard: {e}");
+                toast(gettext("Could not copy the file"));
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +247,25 @@ mod tests {
         assert_eq!(saved.file_id, 1);
         assert!(saved.name.starts_with("photo_"), "{}", saved.name);
         assert!(saved.name.ends_with(".jpg"), "{}", saved.name);
+    }
+
+    #[test]
+    fn copied_photos_are_an_image_and_a_file() {
+        let formats = clipboard_content("/tmp/137.mp4", None).formats();
+        assert!(formats.contains_type(gdk::FileList::static_type()));
+        assert!(!formats.contains_type(gdk::Texture::static_type()));
+
+        let texture: gdk::Texture = gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0, 0, 0, 255]),
+            4,
+        )
+        .upcast();
+        let formats = clipboard_content("/tmp/137.jpg", Some(&texture)).formats();
+        assert!(formats.contains_type(gdk::FileList::static_type()));
+        assert!(formats.contains_type(gdk::Texture::static_type()));
     }
 
     #[test]

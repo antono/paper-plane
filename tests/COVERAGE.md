@@ -201,6 +201,25 @@ enabled only while selecting`, plus the `forward` mutations. The TDLib round
 trip of `forwardMessages` is covered by the end-to-end test of the selection
 mode.
 
+"Forward" in the menu of a message (and its key) forwards that message alone:
+it is selected while the chat is picked and the selection ends with the
+picker. The gtk check `forward of one message: its selection ends with the
+chat picker` and the `forward one message` mutations.
+
+Sending files with the attach button, a drop or a paste (any files, several
+at once, videos and audio files, albums, the caption on the first message):
+`unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,
+`…::big_images_are_not_photos`, `…::files_are_grouped_into_albums`,
+`…::caption_goes_with_the_first_message` and
+`e2e:replies-photos-and-files-are-sent`, plus the `send files` mutations. The
+file dialog, the drop, the clipboard, the reading of the metadata of a video
+with GStreamer and the round trip of `sendMessageAlbum` are not covered.
+
+"Copy" in the menu of the media viewer:
+`unit:ui::session::content::save_media::tests::copied_photos_are_an_image_and_a_file`
+and the gtk check `media viewer: save the displayed item`. The download and
+the clipboard of the display are not covered.
+
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
 members) and the selection bar with Reply (only for one message), Copy

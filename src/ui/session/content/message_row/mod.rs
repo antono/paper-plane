@@ -148,6 +148,9 @@ mod imp {
             klass.install_action("message-row.select", None, move |widget, _, _| {
                 widget.select()
             });
+            klass.install_action("message-row.forward", None, move |widget, _, _| {
+                widget.forward()
+            });
             klass.install_action(
                 "message-row.show-edit-history",
                 None,
@@ -337,6 +340,17 @@ impl Row {
                 Some(&message.id().to_variant()),
             )
             .unwrap();
+        }
+    }
+
+    /// Asks for the chat to forward the message to.
+    fn forward(&self) {
+        if let Ok(message) = self.message().downcast::<model::Message>() {
+            // No chat history above the row: nothing to do
+            let _ = self.activate_action(
+                "chat-history.forward-message",
+                Some(&message.id().to_variant()),
+            );
         }
     }
 
@@ -845,6 +859,14 @@ impl Row {
         self.action_set_enabled(
             "message-row.select",
             message.is_some() && !is_deleted && !(self.selection_active() && self.is_selected()),
+        );
+
+        // Whether TDLib lets the message be forwarded is asked when the menu
+        // opens and answered later, so the chat picker refuses the others.
+        // While selecting, the selection is forwarded.
+        self.action_set_enabled(
+            "message-row.forward",
+            message.is_some() && !is_deleted && !self.selection_active(),
         );
 
         if let Some(message) = &message {
