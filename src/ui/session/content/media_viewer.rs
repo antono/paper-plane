@@ -131,6 +131,11 @@ impl ViewerItem {
         }
     }
 
+    /// Whether this item is a photo, not a video or an animation.
+    pub(crate) fn is_photo(&self) -> bool {
+        matches!(self, Self::Photo { .. })
+    }
+
     /// The file of this item.
     pub(crate) fn file(&self) -> &tdlib::types::File {
         match self {
@@ -331,6 +336,9 @@ mod imp {
             });
             klass.install_action("media-viewer.zoom-reset", None, |viewer, _, _| {
                 viewer.zoom_active_page(None);
+            });
+            klass.install_action("media-viewer.copy", None, |viewer, _, _| {
+                viewer.copy_active_item();
             });
             klass.install_action("media-viewer.save", None, |viewer, _, _| {
                 viewer.save_active_item();
@@ -1123,7 +1131,7 @@ impl MediaViewer {
         self.maybe_preload(imp.active_index.get());
     }
 
-    /// Shows the menu with "Save" on a right click or a long press (touch)
+    /// Shows the menu with "Copy" and "Save" on a right click or a long press (touch)
     /// on the media.
     fn setup_context_menu(&self) {
         let imp = self.imp();
@@ -1181,6 +1189,22 @@ impl MediaViewer {
     }
 
     /// Saves the file of the displayed item where the user picks.
+    /// Copies the displayed photo or video to the clipboard.
+    fn copy_active_item(&self) {
+        let imp = self.imp();
+        let Some(session) = imp.session.upgrade() else {
+            return;
+        };
+        let item = imp
+            .entries
+            .borrow()
+            .get(imp.active_index.get())
+            .map(|entry| (entry.item.file().id, entry.item.is_photo()));
+        if let Some((file_id, is_photo)) = item {
+            save_media::copy(self, &session, file_id, is_photo);
+        }
+    }
+
     fn save_active_item(&self) {
         let imp = self.imp();
         let Some(session) = imp.session.upgrade() else {
@@ -1574,7 +1598,15 @@ pub(crate) fn gtk_check() {
                 name: "photo_1.jpg".to_owned(),
             })
         );
-        // A right click shows the menu with Save.
+        // Copy and Save are for every item.
+        let photos: Vec<_> = imp
+            .entries
+            .borrow()
+            .iter()
+            .map(|entry| entry.item.is_photo())
+            .collect();
+        assert_eq!(photos, [true, false], "a photo is also copied as an image");
+        // A right click shows the menu with Copy and Save.
         viewer.show_context_menu(&*imp.carousel, 10.0, 10.0);
         assert!(imp.context_menu.get().unwrap().is_visible());
         imp.context_menu.get().unwrap().popdown();

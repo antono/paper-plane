@@ -215,6 +215,11 @@ at once, videos and audio files, albums, the caption on the first message):
 file dialog, the drop, the clipboard, the reading of the metadata of a video
 with GStreamer and the round trip of `sendMessageAlbum` are not covered.
 
+"Copy" in the menu of the media viewer:
+`unit:ui::session::content::save_media::tests::copied_photos_are_an_image_and_a_file`
+and the gtk check `media viewer: save the displayed item`. The download and
+the clipboard of the display are not covered.
+
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
 members) and the selection bar with Reply (only for one message), Copy
