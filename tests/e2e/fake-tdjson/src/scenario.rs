@@ -442,8 +442,6 @@ fn created_chat(id: i64, type_: enums::ChatType, title: &str) -> types::Chat {
 /// The status of the user in a chat the user created.
 pub fn creator() -> enums::ChatMemberStatus {
     enums::ChatMemberStatus::Creator(types::ChatMemberStatusCreator {
-        #[cfg(not(tdlib_1_8_71))]
-        custom_title: String::new(),
         is_anonymous: false,
         is_member: true,
     })
@@ -553,7 +551,6 @@ pub fn usernames(username: &str) -> Option<types::Usernames> {
 pub fn chat_member(user_id: i64, status: enums::ChatMemberStatus) -> types::ChatMember {
     types::ChatMember {
         member_id: enums::MessageSender::User(types::MessageSenderUser { user_id }),
-        #[cfg(tdlib_1_8_71)]
         tag: String::new(),
         inviter_user_id: 0,
         joined_chat_date: 0,
