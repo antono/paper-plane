@@ -1797,8 +1797,18 @@ impl ChatHistory {
 
         position += self.sponsored_message_count();
 
+        // Another chat was opened while the messages were loading: the list
+        // view shows its history, maybe still empty, not this one.
+        if imp.model.borrow().as_ref() != Some(model) {
+            return;
+        }
+
         // The list view shows the history in reverse order (newest at the bottom)
         let n_items = imp.list_view.model().map_or(0, |m| m.n_items());
+        if n_items == 0 {
+            self.end_highlight_later(anchor);
+            return;
+        }
         let position = n_items.saturating_sub(1).saturating_sub(position);
 
         imp.list_view
