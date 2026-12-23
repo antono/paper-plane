@@ -1346,7 +1346,7 @@ def png_file(directory):
 
 def test_replies_photos_and_files_are_sent(app):
     """A reply is sent with the message it replies to, and photos and files
-    are sent as photos and documents (c7e6d966, 1e1e3ad7)."""
+    are sent as photos and documents, as any other file (c7e6d966, 1e1e3ad7)."""
     app.wait_until_logged_in()
     app.open_chat(1001)
     app.wait_for("Alice's messages", lambda: len(app.state()["messages"]) == 3)
@@ -1372,18 +1372,27 @@ def test_replies_photos_and_files_are_sent(app):
     assert content["photo"]["photo"]["path"] == str(picture), content
     assert (content["photo"]["width"], content["photo"]["height"]) == (4, 3), content
 
+    def documents_of(path):
+        return [
+            r["request"]["input_message_content"] for r in app.requests("sendMessage")
+            if r["request"]["input_message_content"]["@type"] == "inputMessageDocument"
+            and r["request"]["input_message_content"]["document"]["document"]["path"] == str(path)
+        ]
+
     app.action("auto-send-file", f"('{picture}', true)")
-    documents = app.wait_for(
-        "the file",
-        lambda: [r for r in app.requests("sendMessage")
-                 if r["request"]["input_message_content"]["@type"] == "inputMessageDocument"],
-    )
-    content = documents[0]["request"]["input_message_content"]
-    assert content["document"]["document"]["path"] == str(picture), content
+    content = app.wait_for("the photo as a file", lambda: documents_of(picture))[0]
+    assert content["document"]["disable_content_type_detection"] is True, content
+
+    # Any other file is sent as a document, also when not asked "as a file".
+    notes = pathlib.Path(app.out) / "notes 137.txt"
+    notes.write_text("137")
+    app.action("auto-send-file", f"('{notes}', false)")
+    content = app.wait_for("the text file", lambda: documents_of(notes))[0]
+    assert content["document"]["disable_content_type_detection"] is False, content
     app.wait_for(
         "the sent photo and file in the history",
         lambda: (texts := [t for _, t in app.state()["messages"]])
-        and any("picture.png" in t for t in texts) and len(texts) >= 6,
+        and any("picture.png" in t for t in texts) and len(texts) >= 7,
     )
     app.quit()
     app.assert_all_requests_supported()

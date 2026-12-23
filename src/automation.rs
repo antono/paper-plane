@@ -1312,7 +1312,7 @@ impl Application {
             log::warn!("auto-send-file: no open chat");
             return;
         };
-        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, path, 0);
+        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, vec![path], 0);
         utils::spawn(async move { send_window.send(as_file).await });
     }
 

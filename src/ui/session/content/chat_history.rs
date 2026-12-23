@@ -9,6 +9,7 @@ use adw::subclass::prelude::*;
 use futures::Future;
 use gettextrs::gettext;
 use glib::clone;
+use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 use gtk::CompositeTemplate;
@@ -438,6 +439,25 @@ mod imp {
                 }
             ));
             self.title_box.add_controller(title_click);
+
+            // Files dropped on the chat are sent to it, as those of the
+            // attach button.
+            let drop_target =
+                gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+            drop_target.connect_drop(clone!(
+                #[weak]
+                obj,
+                #[upgrade_or]
+                false,
+                move |_, value, _, _| {
+                    let Ok(files) = value.get::<gdk::FileList>() else {
+                        return false;
+                    };
+                    obj.imp().chat_action_bar.send_files(&files.files());
+                    true
+                }
+            ));
+            obj.add_controller(drop_target);
 
             // Without a selection the actions are disabled, so that the
             // Escape shortcut is not consumed and falls through.

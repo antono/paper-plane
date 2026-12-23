@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use anyhow::anyhow;
 use gettextrs::gettext;
 use glib::clone;
+use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
@@ -38,6 +39,24 @@ fn clipboard_image_extension(mime: &str) -> Option<&'static str> {
 /// not UTF-8.
 fn local_utf8_path(file: &gio::File) -> Option<String> {
     file.path()?.into_os_string().into_string().ok()
+}
+
+/// The paths of the files that can be sent: folders and files without a
+/// local UTF-8 path are left out.
+fn sendable_paths(files: &[gio::File]) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|file| {
+            let path = local_utf8_path(file).filter(|path| std::path::Path::new(path).is_file());
+            if path.is_none() {
+                log::warn!(
+                    "Cannot send {}: not a local file with a UTF-8 path",
+                    file.uri()
+                );
+            }
+            path
+        })
+        .collect()
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -755,39 +774,63 @@ impl ChatActionBar {
         emoji_chooser.as_ref().unwrap().popup();
     }
 
+    /// Asks for the files to send: any files, several at once.
     async fn select_file(&self) {
         let dialog = gtk::FileDialog::new();
-        let filter = gtk::FileFilter::new();
         let filters = gio::ListStore::new::<gtk::FileFilter>();
-        let parent = self.root().and_downcast::<gtk::Window>().unwrap();
+        let Some(parent) = self.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
 
-        filter.set_name(Some(&gettext("Images")));
+        let all_files = gtk::FileFilter::new();
+        all_files.set_name(Some(&gettext("All Files")));
+        all_files.add_pattern("*");
+        filters.append(&all_files);
+
+        let media = gtk::FileFilter::new();
+        media.set_name(Some(&gettext("Photos and Videos")));
         for mime in PHOTO_MIME_TYPES {
-            filter.add_mime_type(mime);
+            media.add_mime_type(mime);
         }
+        media.add_mime_type("video/*");
+        filters.append(&media);
 
-        filters.append(&filter);
         dialog.set_filters(Some(&filters));
+        dialog.set_default_filter(Some(&all_files));
 
-        if let Ok(file) = dialog.open_future(Some(&parent)).await {
-            let Some(path) = local_utf8_path(&file) else {
-                log::warn!(
-                    "Cannot send {}: not a local file with a UTF-8 path",
-                    file.uri()
-                );
-                return;
-            };
-            let chat = self.chat().unwrap();
-
-            ui::SendMediaWindow::new(
-                &parent,
-                &chat,
-                self.message_topic(),
-                path,
-                self.imp().state.get().replying(),
-            )
-            .present();
+        if let Ok(files) = dialog.open_multiple_future(Some(&parent)).await {
+            let files: Vec<gio::File> = files.iter::<gio::File>().flatten().collect();
+            self.send_files(&files);
         }
+    }
+
+    /// Opens the window that sends the files to the chat, with a caption.
+    /// Folders and files that TDLib can not read by a path are left out.
+    pub(crate) fn send_files(&self, files: &[gio::File]) {
+        // Dropped or pasted files do not go through the attach button.
+        if self.imp().action_bar_stack.visible_child_name().as_deref() != Some("entry") {
+            return;
+        }
+        let paths = sendable_paths(files);
+        let (Some(chat), Some(parent)) = (self.chat(), self.root().and_downcast::<gtk::Window>())
+        else {
+            return;
+        };
+        if paths.is_empty() {
+            if !files.is_empty() {
+                utils::show_toast(self, gettext("These files can't be sent"));
+            }
+            return;
+        }
+
+        ui::SendMediaWindow::new(
+            &parent,
+            &chat,
+            self.message_topic(),
+            paths,
+            self.imp().state.get().replying(),
+        )
+        .present();
     }
 
     async fn edit_message(&self) {
@@ -1037,6 +1080,19 @@ impl ChatActionBar {
     }
 
     async fn handle_image_clipboard(&self, chat: model::Chat) -> Result<(), anyhow::Error> {
+        // Files copied in a file manager
+        let clipboard = self.clipboard();
+        if clipboard
+            .formats()
+            .contains_type(gdk::FileList::static_type())
+        {
+            let value = clipboard
+                .read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT)
+                .await?;
+            self.send_files(&value.get::<gdk::FileList>()?.files());
+            return Ok(());
+        }
+
         if let Ok((stream, mime)) = self
             .clipboard()
             .read_future(PHOTO_MIME_TYPES, glib::Priority::DEFAULT)
@@ -1060,7 +1116,7 @@ impl ChatActionBar {
                 &parent,
                 &chat,
                 self.message_topic(),
-                path,
+                vec![path],
                 self.imp().state.get().replying(),
             )
             .present();

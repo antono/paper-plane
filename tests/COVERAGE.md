@@ -206,6 +206,15 @@ it is selected while the chat is picked and the selection ends with the
 picker. The gtk check `forward of one message: its selection ends with the
 chat picker` and the `forward one message` mutations.
 
+Sending files with the attach button, a drop or a paste (any files, several
+at once, videos and audio files, albums, the caption on the first message):
+`unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,
+`…::big_images_are_not_photos`, `…::files_are_grouped_into_albums`,
+`…::caption_goes_with_the_first_message` and
+`e2e:replies-photos-and-files-are-sent`, plus the `send files` mutations. The
+file dialog, the drop, the clipboard, the reading of the metadata of a video
+with GStreamer and the round trip of `sendMessageAlbum` are not covered.
+
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
 members) and the selection bar with Reply (only for one message), Copy

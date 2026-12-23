@@ -174,7 +174,12 @@ mod imp {
             self.text_view.connect_paste_clipboard(clone!(
                 #[weak]
                 obj,
-                move |_| {
+                move |text_view| {
+                    // Copied files are sent, not pasted as their paths.
+                    let formats = text_view.clipboard().formats();
+                    if formats.contains_type(gdk::FileList::static_type()) {
+                        text_view.stop_signal_emission_by_name("paste-clipboard");
+                    }
                     obj.emit_by_name::<()>("paste-clipboard", &[]);
                 }
             ));
