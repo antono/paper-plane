@@ -201,6 +201,11 @@ enabled only while selecting`, plus the `forward` mutations. The TDLib round
 trip of `forwardMessages` is covered by the end-to-end test of the selection
 mode.
 
+"Forward" in the menu of a message (and its key) forwards that message alone:
+it is selected while the chat is picked and the selection ends with the
+picker. The gtk check `forward of one message: its selection ends with the
+chat picker` and the `forward one message` mutations.
+
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
 members) and the selection bar with Reply (only for one message), Copy

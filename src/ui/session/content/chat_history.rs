@@ -148,6 +148,9 @@ mod imp {
         /// Whether the chat picker of the forwarding is open. Escape then
         /// belongs to the dialog, not to the selection behind it.
         pub(super) is_picking_chat: Cell<bool>,
+        /// Whether the selection was made by the Forward of one message (its
+        /// menu or key) and so ends with the chat picker, whatever it gives.
+        pub(super) is_forwarding_single: Cell<bool>,
         /// Whether the view is narrow, as on phones, see `narrow`.
         pub(super) narrow: Cell<bool>,
         /// Whether ghost mode is on, see `ghost_mode`.
@@ -321,6 +324,15 @@ mod imp {
                 None,
                 |widget, _, _| async move {
                     widget.forward_selected().await;
+                },
+            );
+            klass.install_action_async(
+                "chat-history.forward-message",
+                Some(glib::VariantTy::INT64),
+                |widget, _, variant| async move {
+                    if let Some(message_id) = variant.and_then(|v| v.get()) {
+                        widget.forward_message(message_id).await;
+                    }
                 },
             );
             klass.install_action_async(
@@ -709,11 +721,11 @@ impl ChatHistory {
                 match action {
                     "message-row.menu" => row.show_menu(),
                     "message-row.forward" => {
-                        self.toggle_selection(message.id());
+                        let message_id = message.id();
                         utils::spawn(clone!(
                             #[weak(rename_to = obj)]
                             self,
-                            async move { obj.forward_selected().await }
+                            async move { obj.forward_message(message_id).await }
                         ));
                     }
                     _ => return hotkeys::activate(&row, action, arg),
@@ -898,6 +910,23 @@ impl ChatHistory {
         text
     }
 
+    /// Asks for the chat to forward one message to (a whole media album if it
+    /// is one), as the menu and the key of a message do. The message is
+    /// selected while the chat is picked, and the selection ends with the
+    /// picker.
+    pub(crate) async fn forward_message(&self, message_id: i64) {
+        let imp = self.imp();
+        if imp.selection.active() || imp.is_picking_chat.get() {
+            return;
+        }
+        self.toggle_selection(message_id);
+        if !imp.selection.active() {
+            return;
+        }
+        imp.is_forwarding_single.set(true);
+        self.forward_selected().await;
+    }
+
     /// Asks for the chat to forward the selected messages to.
     async fn forward_selected(&self) {
         let imp = self.imp();
@@ -934,14 +963,26 @@ impl ChatHistory {
         let unchanged = self.chat().as_ref() == Some(&chat) && imp.selection.message_ids() == ids;
         if !unchanged || !messages.iter().all(|m| m.can_be_forwarded()) {
             imp.is_picking_chat.set(false);
+            let single = imp.is_forwarding_single.take();
+            if single && unchanged {
+                imp.selection.clear();
+            }
             self.update_selection_ui();
             if unchanged && self.ancestor(adw::ToastOverlay::static_type()).is_some() {
-                utils::show_toast(self, gettext("Some of these messages can't be forwarded"));
+                utils::show_toast(
+                    self,
+                    if single {
+                        gettext("This message can't be forwarded")
+                    } else {
+                        gettext("Some of these messages can't be forwarded")
+                    },
+                );
             }
             return;
         }
 
         let dialog = ui::ChatPickerDialog::new(&chat.session_());
+        let offered_ids = ids.clone();
         dialog.connect_chat_picked(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -954,7 +995,12 @@ impl ChatHistory {
             #[weak(rename_to = obj)]
             self,
             move |_| {
-                obj.imp().is_picking_chat.set(false);
+                let imp = obj.imp();
+                imp.is_picking_chat.set(false);
+                // A picked chat is sent the ids, not the selection.
+                if imp.is_forwarding_single.take() && imp.selection.message_ids() == offered_ids {
+                    imp.selection.clear();
+                }
                 obj.update_selection_ui();
             }
         ));
@@ -3431,6 +3477,79 @@ fn selection_actions_gtk_check() {
         }
         assert!(!cancel_enabled());
         assert_eq!(window.dialogs().n_items(), 0);
+
+        window.set_content(gtk::Widget::NONE);
+        window.destroy();
+    });
+
+    eprintln!("forward of one message: its selection ends with the chat picker");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        let chat = add_private_chat(&session, 42, 42, "Alice");
+        let history = ChatHistory::new();
+        history.set_chat(Some(&chat));
+        for id in 1..=2 {
+            new_message(&session, message(42, id, DAY + id as i32, 0, text("text")));
+        }
+        let window = adw::Window::new();
+        window.set_content(Some(&history));
+        window.present();
+        wait_until(&|| history.is_mapped());
+        let context = glib::MainContext::ref_thread_default();
+        let imp = history.imp();
+
+        let toggle = |id: i64| {
+            history
+                .activate_action("chat-history.toggle-selection", Some(&id.to_variant()))
+                .unwrap()
+        };
+        // What `forward_message` does before it asks TDLib
+        let select_to_forward = || {
+            toggle(2);
+            imp.is_picking_chat.set(true);
+            imp.is_forwarding_single.set(true);
+            history.update_selection_ui();
+        };
+
+        // What "Forward" of the menu of a message activates. The test
+        // session knows nothing of the message, so it can't be forwarded.
+        history
+            .activate_action("chat-history.forward-message", Some(&2i64.to_variant()))
+            .unwrap();
+        wait_until(&|| !imp.is_picking_chat.get() && !imp.is_forwarding_single.get());
+        assert!(!history.selection().active(), "refused: no selection left");
+        assert_eq!(window.dialogs().n_items(), 0);
+
+        // The same with the answer of TDLib set by hand
+        select_to_forward();
+        let messages = history.selection().messages();
+        messages[0].set_can_be_forwarded(false);
+        history.offer_forwarding(chat.clone(), messages.clone(), vec![2]);
+        assert!(!history.selection().active(), "refused: no selection left");
+        assert!(!imp.is_forwarding_single.get());
+        assert_eq!(window.dialogs().n_items(), 0);
+
+        // It can: the picker opens, and closing it leaves the selection mode.
+        messages[0].set_can_be_forwarded(true);
+        select_to_forward();
+        history.offer_forwarding(chat.clone(), messages, vec![2]);
+        assert_eq!(window.dialogs().n_items(), 1);
+        assert_eq!(history.selection().ids(), [2], "selected behind the picker");
+        window.visible_dialog().unwrap().force_close();
+        wait_until(&|| !imp.is_picking_chat.get());
+        assert!(!history.selection().active(), "closing the picker ends it");
+
+        // While selecting, the selection is forwarded, not one message.
+        toggle(1);
+        history
+            .activate_action("chat-history.forward-message", Some(&2i64.to_variant()))
+            .unwrap();
+        for _ in 0..50 {
+            context.iteration(false);
+        }
+        assert_eq!(history.selection().ids(), [1]);
+        assert!(!imp.is_picking_chat.get());
 
         window.set_content(gtk::Widget::NONE);
         window.destroy();
