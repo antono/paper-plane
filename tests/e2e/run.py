@@ -9,7 +9,7 @@ UI shows (state.txt, chats.txt, screenshots) and what the application asked
 
 It needs a display and a session bus, so run it through run.sh, or as
 
-    dbus-run-session -- xvfb-run -a python3 tests/e2e/run.py \
+    dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" python3 tests/e2e/run.py \
         --app PREFIX/bin/paper-plane --fake-lib PATH/libtdjson.so [--artifacts DIR]
 """
 

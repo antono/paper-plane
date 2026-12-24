@@ -49,7 +49,7 @@ there is no display:
 
 ```sh
 GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none PAPER_PLANE_REQUIRE_DISPLAY=1 \
-  dbus-run-session -- xvfb-run -a meson test -C _build --print-errorlogs --num-processes 1
+  dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" meson test -C _build --print-errorlogs --num-processes 1
 ```
 
 The packaging checks run with `meson test -C _build --setup packaging --suite packaging`.
