@@ -82,6 +82,13 @@ const FLING_MIN_VELOCITY: f64 = 10.0;
 /// grab never reaches the history, and the older messages would wait forever.
 const TOUCH_STALE_US: i64 = 3_000_000;
 
+/// How far above the bottom, in pixels, the view still counts as at the
+/// bottom. The list view leaves the end of a scroll to the bottom a pixel
+/// short of it now and then, depending on the heights of the rows: the
+/// scroll to the bottom then never ended, and a scroll away from the bottom
+/// kept the view sticky and the scroll-down button hidden.
+const BOTTOM_TOLERANCE: f64 = 2.0;
+
 /// How long the message that was jumped to stays tinted once it is shown.
 const HIGHLIGHT_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
 
@@ -111,6 +118,9 @@ mod imp {
         pub(super) message_menu: OnceCell<gtk::PopoverMenu>,
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
         pub(super) is_auto_scrolling: Cell<bool>,
+        /// The furthest position the scroll to the bottom reached. It only
+        /// goes down, so a scroll up from there is the user's, and ends it.
+        pub(super) auto_scroll_value: Cell<f64>,
         pub(super) is_loading_messages: Cell<bool>,
         /// Whether the load in flight is one that a scroll started. The
         /// scrolls during it still update `sticky`: older messages wait for
@@ -534,12 +544,28 @@ mod imp {
                     }
 
                     if imp.is_auto_scrolling.get() {
-                        if adj.value() + adj.page_size() >= adj.upper() {
+                        if is_at_bottom(adj) {
                             imp.is_auto_scrolling.set(false);
                             obj.set_sticky(true);
+                            return;
                         }
-                } else {
-                    obj.set_sticky(adj.value() + adj.page_size() >= adj.upper());
+                        if !scrolled_away_from_auto_scroll(
+                            imp.auto_scroll_value.get(),
+                            adj.value(),
+                            adj.page_size(),
+                        ) {
+                            imp.auto_scroll_value
+                                .set(imp.auto_scroll_value.get().max(adj.value()));
+                            return;
+                        }
+                        // The user scrolled up: GTK cut the scroll to the
+                        // bottom short, or the user did, and the flag stayed
+                        // up, so that the view stayed sticky and the
+                        // scroll-down button hidden.
+                        log::debug!("Scroll to the bottom ended by a scroll up");
+                        imp.is_auto_scrolling.set(false);
+                    }
+                    obj.set_sticky(is_at_bottom(adj));
 
                     // A load that a scroll started is in flight.
                     if imp.is_loading_messages.get() {
@@ -609,7 +635,6 @@ mod imp {
                             }
                         ));
                     }
-                }
                 }
             ));
 
@@ -2196,6 +2221,7 @@ impl ChatHistory {
         imp.is_auto_scrolling.set(true);
 
         let adj = imp.list_view.vadjustment().unwrap();
+        imp.auto_scroll_value.set(adj.value());
         log::debug!(
             "Scrolling down (adj.value = {}, adj.upper = {}, adj.page_size = {})",
             adj.value(),
@@ -2208,7 +2234,7 @@ impl ChatHistory {
         // Already at the bottom, the scroll changes nothing and no change of
         // the position would end it: the flag stayed up, and scrolling up
         // later kept the view sticky and the scroll-down button hidden.
-        if adj.value() + adj.page_size() >= adj.upper() {
+        if is_at_bottom(&adj) {
             imp.is_auto_scrolling.set(false);
             self.set_sticky(true);
         }
@@ -2395,10 +2421,7 @@ impl ChatHistory {
             .borrow()
             .as_ref()
             .is_none_or(|model| model.at_newest());
-        self.set_sticky(sticky_after_loading(
-            adj.value() + adj.page_size() >= adj.upper(),
-            at_newest,
-        ));
+        self.set_sticky(sticky_after_loading(is_at_bottom(&adj), at_newest));
     }
 
     /// Handles the scroll-down button press: shows the newest message of
@@ -2564,6 +2587,24 @@ fn scroll_settled(
 ) -> bool {
     let fingers_down = active_touches > 0 && since_last_touch_us < TOUCH_STALE_US;
     !fingers_down && since_last_scroll_us >= SCROLL_SETTLE_DELAY_US
+}
+
+/// Whether the view shows the bottom of what is loaded, see
+/// `BOTTOM_TOLERANCE`.
+fn is_at_bottom(adj: &gtk::Adjustment) -> bool {
+    at_bottom(adj.value(), adj.page_size(), adj.upper())
+}
+
+fn at_bottom(value: f64, page_size: f64, upper: f64) -> bool {
+    value + page_size >= upper - BOTTOM_TOLERANCE
+}
+
+/// Whether the view was scrolled up from the furthest position the scroll
+/// to the bottom reached, by more than the list view moves it when it
+/// corrects the heights of the rows: by the user, as a scroll to the bottom
+/// only goes down.
+fn scrolled_away_from_auto_scroll(furthest: f64, value: f64, page_size: f64) -> bool {
+    value < furthest - page_size
 }
 
 /// Whether the scroll-down button is shown: away from the bottom, unless the
@@ -2808,6 +2849,26 @@ mod tests {
     fn scroll_down_always_ends_at_the_newest_message() {
         assert_eq!(scroll_down_move(true), ScrollDownMove::ScrollToBottom);
         assert_eq!(scroll_down_move(false), ScrollDownMove::ReopenAtNewest);
+    }
+
+    #[test]
+    fn a_scroll_to_the_bottom_a_pixel_short_of_it_is_at_the_bottom() {
+        // The end of a scroll to the bottom of 2182 pixels, a page of 492
+        assert!(at_bottom(1690.0, 492.0, 2182.0));
+        assert!(at_bottom(1689.0, 492.0, 2182.0));
+        assert!(!at_bottom(1679.0, 492.0, 2182.0));
+        // Halfway up, as a scroll of the user leaves it
+        assert!(!at_bottom(845.0, 492.0, 2182.0));
+    }
+
+    #[test]
+    fn a_scroll_up_by_the_user_ends_the_scroll_to_the_bottom() {
+        // The scroll to the bottom reached 1689, a pixel short of it, and
+        // the user scrolled halfway up.
+        assert!(scrolled_away_from_auto_scroll(1689.0, 845.0, 492.0));
+        // The list view corrects the heights of the rows on the way down.
+        assert!(!scrolled_away_from_auto_scroll(1689.0, 1650.0, 492.0));
+        assert!(!scrolled_away_from_auto_scroll(1479.0, 1690.0, 492.0));
     }
 
     /// The scroll-down button waits until the opened history is filled.
