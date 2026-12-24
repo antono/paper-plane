@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::model;
+use crate::types::ChatFolderId;
 use crate::types::ChatId;
 use crate::utils;
 
@@ -212,19 +213,89 @@ impl ChatList {
         self.items_changed(position as u32, 0, 1);
     }
 
-    pub(crate) async fn delete(&self) -> anyhow::Result<()> {
+    /// The identifier of the TDLib client of the session.
+    fn client_id(&self) -> anyhow::Result<i32> {
+        self.session()
+            .and_then(|session| session.client())
+            .map(|client| client.id())
+            .ok_or_else(|| anyhow::Error::msg("The session of the chat list is closed"))
+    }
+
+    /// The identifier of the chat folder, an error for the main chat list
+    /// and the archive.
+    fn folder_id(&self) -> anyhow::Result<ChatFolderId> {
         match self.list_type().0 {
-            tdlib::enums::ChatList::Folder(tdlib::types::ChatListFolder { chat_folder_id }) => {
-                let client_id = self
-                    .session()
-                    .and_then(|session| session.client())
-                    .map(|client| client.id())
-                    .ok_or_else(|| anyhow::Error::msg("The session of the chat list is closed"))?;
-                tdlib::functions::delete_chat_folder(chat_folder_id, Vec::new(), client_id)
-                    .await
-                    .map_err(|e| anyhow::Error::msg(e.message))
-            }
-            _ => Err(anyhow::Error::msg(gettext("Only folders can be deleted."))),
+            tdlib::enums::ChatList::Folder(data) => Ok(data.chat_folder_id),
+            _ => Err(anyhow::Error::msg(gettext("Only folders can be edited."))),
+        }
+    }
+
+    /// Whether the chat is in this chat list.
+    pub(crate) fn contains_chat(&self, chat_id: ChatId) -> bool {
+        find_chat_item_position(&self.imp().list.borrow_mut(), chat_id).is_some()
+    }
+
+    pub(crate) async fn delete(&self) -> anyhow::Result<()> {
+        let chat_folder_id = self
+            .folder_id()
+            .map_err(|_| anyhow::Error::msg(gettext("Only folders can be deleted.")))?;
+        tdlib::functions::delete_chat_folder(chat_folder_id, Vec::new(), self.client_id()?)
+            .await
+            .map_err(|e| anyhow::Error::msg(e.message))
+    }
+
+    /// The settings of the chat folder: name, icon, chats.
+    pub(crate) async fn chat_folder(&self) -> anyhow::Result<tdlib::types::ChatFolder> {
+        let tdlib::enums::ChatFolder::ChatFolder(folder) =
+            tdlib::functions::get_chat_folder(self.folder_id()?, self.client_id()?)
+                .await
+                .map_err(|e| anyhow::Error::msg(e.message))?;
+        Ok(folder)
+    }
+
+    /// Saves the settings of the chat folder.
+    pub(crate) async fn edit_chat_folder(
+        &self,
+        folder: tdlib::types::ChatFolder,
+    ) -> anyhow::Result<()> {
+        tdlib::functions::edit_chat_folder(self.folder_id()?, folder, self.client_id()?)
+            .await
+            .map(|_| ())
+            .map_err(|e| anyhow::Error::msg(e.message))
+    }
+
+    /// Adds the chat to the chat folder or removes it from there.
+    pub(crate) async fn set_chat_included(
+        &self,
+        chat_id: ChatId,
+        included: bool,
+    ) -> anyhow::Result<()> {
+        let mut folder = self.chat_folder().await?;
+        set_chat_included(&mut folder, chat_id, included);
+        self.edit_chat_folder(folder).await
+    }
+}
+
+/// Puts the chat into the always included chats of the folder, or takes it
+/// out of the included and pinned ones and excludes it, so that it is not
+/// in the folder even if its type is (as Telegram Desktop does).
+pub(crate) fn set_chat_included(
+    folder: &mut tdlib::types::ChatFolder,
+    chat_id: ChatId,
+    included: bool,
+) {
+    if included {
+        folder.excluded_chat_ids.retain(|id| *id != chat_id);
+        if !folder.pinned_chat_ids.contains(&chat_id)
+            && !folder.included_chat_ids.contains(&chat_id)
+        {
+            folder.included_chat_ids.push(chat_id);
+        }
+    } else {
+        folder.pinned_chat_ids.retain(|id| *id != chat_id);
+        folder.included_chat_ids.retain(|id| *id != chat_id);
+        if !folder.excluded_chat_ids.contains(&chat_id) {
+            folder.excluded_chat_ids.push(chat_id);
         }
     }
 }
@@ -237,4 +308,40 @@ fn find_chat_item_position(
         .enumerate()
         .find(|(_, (_, item))| item.chat().unwrap().id() == chat_id)
         .map(|(pos, (order, _))| (pos, *order))
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn chats_are_added_to_and_removed_from_folders() {
+        let mut folder = tdlib::types::ChatFolder {
+            pinned_chat_ids: vec![1],
+            included_chat_ids: vec![2],
+            excluded_chat_ids: vec![3],
+            ..Default::default()
+        };
+
+        // An excluded chat is included again, once.
+        set_chat_included(&mut folder, 3, true);
+        set_chat_included(&mut folder, 3, true);
+        assert_eq!(folder.included_chat_ids, [2, 3]);
+        assert!(folder.excluded_chat_ids.is_empty());
+
+        // A pinned chat stays pinned and is not listed twice.
+        set_chat_included(&mut folder, 1, true);
+        assert_eq!(folder.pinned_chat_ids, [1]);
+        assert_eq!(folder.included_chat_ids, [2, 3]);
+
+        // Removed chats leave the pinned and included ones and are
+        // excluded, so that a type of chats in the folder does not bring
+        // them back.
+        set_chat_included(&mut folder, 1, false);
+        set_chat_included(&mut folder, 2, false);
+        set_chat_included(&mut folder, 2, false);
+        assert!(folder.pinned_chat_ids.is_empty());
+        assert_eq!(folder.included_chat_ids, [3]);
+        assert_eq!(folder.excluded_chat_ids, [1, 2]);
+    }
 }

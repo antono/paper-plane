@@ -1,0 +1,142 @@
+using Gtk 4.0;
+using Adw 1;
+
+// The settings of a chat folder, as in the folder editor of Telegram
+// Desktop: its name and icon, and the chats it includes and excludes.
+template $PaplChatFolderEditDialog: Adw.Dialog {
+  content-width: 420;
+  content-height: 640;
+  focus-widget: name_row;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Button {
+        label: _("_Cancel");
+        use-underline: true;
+        clicked => $on_cancel() swapped;
+      }
+
+      [end]
+      Button save_button {
+        use-underline: true;
+        clicked => $on_save() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    content: Adw.ToastOverlay {
+      child: Adw.PreferencesPage page {
+        sensitive: false;
+
+        Adw.PreferencesGroup {
+          Adw.EntryRow name_row {
+            title: _("Folder Name");
+            changed => $update_save_button() swapped;
+          }
+
+          Adw.ActionRow {
+            title: _("Icon");
+            activatable-widget: icon_button;
+
+            [suffix]
+            MenuButton icon_button {
+              valign: center;
+              tooltip-text: _("Choose Icon");
+
+              popover: Popover icon_popover {
+                FlowBox icon_box {
+                  selection-mode: none;
+                  homogeneous: true;
+                  min-children-per-line: 6;
+                  max-children-per-line: 6;
+                  child-activated => $on_icon_activated() swapped;
+                }
+              };
+
+              styles [
+                "flat",
+              ]
+            }
+          }
+        }
+
+        Adw.PreferencesGroup included_group {
+          title: _("Included Chats");
+          description: _("Types of chats and chats that are in the folder");
+
+          header-suffix: Button {
+            icon-name: "list-add-symbolic";
+            tooltip-text: _("Add Chat");
+            valign: center;
+            clicked => $on_add_included() swapped;
+
+            styles [
+              "flat",
+            ]
+          };
+
+          Adw.SwitchRow include_contacts_row {
+            title: _("Contacts");
+            notify::active => $update_save_button() swapped;
+          }
+
+          Adw.SwitchRow include_non_contacts_row {
+            title: _("Non-Contacts");
+            notify::active => $update_save_button() swapped;
+          }
+
+          Adw.SwitchRow include_groups_row {
+            title: _("Groups");
+            notify::active => $update_save_button() swapped;
+          }
+
+          Adw.SwitchRow include_channels_row {
+            title: _("Channels");
+            notify::active => $update_save_button() swapped;
+          }
+
+          Adw.SwitchRow include_bots_row {
+            title: _("Bots");
+            notify::active => $update_save_button() swapped;
+          }
+        }
+
+        Adw.PreferencesGroup excluded_group {
+          title: _("Excluded Chats");
+          description: _("Chats that are never in the folder");
+
+          header-suffix: Button {
+            icon-name: "list-add-symbolic";
+            tooltip-text: _("Exclude Chat");
+            valign: center;
+            clicked => $on_add_excluded() swapped;
+
+            styles [
+              "flat",
+            ]
+          };
+
+          Adw.SwitchRow exclude_muted_row {
+            title: _("Muted");
+          }
+
+          Adw.SwitchRow exclude_read_row {
+            title: _("Read");
+          }
+
+          Adw.SwitchRow exclude_archived_row {
+            title: _("Archived");
+          }
+        }
+      };
+    };
+  };
+}

@@ -40,6 +40,9 @@ mod imp {
             klass.bind_template_callbacks();
             klass.set_css_name("chatfolderrow");
 
+            klass.install_action("chat-folder-row.edit", None, |widget, _, _| {
+                widget.edit_chat_folder();
+            });
             klass.install_action_async("chat-folder-row.remove", None, |widget, _, _| async move {
                 widget.remove_chat_folder().await;
             });
@@ -102,6 +105,7 @@ mod imp {
         #[template_callback]
         fn on_notify_chat_list(&self) {
             let obj = self.obj();
+            obj.action_set_enabled("chat-folder-row.edit", obj.is_folder());
             obj.action_set_enabled("chat-folder-row.remove", obj.is_folder());
         }
 
@@ -155,6 +159,19 @@ impl Row {
             .property("chat-folder-bar", chat_folder_bar)
             .property("chat-list", chat_list)
             .build()
+    }
+
+    /// Opens the settings of the folder.
+    pub(crate) fn edit_chat_folder(&self) {
+        let Some(chat_list) = self.chat_list() else {
+            return;
+        };
+        if let Some(session) = chat_list.session() {
+            adw::prelude::AdwDialogExt::present(
+                &super::EditDialog::new(&session, Some(&chat_list)),
+                Some(self),
+            );
+        }
     }
 
     pub(crate) async fn remove_chat_folder(&self) {

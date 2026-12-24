@@ -154,6 +154,8 @@ src/ui/session/row.blp
 src/ui/session/row.rs
 src/ui/session/sidebar/avatar.blp
 src/ui/session/sidebar/avatar.rs
+src/ui/session/sidebar/chat_folder/edit_dialog.blp
+src/ui/session/sidebar/chat_folder/edit_dialog.rs
 src/ui/session/sidebar/chat_folder/row.rs
 src/ui/session/sidebar/chat_folder/row_menu.blp
 src/ui/session/sidebar/mini_thumbnail.rs

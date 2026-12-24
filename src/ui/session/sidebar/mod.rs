@@ -20,6 +20,7 @@ use gtk::CompositeTemplate;
 
 pub(crate) use self::avatar::Avatar;
 pub(crate) use self::chat_folder::Bar as ChatFolderBar;
+pub(crate) use self::chat_folder::EditDialog as ChatFolderEditDialog;
 pub(crate) use self::chat_folder::Icon as ChatFolderIcon;
 pub(crate) use self::chat_folder::Row as ChatFolderRow;
 pub(crate) use self::chat_folder::Selection as ChatFolderSelection;
@@ -52,6 +53,9 @@ mod imp {
         #[property(get, set = Self::set_session, explicit_notify)]
         pub(super) session: glib::WeakRef<model::ClientStateSession>,
         pub(super) row_menu: OnceCell<gtk::PopoverMenu>,
+        /// The section of the menu of a chat with the folders it can be
+        /// added to.
+        pub(super) row_folder_section: gio::Menu,
         #[template_child]
         pub(super) navigation_view: TemplateChild<adw::NavigationView>,
         #[template_child]
@@ -102,6 +106,15 @@ mod imp {
 
             klass.install_action("sidebar.start-search", None, move |widget, _, _| {
                 widget.begin_chats_search();
+            });
+
+            klass.install_action("sidebar.new-folder", None, move |widget, _, _| {
+                if let Some(session) = widget.session() {
+                    adw::prelude::AdwDialogExt::present(
+                        &ChatFolderEditDialog::new(&session, None),
+                        Some(widget),
+                    );
+                }
             });
 
             klass.install_action("sidebar.show-archived-chats", None, move |widget, _, _| {
@@ -387,8 +400,88 @@ impl Sidebar {
                 gtk::Align::Start
             });
 
+            if let Some(model) = menu.menu_model().and_downcast::<gio::Menu>() {
+                model.append_section(None, &self.imp().row_folder_section);
+            }
+
             menu
         })
+    }
+
+    /// Fills the "Add to Folder" submenu of the menu of a chat: every
+    /// folder, checked when the chat is in it; choosing one adds the chat
+    /// to the folder or removes it from there. Returns the actions of the
+    /// folders.
+    pub(crate) fn update_row_folder_menu(
+        &self,
+        menu: &gtk::PopoverMenu,
+        chat: &model::Chat,
+    ) -> Option<gio::SimpleActionGroup> {
+        let section = &self.imp().row_folder_section;
+        section.remove_all();
+
+        let folders = self
+            .session()
+            .map(|session| session.chat_folder_list().folders())
+            .unwrap_or_default();
+        if folders.is_empty() {
+            menu.insert_action_group("chat-folders", None::<&gio::ActionGroup>);
+            return None;
+        }
+
+        let group = gio::SimpleActionGroup::new();
+        let submenu = gio::Menu::new();
+        let chat_id = chat.id();
+
+        for folder in folders {
+            let Some(folder_id) = folder.list_type().chat_folder_id() else {
+                continue;
+            };
+            let name = format!("folder-{folder_id}");
+            let action = gio::SimpleAction::new_stateful(
+                &name,
+                None,
+                &folder.contains_chat(chat_id).to_variant(),
+            );
+            action.connect_activate(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[weak]
+                folder,
+                move |action, _| {
+                    let included = !action
+                        .state()
+                        .and_then(|state| state.get::<bool>())
+                        .unwrap_or_default();
+                    utils::spawn(clone!(
+                        #[weak]
+                        obj,
+                        #[weak]
+                        folder,
+                        async move {
+                            if let Err(e) = folder.set_chat_included(chat_id, included).await {
+                                utils::show_toast(
+                                    &obj,
+                                    gettext_f(
+                                        "Failed to change folder: {error}",
+                                        &[("error", &e.to_string())],
+                                    ),
+                                );
+                            }
+                        }
+                    ));
+                }
+            ));
+            group.add_action(&action);
+
+            // An underscore in the name is not a mnemonic.
+            let label = folder.title().replace('_', "__");
+            submenu.append(Some(&label), Some(&format!("chat-folders.{name}")));
+        }
+
+        section.append_submenu(Some(&gettext("Add to _Folder")), &submenu);
+        menu.insert_action_group("chat-folders", Some(&group));
+        Some(group)
     }
 
     pub(crate) fn show_sessions(&self) {
@@ -443,6 +536,8 @@ pub(crate) fn gtk_checks() {
     selection::gtk_check();
     gtk_check_folder_bar_position();
     gtk_check_archive_in_primary_menu();
+    gtk_check_row_folder_menu();
+    chat_folder::gtk_check_edit_dialog();
     chat_list::gtk_check();
     chat_list::gtk_check_row_pool();
 }
@@ -556,5 +651,78 @@ fn gtk_check_archive_in_primary_menu() {
         // Order 0 takes the chat out of the archive.
         position(0);
         assert_eq!(section.n_items(), 0);
+    });
+}
+
+/// The menu of a chat has the folders, checked when the chat is in them.
+#[cfg(test)]
+fn gtk_check_row_folder_menu() {
+    use crate::model::test_support::*;
+
+    eprintln!("add to folder in the menu of a chat");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        add_private_chat(&session, 1, 42, "Alice");
+        let chat = session.try_chat(1).unwrap();
+
+        let sidebar: Sidebar = glib::Object::new();
+        sidebar.set_session(&session);
+        let menu = sidebar.row_menu().clone();
+        let section = &sidebar.imp().row_folder_section;
+
+        // Without folders there is no submenu.
+        assert!(sidebar.update_row_folder_menu(&menu, &chat).is_none());
+        assert_eq!(section.n_items(), 0);
+
+        let folder = |id: i32, name: &str| tdlib::types::ChatFolderInfo {
+            id,
+            name: tdlib::types::ChatFolderName {
+                text: formatted_text(name),
+                animate_custom_emoji: false,
+            },
+            ..Default::default()
+        };
+        session.handle_update(tdlib::enums::Update::ChatFolders(
+            tdlib::types::UpdateChatFolders {
+                chat_folders: vec![folder(5, "Work"), folder(6, "My_Friends")],
+                ..Default::default()
+            },
+        ));
+        session.handle_update(tdlib::enums::Update::ChatPosition(
+            tdlib::types::UpdateChatPosition {
+                chat_id: 1,
+                position: tdlib::types::ChatPosition {
+                    list: tdlib::enums::ChatList::Folder(tdlib::types::ChatListFolder {
+                        chat_folder_id: 6,
+                    }),
+                    order: 1,
+                    is_pinned: false,
+                    source: None,
+                },
+            },
+        ));
+
+        let group = sidebar.update_row_folder_menu(&menu, &chat);
+        assert_eq!(section.n_items(), 1);
+        let submenu = section.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
+        let label = |i: i32| {
+            submenu
+                .item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
+                .and_then(|v| v.get::<String>())
+                .unwrap()
+        };
+        assert_eq!(submenu.n_items(), 2);
+        assert_eq!(label(0), "Work");
+        assert_eq!(label(1), "My__Friends");
+
+        let checked = |name: &str| {
+            group
+                .as_ref()
+                .and_then(|group| group.action_state(name))
+                .and_then(|state| state.get::<bool>())
+        };
+        assert_eq!(checked("folder-5"), Some(false));
+        assert_eq!(checked("folder-6"), Some(true));
     });
 }

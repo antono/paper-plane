@@ -225,6 +225,17 @@ the number of its unread chats and only while it has chats:
 `gtk:archive in the primary menu while it has chats`. Opening the archive
 from the menu is not covered.
 
+Editing folders: a dialog to create a folder ("New Folder" in the primary
+menu) or edit one ("Edit…" in the menu of its tab) with its name, icon,
+included chat types and chats, and excluded chats; "Add to Folder" in the
+menu of a chat, a checked item per folder that adds the chat or excludes it:
+`gtk:chat folder editor: a new folder needs a name and chats`,
+`gtk:chat folder editor: included and excluded chats`,
+`gtk:add to folder in the menu of a chat` and
+`unit:model::chat_list::folder_tests::chats_are_added_to_and_removed_from_folders`.
+The round trips of `getChatFolder`, `editChatFolder` and `createChatFolder`
+are not covered: the fake TDLib does not have them.
+
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
 members) and the selection bar with Reply (only for one message), Copy

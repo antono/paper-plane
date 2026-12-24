@@ -11,6 +11,10 @@
         <attribute name="label" translatable="yes">New C_hannel</attribute>
         <attribute name="action">session.new-channel</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">New _Folder</attribute>
+        <attribute name="action">sidebar.new-folder</attribute>
+      </item>
     </section>
     <section>
       <item>
