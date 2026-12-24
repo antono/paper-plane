@@ -4,3 +4,13 @@
 # PKG_CONFIG_PATH), but from subprojects, built for Android.
 [binaries]
 pkg-config = 'false'
+
+# Android 15 and later run on devices with pages of 16 KiB, which load only
+# libraries whose segments are aligned to them (others start in a
+# compatibility mode, with a warning). NDK r27 still aligns to 4 KiB by
+# default: every library of the subprojects is linked with 16 KiB pages.
+# These replace the link arguments of pixiewood's cross file, whose build ID
+# is kept.
+[built-in options]
+c_link_args = ['-Wl,--build-id=sha1', '-Wl,-z,max-page-size=16384']
+cpp_link_args = ['-Wl,--build-id=sha1', '-Wl,-z,max-page-size=16384']

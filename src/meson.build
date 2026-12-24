@@ -157,7 +157,9 @@ if android
       android_features,
       # rustc cannot build the binary as a cdylib as well, so it is linked
       # as a shared library: src/main.rs exports the C main then.
+      # Pages of 16 KiB, as the subprojects (build-aux/android/android.cross).
       '--', '-C', 'link-arg=-shared',
+      '-C', 'link-arg=-Wl,-z,max-page-size=16384',
       '&&',
       'cp', 'src' / rust_triple / rust_target / meson.project_name(), '@OUTPUT@',
     ]

@@ -70,6 +70,34 @@ _android/pixiewood/pixiewood build
 ```
 
 The APK is then in `.pixiewood/android/app/build/outputs/apk/`.
+Every library is linked for pages of 16 KiB, which Android 15 and later ask
+for (`android.cross` for the subprojects, `src/meson.build` for the Rust
+code; TDLib's build aligns its own). A build directory set up before needs
+the new link arguments once:
+
+```sh
+for a in aarch64 x86_64; do
+  meson configure .pixiewood/bin-$a \
+    '-Dc_link_args=["-Wl,--build-id=sha1","-Wl,-z,max-page-size=16384"]' \
+    '-Dcpp_link_args=["-Wl,--build-id=sha1","-Wl,-z,max-page-size=16384"]'
+done
+```
+
+`build-aux/android/check-alignment.sh` checks the APKs that were built.
+
+The launcher icon is the icon of the desktop (`data/icons`), on the blue of
+GNOME, and the symbolic icon for the themed icons of Android 13 and later.
+`svg-to-avd.py` converts them to the vector drawables `pixiewood.xml` takes;
+after a change of the icons:
+
+```sh
+build-aux/android/svg-to-avd.py data/icons/app.drey.PaperPlane.svg 50 \
+  > build-aux/android/icon-foreground.xml
+build-aux/android/svg-to-avd.py --color '#FFFFFF' \
+  data/icons/app.drey.PaperPlane-symbolic.svg 40 \
+  > build-aux/android/icon-monochrome.xml
+_android/pixiewood/pixiewood generate
+```
 
 ## Trying it
 
@@ -85,8 +113,6 @@ adb logcat -s paperplane:* DLTD:* AndroidRuntime:E DEBUG:F
 
 ## Known gaps
 
-- The libraries are not aligned to pages of 16 KiB: Android 16 warns about
-  it at every start of the debug APK ("Don't Show Again" silences it).
 - The chat background has no animated gradient: the renderer of GTK on
   Android does not support GL shaders (the snow neither).
 - The debug APK is about 440 MB (the debug Rust library is 260 MB): a

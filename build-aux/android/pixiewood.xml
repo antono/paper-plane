@@ -7,7 +7,9 @@
 	<style>
 		<theme name="adw"/>
 		<icon type="generate">
+			<!-- The icon of the desktop (data/icons), by svg-to-avd.py -->
 			<drawable target="foreground" type="avd" path="src://build-aux/android/icon-foreground.xml"/>
+			<drawable target="monochrome" type="avd" path="src://build-aux/android/icon-monochrome.xml"/>
 			<color target="background">#3584E4</color>
 		</icon>
 	</style>
