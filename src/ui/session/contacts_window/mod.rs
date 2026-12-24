@@ -125,6 +125,32 @@ impl ContactsWindow {
         }
     }
 
+    /// The contacts as listed, by their full names.
+    pub(crate) fn contact_names(&self) -> Vec<String> {
+        let list_view = &*self.imp().list_view;
+        let Some(model) = list_view.model() else {
+            return vec![];
+        };
+        (0..model.n_items())
+            .filter_map(|i| model.item(i).and_downcast::<model::User>())
+            .map(|user| strings::user_display_name(&user, true))
+            .collect()
+    }
+
+    /// Activates the contact listed as `name`, as a click or a tap on its
+    /// row does. Returns whether there was one.
+    pub(crate) fn activate_contact(&self, name: &str) -> bool {
+        match self.contact_names().iter().position(|n| n == name) {
+            Some(position) => {
+                self.imp()
+                    .list_view
+                    .emit_by_name::<()>("activate", &[&(position as u32)]);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(crate) fn connect_contact_activated<F: Fn(&Self, i64) + 'static>(
         &self,
         f: F,

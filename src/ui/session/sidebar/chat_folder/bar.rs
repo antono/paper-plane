@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::cell::OnceCell;
 
 use glib::Properties;
@@ -13,7 +14,7 @@ use crate::utils;
 mod imp {
     use super::*;
 
-    #[derive(Debug, Default, Properties, CompositeTemplate)]
+    #[derive(Debug, Properties, CompositeTemplate)]
     #[properties(wrapper_type = super::Bar)]
     #[template(resource = "/app/drey/paper-plane/ui/session/sidebar/chat_folder/bar.ui")]
     pub(crate) struct Bar {
@@ -22,10 +23,29 @@ mod imp {
         pub(super) chat_folder_list: glib::WeakRef<model::ChatFolderList>,
         #[property(get, set)]
         pub(super) selected_chat_list: glib::WeakRef<model::ChatList>,
+        /// A row of folders above the chats, or a column beside them.
+        #[property(get, set = Self::set_orientation, explicit_notify, builder(gtk::Orientation::Horizontal))]
+        pub(super) orientation: Cell<gtk::Orientation>,
         #[template_child]
         pub(super) scrolled_window: TemplateChild<gtk::ScrolledWindow>,
         #[template_child]
+        pub(super) list_view: TemplateChild<gtk::ListView>,
+        #[template_child]
         pub(super) selection: TemplateChild<ui::SidebarChatFolderSelection>,
+    }
+
+    impl Default for Bar {
+        fn default() -> Self {
+            Self {
+                popover_menu: Default::default(),
+                chat_folder_list: Default::default(),
+                selected_chat_list: Default::default(),
+                orientation: Cell::new(gtk::Orientation::Horizontal),
+                scrolled_window: Default::default(),
+                list_view: Default::default(),
+                selection: Default::default(),
+            }
+        }
     }
 
     #[glib::object_subclass]
@@ -70,6 +90,35 @@ mod imp {
 
     #[gtk::template_callbacks]
     impl Bar {
+        fn set_orientation(&self, orientation: gtk::Orientation) {
+            if self.orientation.get() == orientation {
+                return;
+            }
+            self.orientation.set(orientation);
+
+            let vertical = orientation == gtk::Orientation::Vertical;
+            let obj = &*self.obj();
+
+            self.list_view.set_orientation(orientation);
+
+            let (hpolicy, vpolicy) = if vertical {
+                (gtk::PolicyType::Never, gtk::PolicyType::External)
+            } else {
+                (gtk::PolicyType::External, gtk::PolicyType::Never)
+            };
+            self.scrolled_window.set_policy(hpolicy, vpolicy);
+            self.scrolled_window.set_propagate_natural_height(!vertical);
+            self.scrolled_window.set_propagate_natural_width(vertical);
+
+            if vertical {
+                obj.add_css_class("vertical");
+            } else {
+                obj.remove_css_class("vertical");
+            }
+
+            obj.notify_orientation();
+        }
+
         #[template_callback]
         fn on_notify_chat_folder_list(&self) {
             if self.obj().chat_folder_list().is_some() {
@@ -91,6 +140,11 @@ mod imp {
             dy: f64,
             _scroll: gtk::EventControllerScroll,
         ) -> glib::Propagation {
+            // A column of folders scrolls with the wheel by itself.
+            if self.orientation.get() == gtk::Orientation::Vertical {
+                return glib::Propagation::Proceed;
+            }
+
             let adj = self.scrolled_window.hadjustment();
             adj.set_value(adj.value() + dy * 25.0);
 
@@ -137,6 +191,23 @@ glib::wrapper! {
 }
 
 impl Bar {
+    /// Shows the folder `delta` folders after the selected one (before it
+    /// if negative).
+    pub(crate) fn select_relative(&self, delta: i32) -> bool {
+        let selection = &*self.imp().selection;
+        let n_items = selection.n_items();
+        let current = self
+            .selected_chat_list()
+            .map(|list| selection.find_item_position(&list, 0, n_items))
+            .filter(|&pos| pos != gtk::INVALID_LIST_POSITION)
+            .unwrap_or(0);
+        let target = current as i64 + delta as i64;
+        if !self.is_visible() || target < 0 || target >= n_items as i64 {
+            return false;
+        }
+        selection.select_item(target as u32, true)
+    }
+
     pub(crate) fn popover_menu(&self) -> gtk::PopoverMenu {
         self.imp()
             .popover_menu

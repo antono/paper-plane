@@ -89,11 +89,66 @@ directory.
   both. The fake keeps a `td.binlog` in the database directory, as TDLib
   does, so the restarted application finds the session again.
 
+- **search-opens-the-found-chat**: a chat found by the sidebar search
+  (a person's chat, the Saved Messages, a contact without a chat yet, whose
+  private chat is then created) opens with a tap on its result: the search
+  closes, the chat list selects the found chat, and on a phone (360×720) the
+  chat is shown instead of the chat list (`auto-begin-search`,
+  `auto-search-activate`, the `split`, `sidebar-page` and `selected-chat`
+  lines of `auto-state`).
+- **contacts-open-the-chosen-chat**: a contact chosen in the contacts window
+  (`auto-show-contacts`, `auto-contacts-activate`, the `contact` lines of
+  `auto-state`) opens as a found chat does: the window closes, the chat is
+  selected and, on a phone, shown; a contact without a chat gets one.
 - **new-group-and-channel**: a group is created from the dialog of the main
   menu with two contacts, one of whom the privacy settings keep out (the
   scenario's `uninvitable`, named in a toast), and a channel with a
   description; each new chat is opened and listed (`getContacts`,
   `createNewBasicGroupChat`, `createNewSupergroupChat`).
+
+- **hotkeys-follow-the-config-file**: the hotkeys, run by `auto-hotkey`
+  through the same shortcut controllers as the keyboard (along the focus, the
+  capturing ones first): the next and previous chat and the chats by number,
+  Up in the empty composer edits the last own message (`getMarkdownText`),
+  Ctrl+Up/Down choose the message to reply to, Ctrl+B puts the marks of bold
+  text, Shift+Tab focuses the newest message, R replies to it and Escape goes
+  back (the `focus`, `action-bar` and `composer-text` lines of `auto-state`).
+  Then `hotkeys.toml` is written: its key replaces the default at once, and a
+  wrong entry is shown in a toast.
+- **group-members-and-management**: the profile of a forum the user owns
+  (`forum-owner.json`) shows its members first, with their roles and the
+  actions of their menus (the `member`, `management` and `invite-link`
+  lines of `auto-state`); through `auto-member-action` the owner makes Alice
+  an admin (`setChatMemberStatus`, without the right to promote) and
+  dismisses her, and removes Bob (`banChatMember`); `auto-manage` searches
+  the members (`getSupergroupMembers` with a query), copies the primary
+  invite link (made once, `replacePrimaryChatInviteLink`), creates another
+  (`createChatInviteLink`), resets the primary one and turns on the approval
+  of new members (`toggleSupergroupJoinByRequest`); a click on Alice opens
+  her profile over that of the group.
+- **group-members-without-admin-rights**: an ordinary member of the forum
+  sees the members and their roles, with no actions and no management of
+  the links.
+- **group-made-public-and-private**: the owner of a new basic group types
+  its public link (`auto-manage` `username`): a taken one (the scenario's
+  `taken_usernames`) and a short one are refused with a toast after
+  `checkChatUsername`, with nothing changed; a pasted `https://t.me/…` link
+  makes a supergroup of the group (`upgradeBasicGroupChatToSupergroupChat`,
+  then `setSupergroupUsername`), which is opened with its profile instead of
+  the basic group (the `public-link` line of `auto-state`); an empty link
+  makes it private again.
+- **mcp-server-with-and-without-the-window**: the MCP server (`src/mcp`)
+  through `paper-plane --mcp`, with settings in a key file shared with the
+  bridge and a short runtime directory of its own. Next to the open window: a
+  wrong token is refused, chats are listed and found, the messages of one
+  person are searched, a reply sent through MCP shows in the window, own
+  messages are edited and deleted while those of others are refused (nothing
+  is deleted), the read mode announces the changed tools and refuses writing,
+  and removing the client disconnects it. Without Paper Plane: the bridge
+  starts it without a window, opening it shows the window of that process
+  while the session goes on, closing the window keeps it for a connected
+  client, and it quits after the last client leaves; turned off, the bridge
+  starts nothing and says why.
 
 ## Why a fake libtdjson (investigation, 2026-11)
 

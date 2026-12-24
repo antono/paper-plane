@@ -72,6 +72,14 @@ pub struct Engine {
     /// The last read incoming message of the forum topics whose messages
     /// were viewed, by chat and topic id.
     topic_last_read: HashMap<(i64, i32), i64>,
+    /// The members of the forums whose members were asked for, by chat id.
+    members: HashMap<i64, Vec<types::ChatMember>>,
+    /// The supergroups sent to the app, by id, as they are now.
+    supergroups: HashMap<i64, types::Supergroup>,
+    /// The titles of the basic groups the user created, by chat id.
+    basic_group_titles: HashMap<i64, String>,
+    /// The number of invite links made so far, which numbers the next one.
+    invite_links: u32,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -132,6 +140,11 @@ impl Engine {
                         &m.text,
                         None,
                     );
+                    // As TDLib: the messages of a chat with auto-delete
+                    // disappear that long after they were sent.
+                    if chat.auto_delete_time > 0 {
+                        message.auto_delete_in = f64::from(chat.auto_delete_time - m.ago);
+                    }
                     if m.photo {
                         message.content = scenario::photo_content(
                             scenario::photo_file_id(chat.with.id, m.id),
@@ -187,6 +200,10 @@ impl Engine {
             reactions,
             last_read: HashMap::new(),
             topic_last_read: HashMap::new(),
+            members: HashMap::new(),
+            supergroups: HashMap::new(),
+            basic_group_titles: HashMap::new(),
+            invite_links: 0,
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -491,6 +508,10 @@ impl Engine {
     fn ready(&mut self, client_id: i32) {
         let me = scenario::user(&self.scenario.me);
         self.update(client_id, enums::Update::User(types::UpdateUser { user: me }));
+        for contact in self.scenario.contacts.clone() {
+            let user = scenario::user(&contact);
+            self.update(client_id, enums::Update::User(types::UpdateUser { user }));
+        }
         self.auth_state(client_id, enums::AuthorizationState::Ready);
     }
 
@@ -621,8 +642,10 @@ impl Engine {
                     .scenario
                     .chats
                     .iter()
-                    .filter(|c| c.with.name.to_lowercase().contains(&query))
-                    .map(|c| c.with.id)
+                    .map(|c| &c.with)
+                    .chain(&self.scenario.contacts)
+                    .filter(|p| p.name.to_lowercase().contains(&query))
+                    .map(|p| p.id)
                     .collect();
                 self.emit(
                     client_id,
@@ -679,6 +702,7 @@ impl Engine {
                     .iter()
                     .filter(|c| c.forum.is_none())
                     .map(|c| c.with.id)
+                    .chain(self.scenario.contacts.iter().map(|p| p.id))
                     .collect();
                 self.emit(
                     client_id,
@@ -708,6 +732,7 @@ impl Engine {
                 let (basic_group, chat) =
                     scenario::new_basic_group(id, &title, added.len() as i32 + 1);
                 let chat_id = chat.id;
+                self.basic_group_titles.insert(chat_id, title.clone());
                 self.update(client_id, enums::Update::BasicGroup(types::UpdateBasicGroup { basic_group }));
                 self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
                 self.created_chat_on_top(client_id, chat_id);
@@ -741,6 +766,7 @@ impl Engine {
                 }
                 let id = self.next_created_chat_id();
                 let (supergroup, chat) = scenario::new_channel(id, &title);
+                self.supergroups.insert(id, supergroup.clone());
                 self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
                 self.update(
                     client_id,
@@ -789,13 +815,32 @@ impl Engine {
                         );
                         self.emit(client_id, enums::Chat::Chat(chat), extra);
                     }
-                    None => self.error(client_id, extra, 400, "USER_ID_INVALID"),
+                    // A contact, or the author of the messages of a forum,
+                    // gets a new private chat.
+                    None => match self
+                        .scenario
+                        .contacts
+                        .iter()
+                        .chain(self.scenario.chats.iter().filter_map(|c| c.forum.as_ref().map(|f| &f.author)))
+                        .find(|p| p.id == user_id)
+                    {
+                        Some(contact) => {
+                            let chat = scenario::unlisted_chat(contact);
+                            self.update(
+                                client_id,
+                                enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                            );
+                            self.emit(client_id, enums::Chat::Chat(chat), extra);
+                        }
+                        None => self.error(client_id, extra, 400, "USER_ID_INVALID"),
+                    },
                 }
             }
             "getUser" => {
                 let id = request["user_id"].as_i64().unwrap_or_default();
                 let person = std::iter::once(&self.scenario.me)
                     .chain(self.scenario.chats.iter().map(|c| &c.with))
+                    .chain(&self.scenario.contacts)
                     .find(|p| p.id == id)
                     .cloned();
                 match person {
@@ -840,6 +885,9 @@ impl Engine {
                 // Like TDLib, a query is looked for in the content (text,
                 // captions, file names), here in its JSON.
                 let query = request["query"].as_str().unwrap_or_default().to_lowercase();
+                // Only the messages of one sender, if given.
+                let sender = &request["sender_id"];
+                let sender_id = sender["user_id"].as_i64().or(sender["chat_id"].as_i64());
                 let matching: Vec<types::Message> = self
                     .messages
                     .get(&chat_id)
@@ -849,6 +897,12 @@ impl Engine {
                             .rev()
                             .filter(|m| from == 0 || m.id <= from)
                             .filter(|m| scenario::matches_search_filter(m, filter))
+                            .filter(|m| {
+                                sender_id.is_none_or(|id| match &m.sender_id {
+                                    enums::MessageSender::User(u) => u.user_id == id,
+                                    enums::MessageSender::Chat(c) => c.chat_id == id,
+                                })
+                            })
                             .filter(|m| {
                                 query.is_empty()
                                     || serde_json::to_string(&m.content)
@@ -884,6 +938,26 @@ impl Engine {
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
             }
+            "getMessages" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let messages = request["message_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|id| {
+                        let id = id.as_i64().unwrap_or_default();
+                        self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned()
+                    })
+                    .collect::<Vec<_>>();
+                self.emit(
+                    client_id,
+                    enums::Messages::Messages(types::Messages {
+                        total_count: messages.len() as i32,
+                        messages,
+                    }),
+                    extra,
+                );
+            }
             "getMessageProperties" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let id = request["message_id"].as_i64().unwrap_or_default();
@@ -899,8 +973,8 @@ impl Engine {
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
             }
-            // Text without markup stays as it is.
-            "parseMarkdown" => {
+            // Text without markup stays as it is, both ways.
+            "parseMarkdown" | "getMarkdownText" => {
                 let text: types::FormattedText = serde_json::from_value(request["text"].clone())
                     .unwrap_or(types::FormattedText {
                         text: String::new(),
@@ -978,6 +1052,99 @@ impl Engine {
                 self.emit(client_id, reactions, extra);
             }
             "sendMessage" => self.send_message(client_id, request, extra),
+            "getSupergroupMembers" => self.get_supergroup_members(client_id, request, extra),
+            "setChatMemberStatus" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let user_id = request["member_id"]["user_id"].as_i64().unwrap_or_default();
+                let status: Option<enums::ChatMemberStatus> =
+                    serde_json::from_value(request["status"].clone()).ok();
+                let member = self
+                    .group_members(chat_id)
+                    .iter_mut()
+                    .find(|m| member_user_id(m) == user_id);
+                match (member, status) {
+                    (Some(member), Some(status)) => {
+                        member.status = status;
+                        self.ok(client_id, extra);
+                    }
+                    _ => self.error(client_id, extra, 400, "USER_NOT_PARTICIPANT"),
+                }
+            }
+            "banChatMember" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let user_id = request["member_id"]["user_id"].as_i64().unwrap_or_default();
+                self.group_members(chat_id).retain(|m| member_user_id(m) != user_id);
+                self.ok(client_id, extra);
+            }
+            "addChatMember" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let user_id = request["user_id"].as_i64().unwrap_or_default();
+                let members = self.group_members(chat_id);
+                if !members.iter().any(|m| member_user_id(m) == user_id) {
+                    members.push(scenario::chat_member(user_id, scenario::member_status()));
+                }
+                let failed = enums::FailedToAddMembers::FailedToAddMembers(
+                    types::FailedToAddMembers {
+                        failed_to_add_members: vec![],
+                    },
+                );
+                self.emit(client_id, failed, extra);
+            }
+            "replacePrimaryChatInviteLink" | "createChatInviteLink" => {
+                self.invite_links += 1;
+                let is_primary = request["@type"] == "replacePrimaryChatInviteLink";
+                let link = scenario::invite_link(
+                    format!("https://t.me/+fake{}", self.invite_links),
+                    self.scenario.me.id,
+                    is_primary,
+                );
+                self.emit(client_id, enums::ChatInviteLink::ChatInviteLink(link), extra);
+            }
+            "toggleSupergroupJoinByRequest" => {
+                let join_by_request = request["join_by_request"].as_bool().unwrap_or_default();
+                self.change_supergroup(client_id, request, extra, |supergroup| {
+                    supergroup.join_by_request = join_by_request;
+                });
+            }
+            "setSupergroupUsername" => {
+                let username = request["username"].as_str().unwrap_or_default().to_owned();
+                self.change_supergroup(client_id, request, extra, |supergroup| {
+                    supergroup.usernames = scenario::usernames(&username);
+                });
+            }
+            "checkChatUsername" => {
+                let username = request["username"].as_str().unwrap_or_default();
+                let valid = (5..=32).contains(&username.len())
+                    && username.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                let result = if !valid {
+                    enums::CheckChatUsernameResult::UsernameInvalid
+                } else if self.scenario.taken_usernames.iter().any(|u| u == username) {
+                    enums::CheckChatUsernameResult::UsernameOccupied
+                } else {
+                    enums::CheckChatUsernameResult::Ok
+                };
+                self.emit(client_id, result, extra);
+            }
+            // As TDLib does, the new chat comes with its updates before the
+            // result.
+            "upgradeBasicGroupChatToSupergroupChat" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let Some(title) = self.basic_group_titles.get(&chat_id).cloned() else {
+                    self.error(client_id, extra, 400, "fake-tdjson upgrades only created groups");
+                    return true;
+                };
+                let id = self.next_created_chat_id();
+                let (supergroup, chat) = scenario::new_supergroup(id, &title, false);
+                self.supergroups.insert(id, supergroup.clone());
+                self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
+                self.update(
+                    client_id,
+                    enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                );
+                self.created_chat_on_top(client_id, chat.id);
+                self.emit(client_id, enums::Chat::Chat(chat), extra);
+            }
             // A group without bots, nor anything else of interest.
             "getSupergroupFullInfo" => {
                 let info = enums::SupergroupFullInfo::SupergroupFullInfo(types::SupergroupFullInfo {
@@ -1097,6 +1264,42 @@ impl Engine {
                     extra,
                 );
             }
+            // The chats of the scenario, for the MCP server, which asks
+            // TDLib instead of the chat list of the application.
+            "getChat" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                match self.scenario.chats.iter().find(|c| c.with.id == chat_id).cloned() {
+                    Some(spec) => {
+                        let last_read = self.last_read.get(&chat_id).copied().unwrap_or(0);
+                        let mut chat = if spec.forum.is_some() {
+                            scenario::forum_chat(&spec, last_read)
+                        } else {
+                            scenario::private_chat(&spec, last_read)
+                        };
+                        chat.last_message =
+                            self.messages.get(&chat_id).and_then(|m| m.values().next_back().cloned());
+                        self.emit(client_id, enums::Chat::Chat(chat), extra);
+                    }
+                    None => self.error(client_id, extra, 400, "Chat not found"),
+                }
+            }
+            "getChats" => {
+                let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                let chat_ids: Vec<i64> = if request["chat_list"]["@type"] == "chatListMain" {
+                    self.scenario.chats.iter().map(|c| c.with.id).take(limit).collect()
+                } else {
+                    Vec::new()
+                };
+                self.emit(
+                    client_id,
+                    enums::Chats::Chats(types::Chats {
+                        total_count: chat_ids.len() as i32,
+                        chat_ids,
+                    }),
+                    extra,
+                );
+            }
+            "editMessageText" => self.edit_message_text(client_id, request, extra),
             "forwardMessages" => self.forward_messages(client_id, request, extra),
             "deleteMessages" => self.delete_messages(client_id, request, extra),
             "close" => {
@@ -1109,6 +1312,89 @@ impl Engine {
         true
     }
 
+    /// Whether the user owns the supergroup of the chat `chat_id`.
+    fn owns_supergroup(&self, chat_id: i64) -> bool {
+        self.supergroups.get(&-chat_id).is_some_and(|supergroup| {
+            matches!(supergroup.status, enums::ChatMemberStatus::Creator(_))
+        })
+    }
+
+    /// Changes the supergroup of the request with `change`, tells the app
+    /// and answers ok.
+    fn change_supergroup(
+        &mut self,
+        client_id: i32,
+        request: &Value,
+        extra: Option<&Value>,
+        change: impl FnOnce(&mut types::Supergroup),
+    ) {
+        let id = request["supergroup_id"].as_i64().unwrap_or_default();
+        let Some(supergroup) = self.supergroups.get_mut(&id) else {
+            self.error(client_id, extra, 400, "CHANNEL_INVALID");
+            return;
+        };
+        change(supergroup);
+        let supergroup = supergroup.clone();
+        self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
+        self.ok(client_id, extra);
+    }
+
+    /// The members of the supergroup chat `chat_id`: the user, the author of
+    /// its messages if it is a forum, and the people of the other chats, in
+    /// that order.
+    fn group_members(&mut self, chat_id: i64) -> &mut Vec<types::ChatMember> {
+        if !self.members.contains_key(&chat_id) {
+            let me = self.scenario.me.id;
+            let owner = self.owns_supergroup(chat_id);
+            let mut members = vec![scenario::chat_member(
+                me,
+                if owner { scenario::creator() } else { scenario::member_status() },
+            )];
+            let others = self.scenario.chats.iter().filter_map(|c| match &c.forum {
+                Some(forum) if c.with.id == chat_id => Some(forum.author.id),
+                None if c.with.id > 0 && c.with.id != me => Some(c.with.id),
+                _ => None,
+            });
+            members.extend(others.map(|id| scenario::chat_member(id, scenario::member_status())));
+            self.members.insert(chat_id, members);
+        }
+        self.members.get_mut(&chat_id).unwrap()
+    }
+
+    /// The name of every person of the scenario, by id.
+    fn person_name(&self, id: i64) -> String {
+        let people = std::iter::once(&self.scenario.me)
+            .chain(self.scenario.contacts.iter())
+            .chain(self.scenario.chats.iter().map(|c| &c.with))
+            .chain(self.scenario.chats.iter().filter_map(|c| c.forum.as_ref().map(|f| &f.author)));
+        people
+            .filter(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .next()
+            .unwrap_or_default()
+    }
+
+    /// A page of the members of a forum, of those whose name contains the
+    /// query of the search filter if there is one.
+    fn get_supergroup_members(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let chat_id = -request["supergroup_id"].as_i64().unwrap_or_default();
+        let query = request["filter"]["query"].as_str().unwrap_or_default().to_lowercase();
+        let offset = request["offset"].as_u64().unwrap_or_default() as usize;
+        let limit = request["limit"].as_u64().unwrap_or(200) as usize;
+        let members = self.group_members(chat_id).clone();
+        let found: Vec<_> = members
+            .into_iter()
+            .filter(|m| self.person_name(member_user_id(m)).to_lowercase().contains(&query))
+            .collect();
+        let total_count = found.len() as i32;
+        let page = found.into_iter().skip(offset).take(limit).collect();
+        let members = enums::ChatMembers::ChatMembers(types::ChatMembers {
+            total_count,
+            members: page,
+        });
+        self.emit(client_id, members, extra);
+    }
+
     fn send_chats(&mut self, client_id: i32) {
         let chats = self.scenario.chats.clone();
         let count = chats.len() as i64;
@@ -1116,7 +1402,8 @@ impl Engine {
             if let Some(forum) = &spec.forum {
                 let user = scenario::user(&forum.author);
                 self.update(client_id, enums::Update::User(types::UpdateUser { user }));
-                let supergroup = scenario::forum_supergroup(spec.with.id);
+                let supergroup = scenario::forum_supergroup(spec.with.id, forum.owner, false);
+                self.supergroups.insert(supergroup.id, supergroup.clone());
                 self.update(
                     client_id,
                     enums::Update::Supergroup(types::UpdateSupergroup { supergroup }),
@@ -1364,6 +1651,37 @@ impl Engine {
 
     /// Removes the messages. Deleting for everyone fails for the messages
     /// that the scenario lists as undeletable for all.
+    fn edit_message_text(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+        let id = request["message_id"].as_i64().unwrap_or_default();
+        let text = request["input_message_content"]["text"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let me = self.scenario.me.id;
+        let date = self.scenario.now + 2;
+        let Some(message) = self.messages.get_mut(&chat_id).and_then(|m| m.get_mut(&id)) else {
+            self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+            return;
+        };
+        if !message.is_outgoing {
+            self.error(client_id, extra, 400, "MESSAGE_AUTHOR_REQUIRED");
+            return;
+        }
+        message.content = scenario::text_message(chat_id, id, me, true, date, &text, None).content;
+        message.edit_date = date;
+        let edited = message.clone();
+        self.emit(client_id, enums::Message::Message(edited.clone()), extra);
+        self.update(
+            client_id,
+            enums::Update::MessageContent(types::UpdateMessageContent {
+                chat_id,
+                message_id: id,
+                new_content: edited.content,
+            }),
+        );
+    }
+
     fn delete_messages(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
         let chat_id = request["chat_id"].as_i64().unwrap_or_default();
         if !self.messages.contains_key(&chat_id) {
@@ -1959,5 +2277,13 @@ mod tests {
         assert_eq!(data.emoji, "👋🏿");
         assert_eq!(data.animated_emoji.fitzpatrick_type, 6);
         assert_eq!(data.animated_emoji.sticker.unwrap().emoji, "👋");
+    }
+}
+
+/// The user id of a member of a group, 0 for a chat.
+fn member_user_id(member: &types::ChatMember) -> i64 {
+    match &member.member_id {
+        enums::MessageSender::User(user) => user.user_id,
+        enums::MessageSender::Chat(_) => 0,
     }
 }

@@ -900,6 +900,16 @@ pub(crate) fn auto_delete_notice(seconds: i32) -> String {
     )
 }
 
+/// The notice above the composer of a chat whose messages are deleted
+/// automatically after `seconds`, but whose history the user chose to keep.
+pub(crate) fn auto_delete_kept_notice(seconds: i32) -> String {
+    gettext_f(
+        // Translators: {period} is e.g. "1 day" or "2 weeks"
+        "Messages are set to auto-delete after {period}, but their history is kept on this device",
+        &[("period", &auto_delete_period(seconds))],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

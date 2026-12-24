@@ -79,41 +79,9 @@ mod imp {
                         use tdlib::enums::ChatList;
 
                         match list_type.0 {
-                            ChatList::Main => "all-chats-symbolic",
-                            ChatList::Archive => "",
-                            _ => match icon {
-                                "Airplane" => "airplane-mode-symbolic",
-                                "All" => "all-chats-symbolic",
-                                // "Book" => "",
-                                // "Bots" => "",
-                                // "Cat" => "",
-                                // "Channels" => "",
-                                // "Crown" => "",
-                                "Custom" => "folder-symbolic",
-                                // "Favorite" => "",
-                                // "Flower" => "",
-                                "Game" => "applications-games-symbolic",
-                                // "Groups" => "",
-                                "Home" => "user-home-symbolic",
-                                // "Light" => "",
-                                // "Like" => "",
-                                "Love" => "emote-love-symbolic",
-                                // "Mask" => "",
-                                // "Money" => "",
-                                // "Note" => "",
-                                // "Palette" => "",
-                                // "Party" => "",
-                                // "Private" => "",
-                                // "Setup" => "",
-                                // "Sport" => "",
-                                // "Study" => "",
-                                // "Trade" => "",
-                                "Travel" => "emoji-travel-symbolic",
-                                // "Unmuted" => "",
-                                "Unread" => "mail-unread-symbolic",
-                                // "Work" => "",
-                                _ => "folder-symbolic",
-                            },
+                            ChatList::Main => "all-chats-symbolic".to_owned(),
+                            ChatList::Archive => String::new(),
+                            _ => folder_icon_name(icon),
                         }
                     }
                 ),
@@ -204,4 +172,50 @@ glib::wrapper! {
     pub(crate) struct Icon(ObjectSubclass<imp::Icon>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+/// The names TDLib gives the icons of the chat folders.
+const FOLDER_ICONS: &[&str] = &[
+    "Airplane", "Book", "Bots", "Cat", "Channels", "Crown", "Favorite", "Flower", "Game", "Groups",
+    "Home", "Light", "Like", "Love", "Mask", "Money", "Note", "Palette", "Party", "Private",
+    "Setup", "Sport", "Study", "Trade", "Travel", "Unmuted", "Unread", "Work",
+];
+
+/// The icon to show for a chat folder with the TDLib icon name `icon`.
+///
+/// The icons are in the resources as `folder-<name>-symbolic`, made from
+/// the GNOME icon development kit; "All" has the icon of the main chat
+/// list, and "Custom" and unknown names a plain folder.
+fn folder_icon_name(icon: &str) -> String {
+    if icon == "All" {
+        "all-chats-symbolic".to_owned()
+    } else if FOLDER_ICONS.contains(&icon) {
+        format!("folder-{}-symbolic", icon.to_lowercase())
+    } else {
+        "folder-symbolic".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_icons_are_in_the_resources() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/data/resources");
+        let manifest = std::fs::read_to_string(format!("{dir}/resources.gresource.xml")).unwrap();
+
+        for icon in FOLDER_ICONS {
+            let path = format!("icons/scalable/status/{}.svg", folder_icon_name(icon));
+            assert!(
+                std::path::Path::new(&format!("{dir}/{path}")).exists(),
+                "{path} is missing"
+            );
+            assert!(manifest.contains(&path), "{path} is not in the resources");
+        }
+
+        assert_eq!(folder_icon_name("All"), "all-chats-symbolic");
+        assert_eq!(folder_icon_name("Custom"), "folder-symbolic");
+        assert_eq!(folder_icon_name("Unknown"), "folder-symbolic");
+    }
 }

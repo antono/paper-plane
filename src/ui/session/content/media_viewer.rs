@@ -7,6 +7,7 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use glib::clone;
 use gtk::gdk;
+use gtk::gio;
 use gtk::glib;
 use gtk::graphene;
 use gtk::CompositeTemplate;
@@ -15,6 +16,8 @@ use super::super::playback_manager;
 use super::media_viewer_page::MediaViewerPage;
 use super::media_viewer_page::MAX_ZOOM;
 use super::media_viewer_page::ZOOM_STEP;
+use super::save_media;
+use crate::hotkeys;
 use crate::model;
 use crate::types::MessageId;
 use crate::ui::ScaleRevealer;
@@ -128,6 +131,11 @@ impl ViewerItem {
         }
     }
 
+    /// Whether this item is a photo, not a video or an animation.
+    pub(crate) fn is_photo(&self) -> bool {
+        matches!(self, Self::Photo { .. })
+    }
+
     /// The file of this item.
     pub(crate) fn file(&self) -> &tdlib::types::File {
         match self {
@@ -232,6 +240,12 @@ mod imp {
         pub(super) next_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) zoom_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) save_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) context_menu_model: TemplateChild<gio::MenuModel>,
+        /// The menu shown on a right click or a long press on the media.
+        pub(super) context_menu: OnceCell<gtk::PopoverMenu>,
         /// The page whose zoom the buttons follow, with its handler.
         pub(super) zoom_handler:
             RefCell<Option<(glib::WeakRef<MediaViewerPage>, glib::SignalHandlerId)>>,
@@ -283,6 +297,15 @@ mod imp {
         /// Incremented every time the viewer is opened, used to discard the
         /// results of asynchronous operations that became out-of-date.
         pub(super) open_generation: Cell<u64>,
+        /// Whether the carousel still has to be brought to the page of the
+        /// active item once it is laid out.
+        ///
+        /// The pages are inserted while the viewer is hidden, so the
+        /// carousel only knows where they are after its next allocation:
+        /// a scroll requested before lands on whatever page the positions
+        /// of the previous opening point at, which is then shown with its
+        /// preview while another page is the active one.
+        pub(super) settle_pending: Cell<bool>,
         /// The API to keep track of the animation that fades the background.
         pub(super) fade_animation: OnceCell<adw::TimedAnimation>,
         /// Whether the navigation buttons are hidden because the user
@@ -314,25 +337,18 @@ mod imp {
             klass.install_action("media-viewer.zoom-reset", None, |viewer, _, _| {
                 viewer.zoom_active_page(None);
             });
-            for key in [gdk::Key::plus, gdk::Key::equal, gdk::Key::KP_Add] {
-                klass.add_binding_action(
-                    key,
-                    gdk::ModifierType::CONTROL_MASK,
-                    "media-viewer.zoom-in",
-                );
-            }
-            for key in [gdk::Key::minus, gdk::Key::KP_Subtract] {
-                klass.add_binding_action(
-                    key,
-                    gdk::ModifierType::CONTROL_MASK,
-                    "media-viewer.zoom-out",
-                );
-            }
-            klass.add_binding_action(
-                gdk::Key::_0,
-                gdk::ModifierType::CONTROL_MASK,
-                "media-viewer.zoom-reset",
-            );
+            klass.install_action("media-viewer.copy", None, |viewer, _, _| {
+                viewer.copy_active_item();
+            });
+            klass.install_action("media-viewer.save", None, |viewer, _, _| {
+                viewer.save_active_item();
+            });
+            klass.install_action("media-viewer.previous", None, |viewer, _, _| {
+                viewer.navigate(-1);
+            });
+            klass.install_action("media-viewer.next", None, |viewer, _, _| {
+                viewer.navigate(1);
+            });
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -348,34 +364,20 @@ mod imp {
 
             let imp = obj.imp();
 
-            let shortcut_controller = gtk::ShortcutController::new();
-            shortcut_controller.set_scope(gtk::ShortcutScope::Local);
-            shortcut_controller.add_shortcut(gtk::Shortcut::new(
-                Some(gtk::ShortcutTrigger::parse_string("Escape").unwrap()),
-                Some(gtk::CallbackAction::new(|widget, _| {
-                    let Some(viewer) = widget.downcast_ref::<super::MediaViewer>() else {
-                        return glib::Propagation::Proceed;
-                    };
-
-                    viewer.close();
-
-                    glib::Propagation::Stop
-                })),
-            ));
-
-            for (trigger, delta) in [("Left", -1), ("Right", 1)] {
-                shortcut_controller.add_shortcut(gtk::Shortcut::new(
-                    Some(gtk::ShortcutTrigger::parse_string(trigger).unwrap()),
-                    Some(gtk::CallbackAction::new(move |widget, _| {
-                        if let Some(viewer) = widget.downcast_ref::<super::MediaViewer>() {
-                            viewer.navigate(delta);
-                        }
-
-                        glib::Propagation::Stop
-                    })),
-                ));
-            }
-            obj.add_controller(shortcut_controller);
+            // The keys of the viewer, see `hotkeys`.
+            hotkeys::attach(
+                &*obj,
+                hotkeys::Group::MediaViewer,
+                false,
+                gtk::ShortcutScope::Local,
+                clone!(
+                    #[weak]
+                    obj,
+                    #[upgrade_or]
+                    false,
+                    move |action, arg| obj.is_visible() && hotkeys::activate(&obj, action, arg)
+                ),
+            );
 
             imp.previous_button.connect_clicked(clone!(
                 #[weak]
@@ -393,6 +395,7 @@ mod imp {
             ));
 
             obj.setup_swipe_detection();
+            obj.setup_context_menu();
 
             imp.carousel.connect_page_changed(clone!(
                 #[weak]
@@ -418,6 +421,9 @@ mod imp {
                 manager.stop();
             }
 
+            if let Some(menu) = self.context_menu.get() {
+                menu.unparent();
+            }
             self.dispose_template();
         }
     }
@@ -428,6 +434,18 @@ mod imp {
 
             let allocation = gtk::Allocation::new(0, 0, width, height);
             self.toolbar_view.size_allocate(&allocation, baseline);
+
+            // Before anything is drawn: a carousel that shows another page
+            // than the active one is scrolled now and laid out again, so
+            // that the first frame of the opening already shows the right
+            // photo.
+            if self.obj().settle_on_active_page() {
+                self.toolbar_view.size_allocate(&allocation, baseline);
+            }
+
+            if let Some(menu) = self.context_menu.get() {
+                menu.present();
+            }
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -446,6 +464,35 @@ mod imp {
     }
 
     impl MediaViewer {
+        /// The file of the displayed item and the name suggested for it.
+        ///
+        /// The name is taken from the message when it is loaded, else it is
+        /// made up from the kind of the item.
+        pub(super) fn active_entry_savable_file(&self) -> Option<save_media::SavableFile> {
+            let entries = self.entries.borrow();
+            let entry = entries.get(self.active_index.get())?;
+            let message = self
+                .chat
+                .upgrade()
+                .and_then(|chat| chat.message(entry.message_id));
+            if let Some(file) = message.as_ref().and_then(save_media::message_savable_file) {
+                if file.file_id == entry.item.file().id {
+                    return Some(file);
+                }
+            }
+            let (prefix, extension) = match &entry.item {
+                ViewerItem::Photo { .. } => ("photo", ".jpg"),
+                ViewerItem::Video {
+                    is_animation: true, ..
+                } => ("animation", ".mp4"),
+                ViewerItem::Video { .. } => ("video", ".mp4"),
+            };
+            Some(save_media::SavableFile {
+                file_id: entry.item.file().id,
+                name: format!("{prefix}_{}{extension}", entry.message_id),
+            })
+        }
+
         /// The API to keep track of the animation that fades the background.
         pub(super) fn fade_animation(&self) -> &adw::TimedAnimation {
             self.fade_animation.get_or_init(|| {
@@ -511,6 +558,42 @@ impl MediaViewer {
         };
 
         session.show_media_viewer(parent, chat, entries, index);
+    }
+
+    /// Scrolls the carousel to the page of the active item if it shows
+    /// another one, once the carousel is laid out after an opening.
+    ///
+    /// Called right after the carousel is allocated, when it knows where
+    /// its pages are and scrolls at once. Returns whether it was scrolled,
+    /// in which case it has to be allocated again.
+    fn settle_on_active_page(&self) -> bool {
+        let imp = self.imp();
+
+        if !imp.settle_pending.get() || imp.closed.get() {
+            return false;
+        }
+
+        let Some(page) = imp.active_page.upgrade() else {
+            return false;
+        };
+        let Some(position) = (0..imp.carousel.n_pages())
+            .find(|&i| imp.carousel.nth_page(i) == *page.upcast_ref::<gtk::Widget>())
+        else {
+            return false;
+        };
+
+        if (imp.carousel.position() - position as f64).abs() < 0.001 {
+            imp.settle_pending.set(false);
+            return false;
+        }
+
+        log::debug!(
+            "Media viewer: the carousel is at {} instead of {position}, scrolling",
+            imp.carousel.position()
+        );
+        imp.carousel.scroll_to(&page, false);
+
+        true
     }
 
     /// Prepares the viewer to show the given entries, starting at `index`,
@@ -582,6 +665,7 @@ impl MediaViewer {
             .flatten()
             .unwrap();
         imp.carousel.scroll_to(&page, false);
+        imp.settle_pending.set(true);
 
         // The transition starts before the media is displayed, so that the
         // viewer shows up with the placeholder of the active page even if
@@ -619,6 +703,7 @@ impl MediaViewer {
         }
 
         imp.closed.set(true);
+        imp.settle_pending.set(false);
 
         if let Some(page) = imp.active_page.upgrade() {
             page.deactivate();
@@ -911,6 +996,8 @@ impl MediaViewer {
         }
 
         imp.active_index.set(entry_index);
+        // The user went to another page themselves.
+        imp.settle_pending.set(false);
 
         if let Some(session) = imp.session.upgrade() {
             self.reconcile_pages(&session);
@@ -1042,6 +1129,90 @@ impl MediaViewer {
         self.update_navigation(imp.active_index.get());
 
         self.maybe_preload(imp.active_index.get());
+    }
+
+    /// Shows the menu with "Copy" and "Save" on a right click or a long press (touch)
+    /// on the media.
+    fn setup_context_menu(&self) {
+        let imp = self.imp();
+        let menu = gtk::PopoverMenu::from_model(Some(&*imp.context_menu_model));
+        menu.set_has_arrow(false);
+        menu.set_halign(gtk::Align::Start);
+        menu.set_parent(self);
+        imp.context_menu.set(menu).unwrap();
+
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        right_click.connect_pressed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |gesture, _, x, y| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                obj.show_context_menu(&*obj.imp().carousel, x, y);
+            }
+        ));
+        imp.carousel.add_controller(right_click);
+
+        let long_press = gtk::GestureLongPress::new();
+        long_press.set_touch_only(true);
+        long_press.connect_pressed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |gesture, x, y| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                obj.show_context_menu(&*obj.imp().carousel, x, y);
+            }
+        ));
+        imp.carousel.add_controller(long_press);
+    }
+
+    /// Shows the context menu at `x`, `y` of `widget`.
+    fn show_context_menu(&self, widget: &impl IsA<gtk::Widget>, x: f64, y: f64) {
+        let imp = self.imp();
+        // A popover needs the surface of a window.
+        if self.root().is_none() || imp.active_entry_savable_file().is_none() {
+            return;
+        }
+        let Some(menu) = imp.context_menu.get() else {
+            return;
+        };
+        let point = widget
+            .compute_point(self, &graphene::Point::new(x as f32, y as f32))
+            .unwrap_or_else(|| graphene::Point::new(x as f32, y as f32));
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(
+            point.x() as i32,
+            point.y() as i32,
+            1,
+            1,
+        )));
+        menu.popup();
+    }
+
+    /// Saves the file of the displayed item where the user picks.
+    /// Copies the displayed photo or video to the clipboard.
+    fn copy_active_item(&self) {
+        let imp = self.imp();
+        let Some(session) = imp.session.upgrade() else {
+            return;
+        };
+        let item = imp
+            .entries
+            .borrow()
+            .get(imp.active_index.get())
+            .map(|entry| (entry.item.file().id, entry.item.is_photo()));
+        if let Some((file_id, is_photo)) = item {
+            save_media::copy(self, &session, file_id, is_photo);
+        }
+    }
+
+    fn save_active_item(&self) {
+        let imp = self.imp();
+        let Some(session) = imp.session.upgrade() else {
+            return;
+        };
+        if let Some(file) = imp.active_entry_savable_file() {
+            save_media::save(self, &session, file);
+        }
     }
 
     /// Zooms the displayed photo by `factor`, or back to fit with `None`.
@@ -1387,5 +1558,66 @@ pub(crate) fn gtk_check() {
         assert!(imp.carousel.is_interactive());
         assert!(!page.scrolls_photo());
         viewer.close();
+    });
+
+    eprintln!("media viewer: save the displayed item");
+
+    isolated(|| {
+        let session = session();
+        let chat = add_chat(&session, ME);
+        let entries = vec![
+            ViewerEntry {
+                item: ViewerItem::Photo {
+                    file: downloaded_photo_file(137),
+                    placeholder: None,
+                },
+                message_id: 1,
+            },
+            ViewerEntry {
+                item: ViewerItem::Video {
+                    file: file(138),
+                    placeholder: None,
+                    is_animation: true,
+                },
+                message_id: 2,
+            },
+        ];
+        let viewer: MediaViewer = glib::Object::new();
+        let window = gtk::Window::new();
+        window.set_child(Some(&viewer));
+        window.present();
+        viewer.open(&gtk::Picture::new(), &chat, entries, 0);
+        let imp = viewer.imp();
+
+        // The message is not loaded: the name comes from the kind.
+        assert!(imp.save_button.is_visible());
+        assert_eq!(
+            imp.active_entry_savable_file(),
+            Some(save_media::SavableFile {
+                file_id: 137,
+                name: "photo_1.jpg".to_owned(),
+            })
+        );
+        // Copy and Save are for every item.
+        let photos: Vec<_> = imp
+            .entries
+            .borrow()
+            .iter()
+            .map(|entry| entry.item.is_photo())
+            .collect();
+        assert_eq!(photos, [true, false], "a photo is also copied as an image");
+        // A right click shows the menu with Copy and Save.
+        viewer.show_context_menu(&*imp.carousel, 10.0, 10.0);
+        assert!(imp.context_menu.get().unwrap().is_visible());
+        imp.context_menu.get().unwrap().popdown();
+
+        // What is saved follows the displayed item.
+        imp.active_index.set(1);
+        assert_eq!(
+            imp.active_entry_savable_file().map(|file| file.name),
+            Some("animation_2.mp4".to_owned())
+        );
+        viewer.close();
+        window.destroy();
     });
 }

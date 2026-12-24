@@ -67,7 +67,7 @@
       <description>The maximum size (in bytes) of a file that should be downloaded automatically. Files larger than this will be shown as a preview with a download button.</description>
     </key>
     <key name="keep-deleted-messages" type="b">
-      <default>false</default>
+      <default>true</default>
       <summary>Keep Deleted Messages and Edits</summary>
       <description>Whether to keep a copy of the messages that are received, so that deleted messages and the previous versions of edited messages can be shown. Messages of secret chats and disappearing messages are never kept.</description>
     </key>
@@ -76,6 +76,15 @@
       <default>90</default>
       <summary>Keep Messages For</summary>
       <description>The number of days the copies of messages are kept after they were last seen or deleted. 0 keeps them forever.</description>
+    </key>
+    <key name="chat-folders-position" type="s">
+      <choices>
+        <choice value="top"/>
+        <choice value="left"/>
+      </choices>
+      <default>'top'</default>
+      <summary>Chat Folders Position</summary>
+      <description>Where the chat folders are shown in the list of chats: "top" shows them in a row above the chats, "left" in a column beside them.</description>
     </key>
     <key name="forum-topics-position" type="s">
       <choices>
@@ -87,6 +96,26 @@
       <default>'auto'</default>
       <summary>Forum Topics Position</summary>
       <description>Where the other topics of a forum are shown while a topic is open: "auto" shows them on the left with their names when there is room, and as icons at the top otherwise.</description>
+    </key>
+    <key name="ghost-mode" type="b">
+      <default>false</default>
+      <summary>Ghost Mode</summary>
+      <description>Whether messages are read without telling Telegram: the messages that are viewed stay unread, and their senders get no read receipt.</description>
+    </key>
+    <key name="mcp-mode" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="read"/>
+        <choice value="read-write"/>
+      </choices>
+      <default>'off'</default>
+      <summary>MCP Server</summary>
+      <description>Whether programs on this computer, such as AI assistants, can use the Telegram account through the Model Context Protocol: "off", "read" (find chats and read messages) or "read-write" (also send, edit and delete own messages and press bot buttons). Only clients with a token added in the preferences can connect.</description>
+    </key>
+    <key name="mcp-clients" type="a(ssx)">
+      <default>[]</default>
+      <summary>MCP Clients</summary>
+      <description>The clients allowed to connect to the MCP server: their name, the SHA-256 hash of their token and the time it was created. The tokens themselves are not stored.</description>
     </key>
   </schema>
 </schemalist>

@@ -86,6 +86,33 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+Ghost mode (a toggle with a ghost in the header of the chat list, kept in
+the `ghost-mode` setting for all accounts): viewed messages are not reported
+with `viewMessages`, so they stay unread and their senders get no read
+receipt; once it is off, the messages viewed from then on are read:
+`e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutation in
+tests/mutations.py.
+
+Keeping the history of a chat with auto-delete (the "Keep history" switch
+next to the auto-delete notice above the composer, kept per chat in the
+message archive): its auto-deleting messages are archived, also the ones
+already shown and while `keep-deleted-messages` is off, so they stay in the
+chat marked as deleted, and the notice says so:
+`e2e:keep-history-keeps-auto-deleted-messages`,
+`unit:model::chat::tests::kept_history_keeps_auto_deleted_messages`,
+`unit:model::message_archive::tests::kept_chats_are_archived_while_disabled`,
+`unit:model::message_archive::tests::kept_chats_are_saved_and_survive_clearing`
+and the `keep history` mutations in tests/mutations.py.
+
+Saving files to disk: "Save As…" in the message menu (photos, videos, GIFs,
+documents, audio, voice and video notes; in an album the tile the menu was
+opened on) and in the media viewer (a button in the header, Ctrl+S, the menu
+of a right click or a long press): `gtk:media viewer: save the displayed
+item`, `unit:ui::session::content::save_media::tests::documents_keep_their_name`,
+`unit:ui::session::content::save_media::tests::photos_get_a_name_from_the_date`,
+`unit:ui::session::content::save_media::tests::text_has_nothing_to_save`. The
+file dialog and the copy are not covered.
+
 Creating groups and channels from the main menu (the members are chosen among
 the contacts, a channel gets a description; the new chat is opened, and the
 members whose privacy settings keep them out are named in a toast):
@@ -103,6 +130,62 @@ of the chat tell their topic; reading the mention unmarks the topic:
 `unit:model::forum_topic::tests::found_mentions_mark_topics_whose_count_lags`,
 and the `topic-mentions` mutations in tests/mutations.py.
 
+Opening a chat found by the search (fix/search-open-chat): a tap on a
+result closes the search, selects the found chat and shows it, also on a
+phone, where the chat list and the chat are not side by side; a contact
+without a chat gets its private chat created and opened:
+`e2e:search-opens-the-found-chat`, and the `search-open` mutations in
+tests/mutations.py.
+
+Opening a chat from the contacts window (fix/contacts-open-chat), as from
+the search: the window closes, and the chosen chat is selected and shown,
+also on a phone; a contact without a chat gets its private chat created:
+`e2e:contacts-open-the-chosen-chat`, and the `contacts-open` mutation in
+tests/mutations.py.
+
+Hotkeys for the main actions (feature/keyboard-hotkeys), changed in
+`hotkeys.toml` of the configuration directory, which is read again when it is
+saved, and shown in the shortcuts dialog as they are in force: reading the
+file `unit:hotkeys::tests::the_file_replaces_the_defaults_of_its_entries`,
+`unit:hotkeys::tests::wrong_entries_are_warned_about_and_keep_their_defaults`,
+`unit:hotkeys::tests::defaults_do_not_clash_within_a_group`; the controllers
+and the dialog following the file `gtk:hotkeys: the controllers and the dialog
+follow the bindings`; the chat list, the composer, the focused message and a
+changed file in the running application, also a key for Ghost mode, which has
+none by default, `e2e:hotkeys-follow-the-config-file`
+(through `auto-hotkey`, which runs a key through the same controllers, as
+there is no keyboard to type with); the moves in the chat list
+`unit:ui::session::sidebar::chat_list::tests::next_position_skips_unwanted_items`;
+and the `hotkeys` mutations in tests/mutations.py. The keys themselves (the
+order of the controllers and the text views, Shift+Tab) were checked with
+xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
+which the fake does not have.
+
+A click or a tap on the avatar of a sender in a group opens their profile
+(feature/avatar-opens-profile), a user's in their private chat, created first
+if needed: `e2e:avatar-opens-the-profile-of-the-sender`, and the
+`avatar-profile` mutation in tests/mutations.py.
+
+The members of a group in its profile (feature/group-admin), the first tab,
+with their roles (`members::tests::roles`, `the_owner_comes_first`), searched
+by TDLib in a supergroup; what the user may do with each of them from their own
+rights (`rights_of_the_owner_and_of_admins`,
+`members_may_only_invite_if_the_group_allows_it`, `actions_on_members`,
+`new_admins_cannot_promote`); the owner makes an admin, dismisses them,
+removes a member, manages the invite links and the approval of new members,
+and a click opens the profile of a member:
+`e2e:group-members-and-management`; a member can do none of it:
+`e2e:group-members-without-admin-rights`; and the `member-actions-self`,
+`new-admin-promotes` and `members-tab-first` mutations in tests/mutations.py.
+
+The owner makes a group public with a link and private without one
+(feature/group-admin): what is typed or pasted is taken as a username
+(`members::tests::usernames_are_taken_from_links`), a taken or a wrong one is
+refused with the reason (`only_a_free_username_is_accepted`) before anything
+changes, a basic group becomes a supergroup, opened in its place:
+`e2e:group-made-public-and-private`, and the `username-checked-first` and
+`upgraded-group-opens` mutations in tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
@@ -117,6 +200,25 @@ picker: activating a row emits chat-picked` and `selection mode: forward is
 enabled only while selecting`, plus the `forward` mutations. The TDLib round
 trip of `forwardMessages` is covered by the end-to-end test of the selection
 mode.
+
+"Forward" in the menu of a message (and its key) forwards that message alone:
+it is selected while the chat is picked and the selection ends with the
+picker. The gtk check `forward of one message: its selection ends with the
+chat picker` and the `forward one message` mutations.
+
+Sending files with the attach button, a drop or a paste (any files, several
+at once, videos and audio files, albums, the caption on the first message):
+`unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,
+`…::big_images_are_not_photos`, `…::files_are_grouped_into_albums`,
+`…::caption_goes_with_the_first_message` and
+`e2e:replies-photos-and-files-are-sent`, plus the `send files` mutations. The
+file dialog, the drop, the clipboard, the reading of the metadata of a video
+with GStreamer and the round trip of `sendMessageAlbum` are not covered.
+
+"Copy" in the menu of the media viewer:
+`unit:ui::session::content::save_media::tests::copied_photos_are_an_image_and_a_file`
+and the gtk check `media viewer: save the displayed item`. The download and
+the clipboard of the display are not covered.
 
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
@@ -220,6 +322,17 @@ missed: `unit:ui::session::content::chat_history::tests::scroll_settles_without_
 `e2e:scroll-down-button-follows-new-messages`, and the
 `fix/mobile-chat-scroll-jank` mutations in tests/mutations.py. The jump itself
 needs a touchscreen (or a touchpad fling), which the tests do not have.
+
+The touchscreen scrolls by the chat history's own drag and fling, which move
+the position by their own change only, instead of `GtkScrolledWindow`, whose
+absolute positions also overwrote the shifts of the list view as the
+estimated heights of rows out of view changed, and the view jumped by up to
+hundreds of pixels on nearly every frame. At the very top, the row below the
+day divider is made the one the list view keeps in place, as the insertion of
+older messages of the same day replaces the divider. The fling decelerates as
+in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
+and its mutation. The drag, the fling and the top divider need a touchscreen
+and were checked on a phone (mobix) with a trace of the scroll position.
 
 ## Known gaps
 

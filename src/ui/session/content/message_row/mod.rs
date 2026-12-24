@@ -107,6 +107,9 @@ mod imp {
         /// Whether the text of the message is selectable (it is the only
         /// selected message).
         pub(super) text_selectable: Cell<bool>,
+        /// The message whose file "Save" stores: the one of the tile the
+        /// menu was opened on in a media album, else the message of the row.
+        pub(super) save_target: RefCell<Option<model::Message>>,
         /// Whether the current press may toggle the selection on release.
         pub(super) selection_armed: Cell<bool>,
         /// How often the selection click claimed its sequence.
@@ -145,6 +148,9 @@ mod imp {
             klass.install_action("message-row.select", None, move |widget, _, _| {
                 widget.select()
             });
+            klass.install_action("message-row.forward", None, move |widget, _, _| {
+                widget.forward()
+            });
             klass.install_action(
                 "message-row.show-edit-history",
                 None,
@@ -152,6 +158,9 @@ mod imp {
             );
             klass.install_action("message-row.forget-deleted", None, move |widget, _, _| {
                 widget.forget_deleted()
+            });
+            klass.install_action("message-row.save", None, move |widget, _, _| {
+                widget.save_file()
             });
         }
 
@@ -331,6 +340,74 @@ impl Row {
                 Some(&message.id().to_variant()),
             )
             .unwrap();
+        }
+    }
+
+    /// Asks for the chat to forward the message to.
+    fn forward(&self) {
+        if let Ok(message) = self.message().downcast::<model::Message>() {
+            // No chat history above the row: nothing to do
+            let _ = self.activate_action(
+                "chat-history.forward-message",
+                Some(&message.id().to_variant()),
+            );
+        }
+    }
+
+    /// Makes a click or a tap on the avatar open the profile of the user, bot
+    /// or chat it shows. In the selection mode (or with Ctrl) the selection
+    /// click claims the press first, in the capture phase, so it selects.
+    fn setup_avatar_click(&self, avatar: &ui::Avatar) {
+        let click = gtk::GestureClick::builder().button(1).build();
+        click.connect_released(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            avatar,
+            move |click, n_press, _, _| {
+                let Some(item) = avatar.item() else {
+                    return;
+                };
+                // Also keeps a double click from replying to the message.
+                click.set_state(gtk::EventSequenceState::Claimed);
+                if n_press == 1 {
+                    obj.open_profile_of(item);
+                }
+            }
+        ));
+        avatar.add_controller(click);
+    }
+
+    /// Opens the profile of `item`, a user (in their private chat) or a chat.
+    fn open_profile_of(&self, item: glib::Object) {
+        let Some(history) = self
+            .ancestor(ui::ChatHistory::static_type())
+            .and_downcast::<ui::ChatHistory>()
+        else {
+            return;
+        };
+
+        if let Some(chat) = item.downcast_ref::<model::Chat>() {
+            history.open_profile(chat);
+        } else if let Ok(user) = item.downcast::<model::User>() {
+            utils::spawn(async move {
+                let session = user.session_();
+                match tdlib::functions::create_private_chat(
+                    user.id(),
+                    false,
+                    session.client_().id(),
+                )
+                .await
+                {
+                    Ok(tdlib::enums::Chat::Chat(data)) => match session.try_chat(data.id) {
+                        Some(chat) => history.open_profile(&chat),
+                        None => log::warn!("The private chat {} is not known", data.id),
+                    },
+                    Err(e) => {
+                        log::warn!("Error opening the profile of user {}: {e:?}", user.id())
+                    }
+                }
+            });
         }
     }
 
@@ -577,6 +654,7 @@ impl Row {
                         let avatar = ui::Avatar::new();
                         avatar.set_size(AVATAR_SIZE);
                         avatar.set_valign(gtk::Align::End);
+                        self.setup_avatar_click(&avatar);
 
                         // Insert after the check mark, at the beginning
                         self.ensure_check();
@@ -611,6 +689,9 @@ impl Row {
                     avatar.set_custom_text(None);
                     avatar.set_item(Some(avatar_item));
                 }
+
+                // A hidden sender of a forward has no profile to open.
+                avatar.set_cursor_from_name(avatar.item().is_some().then_some("pointer"));
             } else {
                 if let Some(avatar) = imp.avatar.borrow().as_ref() {
                     avatar.unparent();
@@ -701,6 +782,21 @@ impl Row {
         }
     }
 
+    /// Prepares the actions of this message for a hotkey, as the context
+    /// menu does: the properties of the message, the file to save.
+    pub(crate) fn prepare_keyboard_action(&self) {
+        self.prepare_message_menu();
+        self.set_save_target(self.message().downcast().ok());
+    }
+
+    /// Opens the context menu of this message, as from the keyboard.
+    pub(crate) fn show_menu(&self) {
+        let content = self.imp().content.borrow().clone();
+        if let Some(base) = content.and_downcast::<MessageBase>() {
+            base.open_menu();
+        }
+    }
+
     /// Prepares the context menu of this message.
     ///
     /// The `can_be_*` properties of a message are only fetched when its
@@ -709,6 +805,25 @@ impl Row {
         if let Some(message) = self.message().downcast_ref::<model::Message>() {
             message.fetch_properties();
         }
+    }
+
+    /// Sets the message whose file the menu about to be shown saves.
+    pub(super) fn set_save_target(&self, message: Option<model::Message>) {
+        let savable = message.as_ref().is_some_and(|m| {
+            !m.is_deleted() && super::save_media::message_savable_file(m).is_some()
+        });
+        self.imp().save_target.replace(message);
+        self.action_set_enabled("message-row.save", savable);
+    }
+
+    fn save_file(&self) {
+        let Some(message) = self.imp().save_target.borrow().clone() else {
+            return;
+        };
+        let Some(file) = super::save_media::message_savable_file(&message) else {
+            return;
+        };
+        super::save_media::save(self, &message.chat_().session_(), file);
     }
 
     fn copy_text(&self) {
@@ -746,6 +861,14 @@ impl Row {
             message.is_some() && !is_deleted && !(self.selection_active() && self.is_selected()),
         );
 
+        // Whether TDLib lets the message be forwarded is asked when the menu
+        // opens and answered later, so the chat picker refuses the others.
+        // While selecting, the selection is forwarded.
+        self.action_set_enabled(
+            "message-row.forward",
+            message.is_some() && !is_deleted && !self.selection_active(),
+        );
+
         if let Some(message) = &message {
             self.action_set_enabled(
                 "message-row.delete",
@@ -769,10 +892,11 @@ impl Row {
             "message-row.show-edit-history",
             message.as_ref().is_some_and(|message| {
                 message.is_edited()
-                    && message
-                        .chat_()
-                        .session()
-                        .is_some_and(|session| session.message_archive().is_enabled())
+                    && message.chat_().session().is_some_and(|session| {
+                        session
+                            .message_archive()
+                            .is_enabled_for(message.chat_().id())
+                    })
             }),
         );
 

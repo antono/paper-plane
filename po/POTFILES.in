@@ -1,10 +1,10 @@
 data/app.drey.PaperPlane.desktop.in.in
 data/app.drey.PaperPlane.gschema.xml.in
 data/app.drey.PaperPlane.metainfo.xml.in.in
-data/resources/ui/shortcuts.blp
 
 src/application.rs
 src/expressions.rs
+src/hotkeys.rs
 src/i18n.rs
 src/main.rs
 src/model/avatar.rs
@@ -91,6 +91,7 @@ src/ui/session/content/chat_history.ui
 src/ui/session/content/chat_history_row.rs
 src/ui/session/content/chat_info_window.blp
 src/ui/session/content/chat_info_window.rs
+src/ui/session/content/chat_info_window/members.rs
 src/ui/session/content/chat_info_window/shared_media.rs
 src/ui/session/content/chat_picker_dialog.blp
 src/ui/session/content/chat_picker_dialog.rs
@@ -139,6 +140,7 @@ src/ui/session/content/message_row/video.rs
 src/ui/session/content/mini_app/mod.rs
 src/ui/session/content/mod.blp
 src/ui/session/content/mod.rs
+src/ui/session/content/save_media.rs
 src/ui/session/content/send_media_window.blp
 src/ui/session/content/send_media_window.rs
 src/ui/session/content/telegram_link.rs

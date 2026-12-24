@@ -17,7 +17,9 @@ import argparse
 import json
 import os
 import pathlib
+import hashlib
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -32,6 +34,13 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # deprecated resource, a wrong property), fail a test. Warnings of GDK are
 # about the test display and the portals of the test session.
 GLIB_PROBLEMS = re.compile(r"[\w-]+-CRITICAL \*\*|\b(Gtk|Adwaita|GLib-GObject)-WARNING \*\*")
+# Warnings that GTK itself logs now and then under Xvfb, on a slow runner,
+# whatever the test does: they come and go between runs of the same build on
+# the same packages, and they are not about the code of the application.
+GTK_NOISE = re.compile(
+    r"GtkText - did not receive a focus-out event"
+    r"|Allocating size to AdwClampScrollable 0x[0-9a-f]+ without calling gtk_widget_measure\(\)"
+)
 
 
 class Failure(Exception):
@@ -73,14 +82,21 @@ class App:
                 "GSETTINGS_BACKEND": "memory",
                 "GTK_A11Y": "none",
                 "RUST_BACKTRACE": "1",
-                "RUST_LOG": env.get("RUST_LOG", "info"),
+                "RUST_LOG": env.get("RUST_LOG", "warn"),
             }
         )
-        # A Devel build installed into a prefix finds
-        # its compiled schema there.
-        schemas = pathlib.Path(args.app).resolve().parent.parent / "share/glib-2.0/schemas"
-        if (schemas / "gschemas.compiled").exists():
-            env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+        # A Devel build installed into a prefix finds its compiled schema
+        # there. The gsettings tool of the tests needs it too: Nix moves it
+        # to share/gsettings-schemas/<name>/ and only the wrapper of the
+        # app knows the way.
+        prefix = pathlib.Path(args.app).resolve().parent.parent
+        for schemas in [
+            prefix / "share/glib-2.0/schemas",
+            *sorted(prefix.glob("share/gsettings-schemas/*/glib-2.0/schemas")),
+        ]:
+            if (schemas / "gschemas.compiled").exists():
+                env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+                break
         self.env = env
         self.stderr_path = self.root / "app.log"
         self.stderr = open(self.stderr_path, "w")
@@ -112,6 +128,7 @@ class App:
             ],
             capture_output=True,
             text=True,
+            timeout=60,
         )
         if result.returncode != 0:
             raise Failure(f"activating {name} failed: {result.stderr.strip()}")
@@ -162,6 +179,10 @@ class App:
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
                 state.setdefault("search-results", []).append(fields[1])
+            elif fields[0] == "contact":
+                state.setdefault("contacts", []).append(fields[1])
+            elif fields[0] == "member":
+                state.setdefault("members", []).append(fields[1:])
             else:
                 state[fields[0]] = fields[1:]
         return state
@@ -790,6 +811,35 @@ def history_ids(app, chat_id):
     return s, [id_ for id_, _ in s["messages"]]
 
 
+def test_ghost_mode_keeps_viewed_messages_unread(app):
+    """In ghost mode the messages of an opened chat are shown but not
+    reported to TDLib: they stay unread, and the sender gets no read
+    receipt. Off again, the messages viewed from then on are read."""
+    app.wait_until_logged_in()
+    unread_before = {r[0]: r[2] for r in app.chat_rows()}["1004"]
+    assert unread_before != "0", unread_before
+
+    app.action("ghost-mode")
+    app.open_chat(1004)
+    app.wait_for("the history of Dave's chat", lambda: history_ids(app, 1004))
+    app.action("auto-scroll", "0.5")
+    # Longer than the delay of the reports of viewed messages.
+    time.sleep(2)
+    assert not app.requests("viewMessages"), app.requests("viewMessages")
+    rows = {r[0]: r[2] for r in app.chat_rows()}
+    assert rows["1004"] == unread_before, rows
+
+    app.action("ghost-mode")
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.wait_for("the viewMessages request", lambda: app.requests("viewMessages"))
+    app.wait_for(
+        "the chat read",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}["1004"] == "0",
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_scrolling_loads_older_messages(app):
     """Scrolling to the top of a long chat loads older messages, and the
     scroll-down button brings the view back to the bottom."""
@@ -862,8 +912,14 @@ def test_scroll_down_button_follows_new_messages(app):
     assert 302 in viewed, "the new message was not viewed"
 
     # Once more at the bottom, after the button brought the view there.
+    # With the message there: the view was at the bottom already before it
+    # came, and scrolled up before it, the message would be counted unread.
     app.action("auto-search", "'zzthird'")
-    expect_corner(app, "the third message read at the bottom", False, 0, bottom=True)
+    app.wait_for(
+        "the third message read at the bottom",
+        lambda: (r := history_ids(app, 1005)) and 303 in r[1] and at_bottom(r[0])
+        and corner(r[0]) == (False, 0, 0) and r,
+    )
     app.action("auto-scroll", "0.5")
     expect_corner(app, "the button above the bottom again", True, 0, bottom=False)
     app.quit()
@@ -1097,6 +1153,105 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     app.assert_all_requests_supported()
 
 
+def test_search_opens_the_found_chat(app):
+    """A chat found by the search opens with a click or a tap on it, and
+    the chat list highlights it once the search is closed.
+
+    On a phone, where the chat list and the chat are not side by side, the
+    tap used to only select the chat and go back to the chat list, without
+    showing the chat. A contact without a chat yet (a user in the results)
+    did nothing at all; now its private chat is created and opened."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+
+    def search_and_open(query, name, chat_id, phone):
+        app.action("auto-begin-search")
+        app.action("auto-search", f"'{query}'")
+        app.wait_for(
+            f"{name} in the results of {query!r}",
+            lambda: name in app.state().get("search-results", []),
+        )
+        app.action("auto-search-activate", f"'{name}'")
+        state = app.wait_for(
+            f"chat {chat_id} open",
+            lambda: (s := app.state()).get("open-chat", [""])[0] == str(chat_id) and s,
+        )
+        # The search is closed, the found chat is the selected one, and
+        # on a phone the chat is what is shown.
+        assert state.get("sidebar-page") == ["chats"], state
+        assert state.get("selected-chat") == [str(chat_id)], state
+        if phone:
+            assert state.get("split") == ["true", "true"], state
+        else:
+            assert state.get("split", [""])[0] == "false", state
+        return state
+
+    app.action("auto-window-size", "(360, 720)")
+    app.wait_for("the phone layout", lambda: app.state().get("split", [""])[0] == "true")
+    search_and_open("alice", "Alice Example", 1001, phone=True)
+    app.screenshot("search-opened-on-a-phone")
+    # The Saved Messages are found by their name too.
+    search_and_open("saved", "Test User", 137, phone=True)
+    # A contact without a chat: its private chat is created and opened.
+    search_and_open("dave", "Dave", 1004, phone=True)
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [1004]
+
+    # The window is widened once the chat has slid in: GTK warns about
+    # a transition of the split view that is cut short by a resize.
+    time.sleep(1)
+    app.action("auto-window-size", "(1280, 800)")
+    app.wait_for("the wide layout", lambda: app.state().get("split", [""])[0] == "false")
+    search_and_open("bob", "Bob Example", 1002, phone=False)
+
+    found = [r["request"]["chat_id"] for r in app.requests("addRecentlyFoundChat")]
+    assert found == [1001, 137, 1004, 1002], found
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_contacts_open_the_chosen_chat(app):
+    """A contact chosen in the contacts window opens: the window closes,
+    the chat is selected and, on a phone, shown instead of the chat list.
+    A contact without a chat gets its private chat created first. As the
+    search did, the window only selected the chat, and a phone stayed on
+    the chat list."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+
+    def choose(name, chat_id, phone):
+        app.action("auto-show-contacts")
+        app.wait_for(
+            f"{name} in the contacts",
+            lambda: name in app.state().get("contacts", []),
+        )
+        app.action("auto-contacts-activate", f"'{name}'")
+        state = app.wait_for(
+            f"chat {chat_id} open",
+            lambda: (s := app.state()).get("open-chat", [""])[0] == str(chat_id) and s,
+        )
+        assert "contacts" not in state, state
+        assert state.get("selected-chat") == [str(chat_id)], state
+        if phone:
+            assert state.get("split") == ["true", "true"], state
+        else:
+            assert state.get("split", [""])[0] == "false", state
+
+    app.action("auto-window-size", "(360, 720)")
+    app.wait_for("the phone layout", lambda: app.state().get("split", [""])[0] == "true")
+    choose("Alice Example", 1001, phone=True)
+    choose("Dave Example", 1004, phone=True)
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [1004]
+
+    # The window is widened once the chat has slid in: GTK warns about
+    # a transition of the split view that is cut short by a resize.
+    time.sleep(1)
+    app.action("auto-window-size", "(1280, 800)")
+    app.wait_for("the wide layout", lambda: app.state().get("split", [""])[0] == "false")
+    choose("Bob Example", 1002, phone=False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_new_group_and_channel(app):
     """A group is created with the chosen contacts and a channel with its
     description, from the dialog of the main menu; each new chat is opened.
@@ -1191,7 +1346,7 @@ def png_file(directory):
 
 def test_replies_photos_and_files_are_sent(app):
     """A reply is sent with the message it replies to, and photos and files
-    are sent as photos and documents (c7e6d966, 1e1e3ad7)."""
+    are sent as photos and documents, as any other file (c7e6d966, 1e1e3ad7)."""
     app.wait_until_logged_in()
     app.open_chat(1001)
     app.wait_for("Alice's messages", lambda: len(app.state()["messages"]) == 3)
@@ -1217,18 +1372,27 @@ def test_replies_photos_and_files_are_sent(app):
     assert content["photo"]["photo"]["path"] == str(picture), content
     assert (content["photo"]["width"], content["photo"]["height"]) == (4, 3), content
 
+    def documents_of(path):
+        return [
+            r["request"]["input_message_content"] for r in app.requests("sendMessage")
+            if r["request"]["input_message_content"]["@type"] == "inputMessageDocument"
+            and r["request"]["input_message_content"]["document"]["document"]["path"] == str(path)
+        ]
+
     app.action("auto-send-file", f"('{picture}', true)")
-    documents = app.wait_for(
-        "the file",
-        lambda: [r for r in app.requests("sendMessage")
-                 if r["request"]["input_message_content"]["@type"] == "inputMessageDocument"],
-    )
-    content = documents[0]["request"]["input_message_content"]
-    assert content["document"]["document"]["path"] == str(picture), content
+    content = app.wait_for("the photo as a file", lambda: documents_of(picture))[0]
+    assert content["document"]["disable_content_type_detection"] is True, content
+
+    # Any other file is sent as a document, also when not asked "as a file".
+    notes = pathlib.Path(app.out) / "notes 137.txt"
+    notes.write_text("137")
+    app.action("auto-send-file", f"('{notes}', false)")
+    content = app.wait_for("the text file", lambda: documents_of(notes))[0]
+    assert content["document"]["disable_content_type_detection"] is False, content
     app.wait_for(
         "the sent photo and file in the history",
         lambda: (texts := [t for _, t in app.state()["messages"]])
-        and any("picture.png" in t for t in texts) and len(texts) >= 6,
+        and any("picture.png" in t for t in texts) and len(texts) >= 7,
     )
     app.quit()
     app.assert_all_requests_supported()
@@ -1525,6 +1689,209 @@ def test_forum_is_split_into_topics(app):
     app.assert_all_requests_supported()
 
 
+def test_avatar_opens_the_profile_of_the_sender(app):
+    """A click or a tap on the avatar of a sender in a group opens the
+    profile of the user, in their private chat, created first if needed."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the messages of the topic",
+        lambda: [m[0] for m in app.state()["messages"]] == [5, 3],
+    )
+    assert "profile" not in app.state()
+
+    # Message 5 is Alice's; message 3, sent by the user, has no avatar.
+    app.action("auto-avatar-click", "int64 5")
+    state = app.wait_for("Alice's profile", lambda: (s := app.state()).get("profile") and s)
+    assert state["profile"] == ["1001"], state
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [1001]
+    # The forum stays open beneath the profile.
+    assert state.get("open-chat", [None])[0] == "-1001370", state
+    time.sleep(1)
+    app.screenshot("avatar-profile")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def members(app):
+    """The members listed in the open profile: id, role, menu actions."""
+    return app.state().get("members", [])
+
+
+def open_forum_profile(app):
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    return app.wait_for(
+        "the members tab",
+        lambda: (s := app.state()).get("profile-page") == ["members"] and s.get("members") and s,
+    )
+
+
+def test_group_members_and_management(app):
+    """The profile of a group the user owns lists its members first, with
+    their roles: the owner makes a member an admin and dismisses them,
+    removes a member, searches the members and manages the invite links;
+    a member opens their own profile on a click."""
+    state = open_forum_profile(app)
+    assert state["members"] == [
+        ["137", "Owner", ""],
+        ["1001", "Member", "promote,remove"],
+        ["1002", "Member", "promote,remove"],
+    ], state
+    assert state["management"] == [
+        "Public Link, empty for a private group", "Add Members", "Share Group", "Invite Link",
+        "Create New Link", "Approve New Members",
+    ], state
+    time.sleep(1)
+    app.screenshot("group-members")
+
+    app.action("auto-member-action", "(int64 1001, 'promote')")
+    app.wait_for(
+        "Alice made an admin",
+        lambda: ["1001", "Admin", "dismiss,remove"] in members(app),
+    )
+    status = app.requests("setChatMemberStatus")[-1]["request"]["status"]
+    assert status["@type"] == "chatMemberStatusAdministrator", status
+    # A new admin cannot make admins of others.
+    assert status["rights"]["can_restrict_members"] and not status["rights"]["can_promote_members"]
+    app.wait_for(
+        "the toast",
+        lambda: "Alice Example is now an admin" in "".join(app.state().get("toast", [])),
+    )
+
+    app.action("auto-member-action", "(int64 1001, 'dismiss')")
+    app.wait_for(
+        "Alice dismissed",
+        lambda: ["1001", "Member", "promote,remove"] in members(app),
+    )
+    assert app.requests("setChatMemberStatus")[-1]["request"]["status"]["@type"] == "chatMemberStatusMember"
+
+    app.action("auto-member-action", "(int64 1002, 'remove')")
+    app.wait_for("Bob removed", lambda: [m[0] for m in members(app)] == ["137", "1001"])
+    banned = app.requests("banChatMember")
+    assert [r["request"]["member_id"]["user_id"] for r in banned] == [1002], banned
+    # Nobody can do anything with the owner.
+    assert app.state()["members"][0] == ["137", "Owner", ""]
+
+    app.action("auto-manage", "('search', 'ali')")
+    app.wait_for("the search", lambda: [m[0] for m in members(app)] == ["1001"])
+    assert app.requests("getSupergroupMembers")[-1]["request"]["filter"]["query"] == "ali"
+    app.action("auto-manage", "('search', '')")
+    app.wait_for("all the members", lambda: [m[0] for m in members(app)] == ["137", "1001"])
+
+    # The primary link is made on the first copy, and copied again as is.
+    app.action("auto-manage", "('copy-link', '')")
+    app.wait_for("the invite link", lambda: app.state().get("invite-link") == ["https://t.me/+fake1"])
+    app.action("auto-manage", "('copy-link', '')")
+    app.action("auto-manage", "('create-link', '')")
+    app.wait_for("a new link", lambda: app.requests("createChatInviteLink"))
+    assert len(app.requests("replacePrimaryChatInviteLink")) == 1
+    app.action("auto-manage", "('reset-link', '')")
+    app.wait_for("the reset link", lambda: app.state().get("invite-link") == ["https://t.me/+fake3"])
+
+    app.action("auto-manage", "('approve', 'true')")
+    toggled = app.wait_for(
+        "the approval of new members",
+        lambda: app.requests("toggleSupergroupJoinByRequest"),
+    )
+    assert toggled[-1]["request"]["join_by_request"] is True, toggled
+
+    # Alice's profile opens over that of the group.
+    app.action("auto-info-activate", "('members', 1)")
+    app.wait_for("Alice's profile", lambda: app.state().get("profile") == ["1001"])
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_group_members_without_admin_rights(app):
+    """A member of a group sees its members and their roles, but can do
+    nothing with them, nor with the links of the group."""
+    state = open_forum_profile(app)
+    assert state["members"] == [
+        ["137", "Member", ""],
+        ["1001", "Member", ""],
+        ["1002", "Member", ""],
+    ], state
+    assert "Invite Link" not in state.get("management", []), state
+    assert "Approve New Members" not in state.get("management", []), state
+    time.sleep(1)
+    app.screenshot("group-members-of-a-member")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_group_made_public_and_private(app):
+    """The owner of a basic group makes it public with a link, which makes
+    a supergroup of it, opened in its place, and private again; a taken or a
+    wrong link is refused before anything changes."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+    app.action("auto-new-chat", "'group'")
+    app.wait_for(
+        "the contacts in the dialog",
+        lambda: app.state().get("new-chat") == ["Group", "members", "true"],
+    )
+    app.action("auto-new-chat-create", "('Team', '', [int64 1002])")
+    state = app.wait_for(
+        "the new group opened",
+        lambda: (s := app.state()).get("open-chat", [None, None])[1] == "Team" and s,
+    )
+    group_id = int(state["open-chat"][0])
+
+    app.action("auto-history-action", "('view-info', int64 0)")
+    state = app.wait_for("the management", lambda: (s := app.state()).get("management") and s)
+    assert state["management"][0] == "Public Link, empty for a private group", state
+    assert "public-link" not in state, state
+
+    app.action("auto-manage", "('username', 'paperplane')")
+    app.wait_for(
+        "the taken link refused",
+        lambda: "This link is already taken" in "".join(app.state().get("toast", [])),
+    )
+    app.action("auto-manage", "('username', '@ab')")
+    app.wait_for(
+        "the short link refused",
+        lambda: "5 to 32" in "".join(app.state().get("toast", [])),
+    )
+    assert not app.requests("upgradeBasicGroupChatToSupergroupChat")
+    assert not app.requests("setSupergroupUsername")
+
+    # A link pasted whole is taken as its username.
+    app.action("auto-manage", "('username', 'https://t.me/team_chat')")
+    state = app.wait_for(
+        "the public supergroup",
+        lambda: (s := app.state()).get("public-link") == ["team_chat"] and s,
+    )
+    checks = [r["request"] for r in app.requests("checkChatUsername")]
+    assert checks[-1]["username"] == "team_chat" and checks[-1]["chat_id"] == 0, checks
+    upgrades = app.requests("upgradeBasicGroupChatToSupergroupChat")
+    assert [r["request"]["chat_id"] for r in upgrades] == [group_id], upgrades
+    # The supergroup is opened instead of the basic group, with its profile.
+    state = app.wait_for(
+        "the supergroup opened",
+        lambda: (s := app.state()).get("open-chat", [None])[0] not in (None, str(group_id)) and s,
+    )
+    assert state["open-chat"][1] == "Team", state
+    assert state["profile"] == state["open-chat"][:1], state
+    time.sleep(1)
+    app.screenshot("public-group")
+
+    app.action("auto-manage", "('username', '')")
+    app.wait_for("the private group", lambda: "public-link" not in app.state())
+    usernames = [r["request"]["username"] for r in app.requests("setSupergroupUsername")]
+    assert usernames == ["team_chat", ""], usernames
+    app.wait_for(
+        "the toast",
+        lambda: "The group is now private" in "".join(app.state().get("toast", [])),
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_reading_a_topic_resets_its_unread_count(app):
     """The messages viewed in a forum topic are read in the topic, as in the
     official clients: its unread count in the topic list and in the corner
@@ -1770,6 +2137,510 @@ def test_auto_delete_notice_above_the_composer(app):
     assert "auto-delete-notice" not in state, state["auto-delete-notice"]
 
 
+def test_keep_history_keeps_auto_deleted_messages(app):
+    """The "Keep history" switch next to the auto-delete notice keeps the
+    messages of the chat when they are deleted automatically, without the
+    keep-deleted-messages setting, and changes the notice."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    state = app.wait_for(
+        "the switch in Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001"
+        and len(s["messages"]) == 2
+        and s.get("keep-history-switch")
+        and s,
+    )
+    assert state["keep-history-switch"] == ["false"], state["keep-history-switch"]
+
+    app.action("auto-keep-history", "true")
+    state = app.wait_for(
+        "the switch on",
+        lambda: (s := app.state()).get("keep-history-switch") == ["true"] and s,
+    )
+    assert state["auto-delete-notice"] == [
+        "Messages are set to auto-delete after 1 day, "
+        "but their history is kept on this device"
+    ], state["auto-delete-notice"]
+    # The messages already shown are archived too.
+    app.wait_for("the loaded messages", lambda: app.requests("getMessages"))
+    app.screenshot("keep-history")
+
+    # Message 1 is deleted automatically: it stays, marked as deleted.
+    app.action("auto-send-text", "'time is up'")
+    state = app.wait_for(
+        "message 1 marked as deleted",
+        lambda: (s := app.state())["archive"].get(1, ("", ""))[0] == "deleted" and s,
+    )
+    assert (1, "Let's keep this chat tidy") in state["messages"], state["messages"]
+
+    app.action("auto-keep-history", "false")
+    state = app.wait_for(
+        "the switch off",
+        lambda: (s := app.state()).get("keep-history-switch") == ["false"] and s,
+    )
+    assert state["auto-delete-notice"] == [
+        "New messages are deleted automatically after 1 day"
+    ], state["auto-delete-notice"]
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+# --- the MCP server --------------------------------------------------------
+
+MCP_TOKEN = "ppmcp_" + "0" * 61 + "137"
+
+
+class McpClient:
+    """An MCP client: `paper-plane --mcp` with the token, spoken to over its
+    stdio, as an AI assistant does."""
+
+    def __init__(self, app, token=MCP_TOKEN, env=None):
+        environment = dict(app.env, PAPER_PLANE_MCP_TOKEN=token, **(env or {}))
+        self.process = subprocess.Popen(
+            [app.args.app, "--mcp"], env=environment,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.buffer = b""
+        self.next_id = 1
+        self.notifications = []
+
+    def send(self, message):
+        self.process.stdin.write((json.dumps(message) + "\n").encode())
+        self.process.stdin.flush()
+
+    def read_message(self, timeout):
+        """The next message, or None at the end of the output."""
+        deadline = time.monotonic() + timeout
+        selector = selectors.DefaultSelector()
+        selector.register(self.process.stdout, selectors.EVENT_READ)
+        while b"\n" not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Failure("timed out waiting for the MCP server")
+            if selector.select(left):
+                chunk = os.read(self.process.stdout.fileno(), 65536)
+                if not chunk:
+                    return None
+                self.buffer += chunk
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        return json.loads(line)
+
+    def request(self, method, params=None, timeout=60):
+        id_ = self.next_id
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": id_, "method": method, "params": params or {}})
+        while True:
+            message = self.read_message(timeout)
+            if message is None:
+                stderr = self.read_stderr()
+                raise Failure(f"the MCP bridge closed the connection: {stderr.strip()}")
+            if message.get("id") == id_:
+                return message
+            self.notifications.append(message)
+
+    def read_stderr(self, timeout=5):
+        """What the bridge wrote to stderr so far. Not until its end: the
+        application started by the bridge inherits it and keeps it open."""
+        selector = selectors.DefaultSelector()
+        selector.register(self.process.stderr, selectors.EVENT_READ)
+        output = b""
+        deadline = time.monotonic() + timeout
+        while (left := deadline - time.monotonic()) > 0 and selector.select(min(left, 0.5)):
+            chunk = os.read(self.process.stderr.fileno(), 65536)
+            if not chunk:
+                break
+            output += chunk
+        return output.decode(errors="replace")
+
+    def initialize(self):
+        response = self.request("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "e2e", "version": "1"},
+        })
+        assert "result" in response, response
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return response["result"]
+
+    def call(self, name, arguments=None, error=False):
+        """The structured result of a tool, or its error text with error."""
+        result = self.request("tools/call", {"name": name, "arguments": arguments or {}})["result"]
+        if error:
+            assert result.get("isError"), f"{name} did not fail: {result}"
+            return result["content"][0]["text"]
+        assert not result.get("isError"), f"{name} failed: {result['content'][0]['text']}"
+        return result["structuredContent"]
+
+    def wait_for_end(self, timeout=10):
+        """Waits until the server closes the connection."""
+        while self.read_message(timeout) is not None:
+            pass
+        self.process.wait(timeout)
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                raise Failure("the MCP bridge did not exit with its client")
+
+
+class Pid:
+    """A process the test did not start, for App: the application that the
+    MCP bridge started without a window."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.returncode = None
+
+    def poll(self):
+        if self.returncode is None and not self._running():
+            self.returncode = 0
+        return self.returncode
+
+    def _running(self):
+        # Gone, or a zombie: the bridge that started it does not wait for
+        # it, so once the bridge is gone the process is the child of PID 1,
+        # which does not reap it in the container of the CI.
+        try:
+            stat = pathlib.Path(f"/proc/{self.pid}/stat").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        return stat.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+
+    def wait(self, timeout=None):
+        deadline = time.monotonic() + (timeout or 20)
+        while self.poll() is None:
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(f"pid {self.pid}", timeout)
+            time.sleep(0.1)
+        return self.returncode
+
+    def kill(self):
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def send_signal(self, signum):
+        os.kill(self.pid, signum)
+
+
+def bus_pid():
+    """The process that owns the name of the application on the bus."""
+    result = subprocess.run(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+         "--object-path", "/org/freedesktop/DBus",
+         "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", APP_ID],
+        capture_output=True, text=True, timeout=30,
+    )
+    match = re.search(r"uint32 (\d+)", result.stdout)
+    return int(match.group(1)) if match else None
+
+
+def gsettings_set(app, key, value):
+    subprocess.run(
+        ["gsettings", "set", APP_ID, key, value], env=app.env, check=True, timeout=30
+    )
+
+
+def test_mcp_server_with_and_without_the_window(app):
+    """The MCP server, with Paper Plane open, and started by the bridge
+    without a window; tokens, the two modes, own messages only."""
+    # Settings shared with the bridge, a process of its own: a key file
+    # instead of the memory backend, with the server on and one client.
+    app.process.kill()
+    app.process.wait()
+    app.env["GSETTINGS_BACKEND"] = "keyfile"
+    # A runtime directory of its own, so the socket is not the one of a
+    # Paper Plane running on the desktop.
+    # Short, since a Unix socket path has at most 107 bytes, and apart from
+    # the profile, whose copy cannot hold a socket.
+    runtime = pathlib.Path(tempfile.mkdtemp(prefix="pp-rt-", dir="/tmp"))
+    app.env["XDG_RUNTIME_DIR"] = str(runtime)
+    try:
+        mcp_server_with_and_without_the_window(app, runtime)
+    finally:
+        if app.process.poll() is None:
+            app.process.kill()
+            app.process.wait()
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
+def mcp_server_with_and_without_the_window(app, runtime):
+    keyfile = app.root / "config" / "glib-2.0" / "settings" / "keyfile"
+    keyfile.parent.mkdir(parents=True, exist_ok=True)
+    token_hash = hashlib.sha256(MCP_TOKEN.encode()).hexdigest()
+    clients = f"[('e2e', '{token_hash}', int64 137)]"
+    keyfile.write_text(
+        f"[app/drey/paper-plane]\nmcp-mode='read-write'\nmcp-clients={clients}\n"
+    )
+    app.restart(app.env["FAKE_TDJSON_SCENARIO"])
+    app.wait_until_logged_in()
+    assert app.state()["window"][0] == "true"
+
+    socket = runtime / "paper-plane" / f"mcp-{APP_ID}.sock"
+    app.wait_for("the socket", socket.exists)
+    assert socket.stat().st_mode & 0o777 == 0o600, oct(socket.stat().st_mode)
+    assert socket.parent.stat().st_mode & 0o777 == 0o700, oct(socket.parent.stat().st_mode)
+
+    # An unknown token is refused, and the client is told why.
+    stranger = McpClient(app, token="ppmcp_" + "1" * 64)
+    response = stranger.request("initialize", {"protocolVersion": "2025-06-18"})
+    assert "unknown token" in response["error"]["message"], response
+    stranger.close()
+
+    # Next to the open window.
+    mcp = McpClient(app)
+    info = mcp.initialize()
+    assert info["serverInfo"]["name"] == "paper-plane", info
+    tools = {t["name"] for t in mcp.request("tools/list")["result"]["tools"]}
+    assert {"find_chats", "read_messages", "search_messages", "send_message",
+            "edit_message", "delete_messages", "press_button"} <= tools, tools
+
+    chats = mcp.call("list_chats")["chats"]
+    assert [c["id"] for c in chats] == [1001, 1002], chats
+    found = mcp.call("find_chats", {"query": "alice", "include_public": False})["chats"]
+    assert [c["id"] for c in found] == [1001], found
+
+    messages = mcp.call("read_messages", {"chat_id": 1001})["messages"]
+    assert [m["id"] for m in messages] == [3, 2, 1], messages
+    assert messages[0]["text"] == "Did the end-to-end test pass?", messages[0]
+    older = mcp.call("read_messages", {"chat_id": 1001, "from_message_id": 3})["messages"]
+    assert [m["id"] for m in older] == [2, 1], older
+    # The messages of one person only.
+    alices = mcp.call("search_messages", {"chat_id": 1001, "sender": 1001})["messages"]
+    assert [m["id"] for m in alices] == [3, 1], alices
+    assert all(m["sender"]["id"] == 1001 for m in alices), alices
+
+    # A reply, which the open window shows.
+    sent = mcp.call("send_message", {
+        "chat_id": 1001, "text": "Hi from MCP", "reply_to_message_id": 3,
+    })["message"]
+    assert sent["reply_to_message_id"] == 3 and not sent.get("sending"), sent
+    request = app.requests("sendMessage")[-1]["request"]
+    assert request["reply_to"]["message_id"] == 3, request
+    app.open_chat(1001)
+    app.wait_for(
+        "the message of MCP in the window",
+        lambda: any(text == "Hi from MCP" for _, text in app.state()["messages"]),
+    )
+
+    edited = mcp.call("edit_message", {
+        "chat_id": 1001, "message_id": sent["id"], "text": "Edited by MCP",
+    })["message"]
+    assert edited["text"] == "Edited by MCP", edited
+    # A message of somebody else is not touched, nor the own one with it.
+    error = mcp.call("edit_message", {"chat_id": 1001, "message_id": 3, "text": "x"}, error=True)
+    assert "not a message of the user" in error, error
+    error = mcp.call(
+        "delete_messages", {"chat_id": 1001, "message_ids": [3, sent["id"]]}, error=True
+    )
+    assert "Nothing was deleted" in error, error
+    assert not app.requests("deleteMessages"), "a refused deletion reached TDLib"
+    deleted = mcp.call("delete_messages", {"chat_id": 1001, "message_ids": [sent["id"]]})
+    assert deleted["deleted"] == [sent["id"]], deleted
+    assert app.requests("deleteMessages")[-1]["request"]["revoke"] is True
+
+    # Reading only: the client is told the tools changed, writing is refused.
+    gsettings_set(app, "mcp-mode", "read")
+    app.wait_for(
+        "the changed tools",
+        lambda: mcp.request("ping")
+        and any(n.get("method") == "notifications/tools/list_changed" for n in mcp.notifications),
+    )
+    tools = {t["name"] for t in mcp.request("tools/list")["result"]["tools"]}
+    assert "send_message" not in tools and "read_messages" in tools, tools
+    error = mcp.call("send_message", {"chat_id": 1001, "text": "no"}, error=True)
+    assert "only to read" in error, error
+
+    # Removing the client disconnects it.
+    gsettings_set(app, "mcp-clients", "@a(ssx) []")
+    mcp.wait_for_end()
+    gsettings_set(app, "mcp-clients", clients)
+    gsettings_set(app, "mcp-mode", "read-write")
+    app.quit()
+
+    # Without Paper Plane: the bridge starts it without a window.
+    quick_quit = {"PAPER_PLANE_MCP_IDLE_QUIT": "3"}
+    app.env.update(quick_quit)
+    mcp = McpClient(app)
+    mcp.initialize()
+    assert [c["id"] for c in mcp.call("list_chats")["chats"]] == [1001, 1002]
+    pid = bus_pid()
+    assert pid, "the application started by the bridge is not on the bus"
+    app.process = Pid(pid)
+    assert app.state()["window"][0] == "false", "the application started with a window"
+
+    # Opening Paper Plane shows the window of that process; MCP goes on.
+    result = subprocess.run(
+        [app.args.app], env=app.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    app.wait_for("the window", lambda: app.state()["window"][0] == "true")
+    assert bus_pid() == pid
+    assert mcp.call("read_messages", {"chat_id": 1002})["messages"][0]["text"] == "Bob says hello"
+    # With its window opened, it stays after the client leaves.
+    mcp.close()
+    time.sleep(5)
+    app.assert_alive()
+
+    # Quitting Paper Plane while a client is connected: the bridge starts it
+    # again without a window, and the session of the client goes on.
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.quit()
+    assert [c["id"] for c in mcp.call("list_chats")["chats"]] == [1001, 1002]
+    headless = bus_pid()
+    assert headless and headless != pid, "the bridge did not start Paper Plane again"
+    app.process = Pid(headless)
+    assert app.state()["window"][0] == "false", "the application started with a window"
+    result = subprocess.run(
+        [app.args.app], env=app.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    app.wait_for("the window", lambda: app.state()["window"][0] == "true")
+    mcp.close()
+
+    # Closing the window while a client is connected keeps it for the client,
+    # even without run-in-background; it quits after the client leaves.
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.action("auto-set-boolean", "('run-in-background', false)")
+    app.action("auto-close-window")
+    app.wait_for("the hidden window", lambda: app.state()["window"][0] == "false")
+    assert mcp.call("get_chat", {"chat_id": 1001})["id"] == 1001
+    mcp.close()
+    app.process.wait(timeout=20)
+
+    # Started for a client, it quits after the client leaves.
+    gsettings_set(app, "run-in-background", "true")
+    mcp = McpClient(app)
+    mcp.initialize()
+    app.process = Pid(bus_pid())
+    mcp.call("list_chats")
+    mcp.close()
+    app.process.wait(timeout=20)
+
+    # Turned off, the bridge does not start it, and says why.
+    gsettings_set(app, "mcp-mode", "off")
+    mcp = McpClient(app)
+    response = mcp.request("initialize", {"protocolVersion": "2025-06-18"})
+    assert "turned off" in response["error"]["message"], response
+    mcp.close()
+    assert bus_pid() is None, "the bridge started the application although MCP is off"
+
+
+def test_hotkeys_follow_the_config_file(app):
+    """The hotkeys (`auto-hotkey` runs a key through the same controllers as
+    the keyboard): the chat list, the composer and the focused message with
+    their default keys, then a key of hotkeys.toml, which is read again as
+    soon as it changes and replaces the default."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def open_chat():
+        return app.state().get("open-chat", [None])[0]
+
+    def bar():
+        return app.state().get("action-bar", [None])[0]
+
+    def press(keys):
+        app.action("auto-hotkey", f"'{keys}'")
+
+    app.wait_for("Alice's chat", lambda: open_chat() == "1001")
+    # The keys move from the selected chat: wait for it and the next one.
+    app.wait_for(
+        "both chats in the chat list, Alice's selected",
+        lambda: {"1001", "1002"} <= {row[0] for row in app.chat_rows()}
+        and app.state().get("selected-chat", [None])[0] == "1001",
+    )
+
+    # The chat list
+    press("<Control>Tab")
+    app.wait_for("the next chat", lambda: open_chat() == "1002")
+    press("<Alt>Up")
+    app.wait_for("the previous chat", lambda: open_chat() == "1001")
+    press("<Control>2")
+    app.wait_for("the second chat", lambda: open_chat() == "1002")
+    press("<Control>1")
+    app.wait_for("the first chat", lambda: open_chat() == "1001")
+
+    # The composer: Up in the empty composer edits the last own message,
+    # Escape ends it; Ctrl+Up and Ctrl+Down choose the message to reply to.
+    app.action("auto-composer-text", "''")
+    app.wait_for("the focused composer", lambda: "GtkTextView" in app.state()["focus"][0])
+    # Up edits a shown message: wait for the history of the chat opened again.
+    app.wait_for("the last own message", lambda: (r := history_ids(app, 1001)) and 2 in r[1])
+    press("Up")
+    app.wait_for("the edit of the last own message", lambda: bar() == "Editing(2)")
+    press("Escape")
+    app.wait_for("the end of the edit", lambda: bar() == "Composing")
+    press("<Control>Up")
+    app.wait_for("a reply to the newest message", lambda: bar() == "Replying(3)")
+    press("<Control>Up")
+    app.wait_for("a reply to an older message", lambda: bar() == "Replying(2)")
+    press("<Control>Down")
+    press("<Control>Down")
+    app.wait_for("no reply past the newest message", lambda: bar() == "Composing")
+    app.action("auto-composer-text", "'hello'")
+    press("<Control>b")
+    app.wait_for(
+        "the marks of bold text", lambda: app.state().get("composer-text") == ["hello****"]
+    )
+
+    # The focused message: Shift+Tab goes from the composer to the newest
+    # message, R replies to it, Escape goes back to the composer.
+    press("<Shift>Tab")
+    app.wait_for("a focused message", lambda: "GtkListView" in app.state()["focus"][0])
+    press("r")
+    app.wait_for("a reply to the focused message", lambda: bar() == "Replying(3)")
+    press("Escape")
+    app.wait_for("the composer again", lambda: "GtkTextView" in app.state()["focus"][0])
+    press("Escape")
+    app.wait_for("the end of the reply", lambda: bar() == "Composing")
+
+    # hotkeys.toml replaces the key of the next chat as soon as it is saved.
+    config = app.root / "config" / "paper-plane-devel"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "hotkeys.toml").write_text(
+        'sidebar.next-chat = "<Alt>j"\n"app.ghost-mode" = "<Control><Alt>g"\n'
+    )
+
+    def next_with_the_new_key():
+        press("<Alt>j")
+        return open_chat() == "1002"
+
+    app.wait_for("the next chat with the key of hotkeys.toml", next_with_the_new_key)
+    press("<Alt>Up")
+    app.wait_for("the previous chat", lambda: open_chat() == "1001")
+    press("<Control>Tab")
+    time.sleep(0.5)
+    assert open_chat() == "1001", "the default key still works"
+
+    # Ghost mode has no key until the file gives it one.
+    assert app.state()["ghost-mode"] == ["false"]
+    press("<Control><Alt>g")
+    app.wait_for("ghost mode on", lambda: app.state()["ghost-mode"] == ["true"])
+    press("<Control><Alt>g")
+    app.wait_for("ghost mode off", lambda: app.state()["ghost-mode"] == ["false"])
+
+    # A wrong entry is reported, and the others still apply.
+    (config / "hotkeys.toml").write_text('"no.such-hotkey" = "x"\n')
+    app.wait_for(
+        "the toast about the wrong entry",
+        lambda: "no.such-hotkey" in "\t".join(app.state().get("toast", [])),
+    )
+    press("<Control>Tab")
+    app.wait_for("the default key back", lambda: open_chat() == "1002")
+
+    app.assert_all_requests_supported()
+    app.quit()
+
+
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
@@ -1793,8 +2664,11 @@ TESTS = [
     ("scroll-down-button-is-hidden-in-a-short-chat", "two-chats.json", test_scroll_down_button_is_hidden_in_a_short_chat),
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
+    ("ghost-mode-keeps-viewed-messages-unread", "long-chat.json", test_ghost_mode_keeps_viewed_messages_unread),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
+    ("contacts-open-the-chosen-chat", "search-open.json", test_contacts_open_the_chosen_chat),
     ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
     ("register-a-new-account", "registration.json", test_register_a_new_account),
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),
@@ -1804,10 +2678,17 @@ TESTS = [
     ("selection-forward", "selection.json", test_selection_forward),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
+    ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
+    ("group-members-and-management", "forum-owner.json", test_group_members_and_management),
+    ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),
+    ("group-made-public-and-private", "new-chats.json", test_group_made_public_and_private),
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
+    ("keep-history-keeps-auto-deleted-messages", "auto-delete.json", test_keep_history_keeps_auto_deleted_messages),
+    ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
+    ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
 ]
 
 
@@ -1819,6 +2700,20 @@ def linked_tdlib_version(app):
         return None
     match = re.search(r"\[libtdjson\.so\.([0-9.]+)\]", dynamic)
     return match.group(1) if match else None
+
+
+# The longest test takes about a minute on CI; E2E_TEST_TIMEOUT changes it.
+TEST_TIMEOUT = int(os.environ.get("E2E_TEST_TIMEOUT", "600"))
+
+
+class TestTimeout(BaseException):
+    """A test ran out of time. Not a Failure, nor an Exception, so that
+    wait_for and the tests, which catch those and try again, let it through."""
+
+
+def on_test_timeout(signum, frame):
+    raise TestTimeout(f"the test took longer than {TEST_TIMEOUT} s, in {frame.f_code.co_name} "
+                  f"({pathlib.Path(frame.f_code.co_filename).name}:{frame.f_lineno})")
 
 
 def main():
@@ -1839,18 +2734,27 @@ def main():
         print(f"=== {name}", flush=True)
         app = App(args, SCENARIOS / scenario, name)
         error = None
+        # A test that hangs (a read or a wait without a timeout) fails after
+        # TEST_TIMEOUT instead of holding the CI job until it is cancelled,
+        # which uploads no logs.
+        signal.signal(signal.SIGALRM, on_test_timeout)
+        signal.alarm(TEST_TIMEOUT)
         try:
             test(app)
-        except (Failure, AssertionError) as e:
+        except (Failure, AssertionError, TestTimeout) as e:
             error = e or "assertion failed"
         except Exception as e:  # noqa: BLE001 - a broken expectation fails the test
             error = f"{type(e).__name__}: {e}"
+        finally:
+            signal.alarm(0)
         diagnostics = app.diagnostics() if error else ""
         log = app.close(args.artifacts)
         panics = [l for l in log.splitlines() if "panicked" in l]
         if panics and not error:
             error = f"the application panicked: {panics[0]}"
-        problems = [l for l in log.splitlines() if GLIB_PROBLEMS.search(l)]
+        problems = [
+            l for l in log.splitlines() if GLIB_PROBLEMS.search(l) and not GTK_NOISE.search(l)
+        ]
         if problems and not error:
             error = f"the application logged a GLib problem: {problems[0]}"
         if error:

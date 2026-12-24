@@ -20,6 +20,9 @@ mod imp {
     pub(crate) struct Application {
         pub(super) window: OnceCell<glib::WeakRef<ui::Window>>,
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+        /// Whether it runs only for MCP clients: started without a window, or
+        /// its window closed while clients were connected.
+        pub(super) mcp_only: std::cell::Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -37,6 +40,15 @@ mod imp {
 
             let obj = self.obj();
             obj.ensure_main_window();
+            // Started by the bridge of an MCP client: no window. Activating
+            // the application again later shows it.
+            if crate::HEADLESS.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                log::info!("Started without a window for MCP clients");
+                obj.enter_background();
+                obj.imp().mcp_only.set(true);
+                crate::mcp::schedule_idle_quit();
+                return;
+            }
             obj.present_main_window();
         }
 
@@ -68,8 +80,15 @@ mod imp {
 
             obj.setup_gactions();
             obj.setup_automation();
+            crate::mcp::setup();
             obj.setup_accels();
             obj.load_color_scheme();
+        }
+
+        fn shutdown(&self) {
+            log::debug!("GtkApplication<Application>::shutdown");
+            crate::mcp::shutdown();
+            self.parent_shutdown();
         }
     }
 
@@ -131,6 +150,35 @@ impl Application {
         ));
     }
 
+    /// The view of the active session for an MCP client, waiting for it while
+    /// the application starts.
+    pub(crate) async fn mcp_session(&self) -> Option<ui::Session> {
+        self.ensure_main_window();
+        self.ready_session().await
+    }
+
+    /// Whether the application runs only for MCP clients, without a window.
+    pub(crate) fn is_mcp_only(&self) -> bool {
+        self.imp().mcp_only.get()
+    }
+
+    /// Keeps running without a window for the connected MCP clients, and
+    /// quits after the last one leaves.
+    pub(crate) fn keep_for_mcp(&self) {
+        self.enter_background();
+        self.imp().mcp_only.set(true);
+    }
+
+    /// Quits the application that ran only for MCP clients.
+    pub(crate) fn quit_mcp_only(&self) {
+        crate::mcp::shutdown();
+        self.main_window()
+            .client_manager_view()
+            .client_manager()
+            .close_all();
+        self.quit();
+    }
+
     /// The view of the active session, waiting for it while the application
     /// starts. None when nobody is logged in.
     async fn ready_session(&self) -> Option<ui::Session> {
@@ -162,6 +210,7 @@ impl Application {
     /// running in the background.
     pub(crate) fn present_main_window(&self) {
         self.leave_background();
+        self.imp().mcp_only.set(false);
         log::debug!("Presenting main window");
 
         let window = self.main_window();
@@ -200,6 +249,7 @@ impl Application {
                 if let Err(err) = app.main_window().save_window_size() {
                     log::warn!("Failed to save window state, {}", err);
                 }
+                crate::mcp::shutdown();
                 // Let TDLib save its state and stop before the process exits
                 app.main_window()
                     .client_manager_view()
@@ -220,6 +270,21 @@ impl Application {
             }
         ));
         self.add_action(&action_about);
+
+        // Ghost mode, the toggle of the `ghost-mode` setting: viewed messages
+        // are not reported to TDLib and stay unread.
+        self.add_action(&gio::Settings::new(config::APP_ID).create_action("ghost-mode"));
+
+        // Shortcuts: the dialog shows the keys of `hotkeys.toml`.
+        let action_shortcuts = gio::SimpleAction::new("shortcuts", None);
+        action_shortcuts.connect_activate(clone!(
+            #[weak(rename_to = app)]
+            self,
+            move |_, _| {
+                crate::hotkeys::shortcuts_dialog().present(Some(&app.main_window()));
+            }
+        ));
+        self.add_action(&action_shortcuts);
 
         // Select chat
         let action_select_chat =
@@ -281,9 +346,24 @@ impl Application {
         self.add_action(&action_new_login_test_server);
     }
 
-    // Sets up keyboard shortcuts
+    /// Sets up the keyboard shortcuts of `hotkeys.toml`; a file changed with
+    /// mistakes is reported in the main window.
     fn setup_accels(&self) {
-        self.set_accels_for_action("app.quit", &["<primary>q"]);
+        crate::hotkeys::init(
+            self,
+            clone!(
+                #[weak(rename_to = app)]
+                self,
+                move |message| {
+                    if let Some(window) = app.imp().window.get().and_then(|w| w.upgrade()) {
+                        let toast = adw::Toast::new(&message);
+                        toast.set_use_markup(false);
+                        toast.set_timeout(10);
+                        window.add_toast(toast);
+                    }
+                }
+            ),
+        );
     }
 
     fn load_color_scheme(&self) {

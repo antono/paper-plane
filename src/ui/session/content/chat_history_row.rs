@@ -22,6 +22,9 @@ mod imp {
         /// The selection this row follows while it is mapped.
         pub(super) selection_handler:
             RefCell<Option<(ui::MessageSelection, glib::SignalHandlerId)>>,
+        /// The "New Messages" bar above the oldest new message: its label
+        /// between two zigzag lines.
+        pub(super) new_messages_bar: gtk::Box,
     }
 
     #[glib::object_subclass]
@@ -29,9 +32,38 @@ mod imp {
         const NAME: &'static str = "PaplChatHistoryRow";
         type Type = super::ChatHistoryRow;
         type ParentType = adw::Bin;
+
+        fn class_init(klass: &mut Self::Class) {
+            // The bar above the message or event row.
+            klass.set_layout_manager_type::<gtk::BoxLayout>();
+        }
     }
 
     impl ObjectImpl for ChatHistoryRow {
+        fn constructed(&self) {
+            self.parent_constructed();
+            let obj = self.obj();
+
+            if let Some(layout) = obj.layout_manager().and_downcast::<gtk::BoxLayout>() {
+                layout.set_orientation(gtk::Orientation::Vertical);
+            }
+
+            let bar = &self.new_messages_bar;
+            bar.set_spacing(8);
+            bar.add_css_class("new-messages-bar");
+            bar.append(&super::zigzag_line(true));
+            bar.append(&gtk::Label::new(Some(&gettext("New Messages"))));
+            bar.append(&super::zigzag_line(false));
+            bar.set_visible(false);
+            // The first child: the message or event row of the bin comes
+            // after it.
+            bar.insert_after(&*obj, None::<&gtk::Widget>);
+        }
+
+        fn dispose(&self) {
+            self.new_messages_bar.unparent();
+        }
+
         fn properties() -> &'static [glib::ParamSpec] {
             static PROPERTIES: OnceLock<Vec<glib::ParamSpec>> = OnceLock::new();
             PROPERTIES.get_or_init(|| {
@@ -77,6 +109,7 @@ mod imp {
             }
             obj.sync_selection();
             obj.sync_highlight();
+            obj.sync_new_messages_bar();
         }
 
         fn unmap(&self) {
@@ -187,6 +220,7 @@ impl ChatHistoryRow {
         self.imp().item.replace(item);
         self.sync_selection();
         self.sync_highlight();
+        self.sync_new_messages_bar();
         self.notify("item");
     }
 
@@ -210,6 +244,23 @@ impl ChatHistoryRow {
     /// Tints the row if it shows the message that was jumped to. Like the
     /// selection, the state is computed from the item, as the row is
     /// recycled.
+    /// Shows the "New Messages" bar above the oldest new message of the
+    /// chat history. Like the highlight, it is computed from the item, as
+    /// the list view recycles the row.
+    pub(crate) fn sync_new_messages_bar(&self) {
+        let first_new = self
+            .chat_history()
+            .map(|history| history.first_new_message_id())
+            .unwrap_or_default();
+        let shown = first_new != 0
+            && self.item().is_some_and(|item| {
+                item.downcast_ref::<model::ChatHistoryItem>()
+                    .and_then(model::ChatHistoryItem::message)
+                    .is_some_and(|message| message.id() == first_new)
+            });
+        self.imp().new_messages_bar.set_visible(shown);
+    }
+
     pub(crate) fn sync_highlight(&self) {
         if !self.is_mapped() {
             return;
@@ -274,6 +325,67 @@ impl ChatHistoryRow {
             child
         }
     }
+}
+
+/// The length of one tooth of the zigzag of the "New Messages" bar.
+const ZIGZAG_LENGTH: f64 = 10.0;
+/// How far the zigzag of the "New Messages" bar goes from its middle line.
+const ZIGZAG_AMPLITUDE: f64 = 2.5;
+const ZIGZAG_LINE_WIDTH: f64 = 1.5;
+
+/// A zigzag line of the "New Messages" bar, in the color of its style. The
+/// teeth start at the label, so the lines of both sides mirror each other:
+/// `before_label` is the line that ends at the label.
+fn zigzag_line(before_label: bool) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder()
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .content_height((2.0 * (ZIGZAG_AMPLITUDE + ZIGZAG_LINE_WIDTH)).ceil() as i32)
+        // Its color, see style.css: a drawing area has no CSS name.
+        .css_classes(["zigzag"])
+        .build();
+    area.set_draw_func(move |area, cr, width, height| {
+        let width = f64::from(width);
+        let middle = f64::from(height) / 2.0;
+        let color = area.color();
+
+        cr.set_line_width(ZIGZAG_LINE_WIDTH);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        cr.set_source_rgba(
+            color.red().into(),
+            color.green().into(),
+            color.blue().into(),
+            color.alpha().into(),
+        );
+
+        // The corners of the zigzag, by their distance from the label: up
+        // and down in turn. The widget clips the last tooth at its far end.
+        let half = ZIGZAG_LENGTH / 2.0;
+        let corners = (width / half).ceil() as u32;
+        for corner in 0..=corners {
+            let distance = f64::from(corner) * half;
+            let x = if before_label {
+                width - distance
+            } else {
+                distance
+            };
+            let y = if corner % 2 == 0 {
+                middle + ZIGZAG_AMPLITUDE
+            } else {
+                middle - ZIGZAG_AMPLITUDE
+            };
+            if corner == 0 {
+                cr.move_to(x, y);
+            } else {
+                cr.line_to(x, y);
+            }
+        }
+        if let Err(e) = cr.stroke() {
+            log::warn!("Failed to draw the zigzag line of new messages: {e}");
+        }
+    });
+    area
 }
 
 /// The ids of the messages a row shows, which are viewed while it is mapped.

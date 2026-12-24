@@ -170,6 +170,14 @@ impl Application {
         );
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
+            "auto-hotkey",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(keys) => app.auto_hotkey(&keys),
+                None => log::warn!("auto-hotkey: missing keys"),
+            },
+        );
+        self.add_auto_action(
             "auto-composer-text",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()) {
@@ -238,6 +246,14 @@ impl Application {
             },
         );
         self.add_auto_action(
+            "auto-avatar-click",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_avatar_click(id),
+                None => log::warn!("auto-avatar-click: missing message id"),
+            },
+        );
+        self.add_auto_action(
             "auto-edit-history",
             Some(glib::VariantTy::INT64),
             |app, p| match p.and_then(|p| p.get::<i64>()) {
@@ -302,6 +318,28 @@ impl Application {
                 None => log::warn!("auto-info-activate: missing parameters"),
             },
         );
+        self.add_auto_action(
+            "auto-member-action",
+            Some(glib::VariantTy::new("(xs)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, String)>()) {
+                Some((id, action)) => match app.info_dialog() {
+                    Some(dialog) if dialog.automation_member_action(id, &action) => {}
+                    _ => log::warn!("auto-member-action: no {action} for member {id}"),
+                },
+                None => log::warn!("auto-member-action: missing parameters"),
+            },
+        );
+        self.add_auto_action(
+            "auto-manage",
+            Some(glib::VariantTy::new("(ss)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(String, String)>()) {
+                Some((what, arg)) => match app.info_dialog() {
+                    Some(dialog) if dialog.automation_manage(&what, &arg) => {}
+                    _ => log::warn!("auto-manage: cannot {what}"),
+                },
+                None => log::warn!("auto-manage: missing parameters"),
+            },
+        );
         self.add_auto_action("auto-copy-selected", None, |app, _| {
             app.auto_copy_selected()
         });
@@ -319,6 +357,14 @@ impl Application {
             |app, p| match p.and_then(|p| p.get::<i64>()) {
                 Some(chat_id) => app.auto_forward_selected(chat_id),
                 None => log::warn!("auto-forward-selected: missing chat id"),
+            },
+        );
+        self.add_auto_action(
+            "auto-keep-history",
+            Some(glib::VariantTy::BOOLEAN),
+            |app, p| match p.and_then(|p| p.get::<bool>()) {
+                Some(keep) => app.auto_keep_history(keep),
+                None => log::warn!("auto-keep-history: missing flag"),
             },
         );
         self.add_auto_action("auto-delete-options", None, |app, _| {
@@ -353,6 +399,28 @@ impl Application {
                 app.auto_search(&query);
             }
         });
+        self.add_auto_action("auto-show-contacts", None, |app, _| {
+            app.auto_show_contacts()
+        });
+        self.add_auto_action(
+            "auto-contacts-activate",
+            Some(glib::VariantTy::STRING),
+            |app, p| {
+                if let Some(name) = p.and_then(|p| p.get::<String>()) {
+                    app.auto_contacts_activate(&name);
+                }
+            },
+        );
+        self.add_auto_action("auto-begin-search", None, |app, _| app.auto_begin_search());
+        self.add_auto_action(
+            "auto-search-activate",
+            Some(glib::VariantTy::STRING),
+            |app, p| {
+                if let Some(name) = p.and_then(|p| p.get::<String>()) {
+                    app.auto_search_activate(&name);
+                }
+            },
+        );
         self.add_auto_action(
             "auto-send-file",
             Some(glib::VariantTy::new("(sb)").unwrap()),
@@ -395,6 +463,88 @@ impl Application {
         self.add_action(&action);
     }
 
+    /// Presses `keys` (a GTK accelerator) as far as the hotkeys go: the
+    /// accelerators of the application, then the controllers of `hotkeys` on
+    /// the way from the window to the focused widget, those that capture the
+    /// keys first, as GTK runs them. Without a display server to type into,
+    /// this runs the keys of `hotkeys.toml` through the same controllers and
+    /// handlers as the keyboard.
+    fn auto_hotkey(&self, keys: &str) {
+        let Some((key, modifiers)) = crate::hotkeys::parse_accel(keys) else {
+            log::warn!("auto-hotkey: `{keys}` is not a key");
+            return;
+        };
+        let Some(window) = self.auto_window() else {
+            log::warn!("auto-hotkey: no window");
+            return;
+        };
+
+        let name = gtk::accelerator_name(key, modifiers);
+        for action in self.actions_for_accel(&name) {
+            let handled = match action.strip_prefix("app.") {
+                Some(action) => {
+                    self.activate_action(action, None);
+                    true
+                }
+                None => WidgetExt::activate_action(&window, &action, None).is_ok(),
+            };
+            if handled {
+                log::info!("auto-hotkey {keys}: {action}");
+                return;
+            }
+        }
+
+        // The focused widget and its ancestors, up to the window.
+        let mut chain = Vec::new();
+        let mut widget = gtk::prelude::RootExt::focus(&window);
+        while let Some(w) = widget {
+            widget = w.parent();
+            chain.push(w);
+        }
+        let capture = chain
+            .iter()
+            .rev()
+            .map(|w| (w, gtk::PropagationPhase::Capture));
+        let bubble = chain.iter().map(|w| (w, gtk::PropagationPhase::Bubble));
+        for (widget, phase) in capture.chain(bubble) {
+            let controllers = widget.observe_controllers();
+            for i in 0..controllers.n_items() {
+                let Some(controller) = controllers
+                    .item(i)
+                    .and_downcast::<gtk::ShortcutController>()
+                else {
+                    continue;
+                };
+                let is_hotkeys = controller.name().is_some_and(|n| n.starts_with("hotkeys-"));
+                if !is_hotkeys || controller.propagation_phase() != phase {
+                    continue;
+                }
+                for j in 0..controller.n_items() {
+                    let Some(shortcut) = controller.item(j).and_downcast::<gtk::Shortcut>() else {
+                        continue;
+                    };
+                    let matches = shortcut
+                        .trigger()
+                        .and_downcast::<gtk::KeyvalTrigger>()
+                        .is_some_and(|t| t.keyval() == key && t.modifiers() == modifiers);
+                    let handled = matches
+                        && shortcut.action().is_some_and(|action| {
+                            action.activate(gtk::ShortcutActionFlags::empty(), widget, None)
+                        });
+                    if handled {
+                        log::info!(
+                            "auto-hotkey {keys}: {} of {}",
+                            controller.name().unwrap_or_default(),
+                            widget.type_().name()
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+        log::info!("auto-hotkey {keys}: not handled");
+    }
+
     /// The main window, also while it is hidden (running in the background).
     /// Resizes the window, e.g. to the size of a phone to check the
     /// adaptive layouts.
@@ -409,16 +559,20 @@ impl Application {
     /// Activates the `index`th item of a tab (`media`, `files`, `links`,
     /// `voice`, `music`) of the open chat info dialog, as a click does.
     fn auto_info_activate(&self, page: &str, index: i32) {
-        let Some(dialog) = self
-            .auto_window()
-            .and_then(|w| descendant::<ui::ChatInfoWindow>(w.upcast_ref()))
-        else {
+        let Some(dialog) = self.info_dialog() else {
             log::warn!("auto-info-activate: no chat info dialog");
             return;
         };
         if !dialog.activate_shared_item(page, index) {
             log::warn!("auto-info-activate: no item {index} in {page}");
         }
+    }
+
+    /// The chat info dialog on top, e.g. that of a member over that of
+    /// their group.
+    fn info_dialog(&self) -> Option<ui::ChatInfoWindow> {
+        self.auto_window()
+            .and_then(|w| descendants::<ui::ChatInfoWindow>(w.upcast_ref()).pop())
     }
 
     fn auto_window(&self) -> Option<ui::Window> {
@@ -461,6 +615,34 @@ impl Application {
     /// Opens the menu of a shown message of the open chat, as a tap does, and
     /// renders it to `<output_dir>/message-menu.png` once its reactions are
     /// in.
+    /// Clicks the avatar of the sender of the shown message `id`, as the
+    /// release of a click or a tap on it does.
+    fn auto_avatar_click(&self, id: i64) {
+        let Some(history) = self.chat_history() else {
+            log::warn!("auto-avatar-click: no chat history");
+            return;
+        };
+        let avatar = descendants::<ui::MessageRow>(history.upcast_ref())
+            .into_iter()
+            .find(|row| {
+                row.message()
+                    .downcast_ref::<model::Message>()
+                    .is_some_and(|message| message.id() == id)
+            })
+            .and_then(|row| descendant::<ui::Avatar>(row.upcast_ref()));
+        let Some(click) = avatar.and_then(|avatar| {
+            avatar
+                .observe_controllers()
+                .iter::<glib::Object>()
+                .flatten()
+                .find_map(|c| c.downcast::<gtk::GestureClick>().ok())
+        }) else {
+            log::warn!("auto-avatar-click: message {id} shows no avatar");
+            return;
+        };
+        click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    }
+
     fn auto_message_menu(&self, id: i64) {
         let Some(history) = self.chat_history() else {
             log::warn!("auto-message-menu: no chat history");
@@ -586,7 +768,20 @@ impl Application {
             .map(|state| state.type_().name().to_owned())
             .unwrap_or_else(|| "none".to_owned());
         out.push_str(&format!("client-state\t{state}\n"));
+        let ghost_mode = self
+            .action_state("ghost-mode")
+            .and_then(|state| state.get::<bool>())
+            .unwrap_or_default();
+        out.push_str(&format!("ghost-mode\t{ghost_mode}\n"));
         if let Some(window) = self.auto_window() {
+            // The focused widget: its type and those of its parents.
+            let focus =
+                std::iter::successors(gtk::prelude::RootExt::focus(&window), |w| w.parent())
+                    .take(3)
+                    .map(|w| w.type_().name().to_owned())
+                    .collect::<Vec<_>>()
+                    .join("<");
+            out.push_str(&format!("focus\t{focus}\n"));
             out.push_str(&format!(
                 "window\t{}\t{}\t{}x{}\n",
                 window.is_mapped(),
@@ -594,6 +789,30 @@ impl Application {
                 window.width(),
                 window.height()
             ));
+        }
+
+        // Whether the sidebar and the content are side by side, and, when
+        // they are not (on a phone), whether the content is the one shown.
+        if let Some(split_view) = self
+            .auto_window()
+            .and_then(|w| descendant::<adw::NavigationSplitView>(w.upcast_ref()))
+        {
+            out.push_str(&format!(
+                "split\t{}\t{}\n",
+                split_view.is_collapsed(),
+                split_view.shows_content()
+            ));
+        }
+        if let Some(sidebar) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Sidebar>(w.upcast_ref()))
+        {
+            if let Some(tag) = sidebar.visible_page_tag() {
+                out.push_str(&format!("sidebar-page\t{tag}\n"));
+            }
+            if let Some(chat) = sidebar.selected_chat() {
+                out.push_str(&format!("selected-chat\t{}\n", chat.id()));
+            }
         }
 
         let history = self
@@ -631,12 +850,31 @@ impl Application {
             if let Some(entry) = self.auto_composer() {
                 out.push_str(&format!("composer\t{}\n", entry.auto_state()));
             }
+            if let Some(entry) = self.auto_composer() {
+                out.push_str(&format!(
+                    "composer-text\t{}\n",
+                    entry.text().replace('\n', "\\n")
+                ));
+            }
+            if let Some(bar) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+            {
+                out.push_str(&format!("action-bar\t{}\n", bar.auto_state()));
+            }
             if let Some(notice) = self
                 .auto_window()
                 .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
                 .and_then(|bar| bar.auto_delete_notice())
             {
                 out.push_str(&format!("auto-delete-notice\t{notice}\n"));
+            }
+            if let Some(keeps) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+                .and_then(|bar| bar.keeps_history_switch())
+            {
+                out.push_str(&format!("keep-history-switch\t{keeps}\n"));
             }
             if let Some(model) = chat.history() {
                 out.push_str(&format!(
@@ -814,6 +1052,11 @@ impl Application {
                 out.push_str(&format!("reply\t{reply}\n"));
             }
         }
+        if let Some(window) = self.auto_contacts_window() {
+            for name in window.contact_names() {
+                out.push_str(&format!("contact\t{name}\n"));
+            }
+        }
         if let Some(search) = self
             .auto_window()
             .and_then(|w| descendant::<ui::SidebarSearch>(w.upcast_ref()))
@@ -833,6 +1076,12 @@ impl Application {
                     out.push_str(&format!("toast\t{}\n", texts.join("\t")));
                 }
             });
+        }
+        if let Some(dialog) = self.info_dialog() {
+            if let Some(chat) = dialog.chat() {
+                out.push_str(&format!("profile\t{}\n", chat.id()));
+            }
+            out.push_str(&dialog.automation_state());
         }
         if let Some(dialog) = self.new_chat_dialog() {
             out.push_str(&format!(
@@ -909,6 +1158,19 @@ impl Application {
         utils::spawn(async move { history.forward_selected_to(&chat).await });
     }
 
+    /// Turns the "Keep history" switch of the open chat on or off, as a click
+    /// would.
+    fn auto_keep_history(&self, keep: bool) {
+        let Some(bar) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+        else {
+            log::warn!("auto-keep-history: no chat action bar");
+            return;
+        };
+        bar.set_keeps_history_switch(keep);
+    }
+
     /// Writes what the delete dialog would offer for the selection to
     /// `delete-options.txt`.
     fn auto_delete_options(&self) {
@@ -968,6 +1230,54 @@ impl Application {
         }
     }
 
+    /// Opens the contacts window, as the Contacts item of the main menu does.
+    fn auto_show_contacts(&self) {
+        match self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+        {
+            Some(session) => {
+                if let Err(e) = session.activate_action("session.show-contacts", None) {
+                    log::warn!("auto-show-contacts: {e}");
+                }
+            }
+            None => log::warn!("auto-show-contacts: no session"),
+        }
+    }
+
+    /// The open contacts window, which is not one of the windows of the
+    /// application.
+    fn auto_contacts_window(&self) -> Option<ui::ContactsWindow> {
+        let toplevels = gtk::Window::toplevels();
+        (0..toplevels.n_items())
+            .filter_map(|i| toplevels.item(i).and_downcast::<ui::ContactsWindow>())
+            .find(|w| w.is_visible())
+    }
+
+    /// Activates the contact listed as `name` in the contacts window, as a
+    /// click or a tap on its row does.
+    fn auto_contacts_activate(&self, name: &str) {
+        match self.auto_contacts_window() {
+            Some(window) => {
+                if !window.activate_contact(name) {
+                    log::warn!("auto-contacts-activate: no contact {name}");
+                }
+            }
+            None => log::warn!("auto-contacts-activate: no contacts window"),
+        }
+    }
+
+    /// Opens the search of the sidebar, as the search button does.
+    fn auto_begin_search(&self) {
+        match self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+        {
+            Some(session) => session.begin_chats_search(),
+            None => log::warn!("auto-begin-search: no session"),
+        }
+    }
+
     /// Searches for `query` in the sidebar; the results are in state.txt.
     fn auto_search(&self, query: &str) {
         match self
@@ -979,6 +1289,22 @@ impl Application {
         }
     }
 
+    /// Activates the search result listed as `name`, as a click or a tap on
+    /// its row does.
+    fn auto_search_activate(&self, name: &str) {
+        match self
+            .auto_window()
+            .and_then(|w| descendant::<ui::SidebarSearch>(w.upcast_ref()))
+        {
+            Some(search) => {
+                if !search.activate_result(name) {
+                    log::warn!("auto-search-activate: no result {name}");
+                }
+            }
+            None => log::warn!("auto-search-activate: no search"),
+        }
+    }
+
     /// Sends the file at `path` to the open chat as a photo, or as a file,
     /// through the window that the attach button opens.
     fn auto_send_file(&self, path: String, as_file: bool) {
@@ -986,7 +1312,7 @@ impl Application {
             log::warn!("auto-send-file: no open chat");
             return;
         };
-        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, path, 0);
+        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, vec![path], 0);
         utils::spawn(async move { send_window.send(as_file).await });
     }
 

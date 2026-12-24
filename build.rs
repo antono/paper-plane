@@ -9,7 +9,7 @@ const TDLIB_RS_TDLIB_VERSION: &str = "1.8.71";
 
 /// The TDLib versions whose schemas change the fields of the TDLib objects
 /// that the code builds field by field: `cfg(tdlib_1_8_69)` and so on.
-const CFG_VERSIONS: [&str; 2] = ["1.8.69", "1.8.71"];
+const CFG_VERSIONS: [&str; 3] = ["1.8.65", "1.8.69", "1.8.71"];
 
 fn main() {
     tdlib::build::build(None);

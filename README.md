@@ -107,6 +107,40 @@ nix build .#packages.aarch64-linux.paper-plane-quick
 ```
 `nix develop` opens a shell with everything the Meson build needs.
 
+## Keyboard Shortcuts
+
+The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning), the open chat (replying to older or newer messages with Ctrl+Up/Down, editing the last message with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
+
+To change them, write `~/.config/paper-plane/hotkeys.toml` (`paper-plane-devel` for the development build; in the Flatpak, `~/.var/app/app.drey.PaperPlane/config/paper-plane/hotkeys.toml`). Each entry replaces the keys of one action, in the syntax of GTK accelerators; an empty list leaves the action without a key, and the actions that are not listed keep their defaults:
+```toml
+"chat-action-bar.select-file" = ["<Control>o", "<Control><Shift>a"]
+"sidebar.next-chat" = ["<Alt>j", "<Control>Tab"]
+"session.show-contacts" = []
+"message-row.reply" = "<Shift>r"
+"app.ghost-mode" = "<Control><Alt>g"   # no key by default
+```
+The file is read again as soon as it is saved; a wrong entry is shown in a notification and keeps its default keys. The names of the actions are in [src/hotkeys.rs](src/hotkeys.rs).
+
+## MCP Server (AI Assistants)
+
+Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** (find chats, groups, supergroups and channels, read and search messages, also those of one person) or to **Read and Write** (also send and reply, edit and delete your own messages, and press the buttons of bots).
+
+Then add a client with the + button of MCP Clients: Paper Plane shows its configuration once, with a token of its own, for example:
+```json
+{
+  "mcpServers": {
+    "paper-plane": {
+      "command": "paper-plane",
+      "args": ["--mcp"],
+      "env": { "PAPER_PLANE_MCP_TOKEN": "ppmcp_…" }
+    }
+  }
+}
+```
+`paper-plane --mcp` connects the client to the running Paper Plane, with its window open or in the background, or starts Paper Plane without a window; started that way, it quits a minute after the last client leaves unless its window was opened.
+
+Security: the server listens only on a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600, in a directory of mode 0700), never on a network port. It accepts connections of the same user only, and only with the token of a client added in the preferences; the tokens are stored as SHA-256 hashes, and removing a client disconnects it. Secret chats are never available, and the content of messages that a chat protects from copying is withheld. With writing allowed, a client acts without asking, and messages of other people may try to trick an assistant into acting: allow writing only to clients you trust.
+
 ## Telegram API Credentials
 
 Telegram requires custom clients to set some credentials for using their API. Paper Plane doesn't provide official API credentials, so the packagers are expected to set their own credentials for distributing the app, obtainable at https://my.telegram.org/. However, Paper Plane includes the Telegram's test credentials by default, which are very limited, but usable (especially for development). However, it's known that Telegram sometimes decides to ban accounts that use such credentials (especially newer accounts). For that reason, it's suggested to use your own API credentials, which can be set by using meson options (see the `Build Instructions` section below).

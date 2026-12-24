@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "paper-plane"
-version = "0.1.1"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1968,6 +1968,7 @@ dependencies = [
  "tdlib-rs",
  "temp-dir 0.2.0",
  "thiserror",
+ "toml",
  "webkit6",
 ]
 

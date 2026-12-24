@@ -163,8 +163,9 @@ impl ClientStateSession {
     ///
     /// It is kept in the database directory of the session, so that it is
     /// removed with it when the user logs out. It follows the
-    /// `keep-deleted-messages` setting; without the settings schema (unit
-    /// tests) it is disabled and only lives in memory.
+    /// `keep-deleted-messages` setting. In unit tests it only lives in memory
+    /// and starts disabled whatever the setting says, so that a test of the
+    /// archive turns it on itself.
     pub(crate) fn message_archive(&self) -> model::MessageArchive {
         let imp = self.imp();
         imp.message_archive
@@ -183,7 +184,7 @@ impl ClientStateSession {
                 };
 
                 if let Some(settings) = settings {
-                    archive.set_enabled(settings.boolean("keep-deleted-messages"));
+                    archive.set_enabled(!cfg!(test) && settings.boolean("keep-deleted-messages"));
                     archive.prune(settings.uint("message-archive-retention-days"));
                     settings.connect_changed(
                         Some("keep-deleted-messages"),
@@ -197,6 +198,20 @@ impl ClientStateSession {
                     );
                     let _ = imp.archive_settings.set(settings);
                 }
+
+                glib::spawn_future_local(clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    #[strong]
+                    archive,
+                    async move {
+                        for id in archive.load_kept_chats().await {
+                            if let Some(chat) = obj.try_chat(id) {
+                                chat.notify_keeps_history();
+                            }
+                        }
+                    }
+                ));
 
                 archive
             })

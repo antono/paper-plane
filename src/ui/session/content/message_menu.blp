@@ -27,6 +27,18 @@ menu model {
     }
 
     item {
+      label: _("_Save As…");
+      action: "message-row.save";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("_Forward");
+      action: "message-row.forward";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("_Select");
       action: "message-row.select";
       hidden-when: "action-disabled";

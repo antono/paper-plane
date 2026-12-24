@@ -175,50 +175,19 @@ impl Row {
 
     pub(crate) fn toggle_chat_is_archived(&self) {
         if let Some(item) = self.item() {
-            let chat = item.chat_();
-            utils::spawn(clone!(
-                #[weak(rename_to = obj)]
-                self,
-                async move {
-                    if let Err(e) = tdlib::functions::add_chat_to_list(
-                        chat.id(),
-                        match item.chat_list_type().0 {
-                            tdlib::enums::ChatList::Main => tdlib::enums::ChatList::Archive,
-                            tdlib::enums::ChatList::Archive => tdlib::enums::ChatList::Main,
-                            _ => return,
-                        },
-                        chat.session_().client_().id(),
-                    )
-                    .await
-                    {
-                        utils::show_toast(&obj, e.message);
-                    }
-                }
-            ));
+            toggle_archived(self, &item);
         }
     }
 
     fn toggle_chat_is_pinned(&self) {
         if let Some(item) = self.item() {
-            utils::spawn(async move {
-                if let Err(e) = item.toggle_is_pinned().await {
-                    log::warn!("Error on toggling chat's pinned state: {e:?}");
-                }
-            });
+            toggle_pinned(&item);
         }
     }
 
     fn toggle_chat_marked_as_unread(&self) {
-        if let Some(chat) = self.item().map(|i| i.chat_()) {
-            utils::spawn(async move {
-                if let Err(e) = if chat.unread_count() > 0 || chat.is_marked_as_unread() {
-                    chat.mark_as_read().await
-                } else {
-                    chat.mark_as_unread().await
-                } {
-                    log::warn!("Error on toggling chat's unread state: {e:?}");
-                }
-            });
+        if let Some(item) = self.item() {
+            toggle_read(&item.chat_());
         }
     }
 
@@ -777,6 +746,53 @@ fn timestamp_text(date: i64) -> glib::GString {
         datetime.format("%x")
     }
     .unwrap()
+}
+
+/// Moves the chat of `item` between the main list and the archive; a failure
+/// is shown as a toast over `widget`.
+pub(super) fn toggle_archived(widget: &impl IsA<gtk::Widget>, item: &model::ChatListItem) {
+    let chat = item.chat_();
+    let target = match item.chat_list_type().0 {
+        tdlib::enums::ChatList::Main => tdlib::enums::ChatList::Archive,
+        tdlib::enums::ChatList::Archive => tdlib::enums::ChatList::Main,
+        _ => return,
+    };
+    let widget = widget.upcast_ref::<gtk::Widget>().downgrade();
+    utils::spawn(async move {
+        if let Err(e) =
+            tdlib::functions::add_chat_to_list(chat.id(), target, chat.session_().client_().id())
+                .await
+        {
+            if let Some(widget) = widget.upgrade() {
+                utils::show_toast(&widget, e.message);
+            }
+        }
+    });
+}
+
+/// Pins the chat of `item` in its list, or unpins it.
+pub(super) fn toggle_pinned(item: &model::ChatListItem) {
+    let item = item.clone();
+    utils::spawn(async move {
+        if let Err(e) = item.toggle_is_pinned().await {
+            log::warn!("Error on toggling chat's pinned state: {e:?}");
+        }
+    });
+}
+
+/// Marks `chat` as read if it has unread messages or is marked as unread,
+/// else as unread.
+pub(super) fn toggle_read(chat: &model::Chat) {
+    let chat = chat.clone();
+    utils::spawn(async move {
+        if let Err(e) = if chat.unread_count() > 0 || chat.is_marked_as_unread() {
+            chat.mark_as_read().await
+        } else {
+            chat.mark_as_unread().await
+        } {
+            log::warn!("Error on toggling chat's unread state: {e:?}");
+        }
+    });
 }
 
 /// Checks of the secret chat style (#625) that need GTK, see `ui::tests`.

@@ -145,7 +145,7 @@ mod imp {
         }
 
         #[template_callback]
-        fn list_activate(&self, pos: u32) {
+        pub(super) fn list_activate(&self, pos: u32) {
             let obj = &*self.obj();
             self.selection.set_selected_position(pos);
 
@@ -163,6 +163,50 @@ glib::wrapper! {
 }
 
 impl ChatList {
+    /// The chats of the list, in its order.
+    fn chats(&self) -> Vec<model::Chat> {
+        let selection = &*self.imp().selection;
+        (0..selection.n_items())
+            .filter_map(|pos| selection.item(pos).and_downcast::<model::ChatListItem>())
+            .map(|item| item.chat_())
+            .collect()
+    }
+
+    /// The item of the selected chat in this list.
+    pub(crate) fn selected_item(&self) -> Option<model::ChatListItem> {
+        let chat = self.selected_chat()?;
+        let selection = &*self.imp().selection;
+        (0..selection.n_items())
+            .filter_map(|pos| selection.item(pos).and_downcast::<model::ChatListItem>())
+            .find(|item| item.chat_() == chat)
+    }
+
+    /// Opens the chat at `position`, as a click on its row, and scrolls to it.
+    pub(crate) fn open_position(&self, position: u32) -> bool {
+        let imp = self.imp();
+        if position >= imp.selection.n_items() {
+            return false;
+        }
+        imp.list_activate(position);
+        imp.list_view
+            .scroll_to(position, gtk::ListScrollFlags::NONE, None);
+        true
+    }
+
+    /// Opens the chat `delta` rows after the selected one (before it if
+    /// negative), or the next one with unread messages if `unread_only`.
+    /// Without a selected chat, the first or the last chat is next.
+    pub(crate) fn open_relative(&self, delta: i32, unread_only: bool) -> bool {
+        let chats = self.chats();
+        let selected = self.selected_chat();
+        match next_position(&chats, selected.as_ref(), delta, |chat| {
+            !unread_only || chat.unread_count() > 0 || chat.is_marked_as_unread()
+        }) {
+            Some(position) => self.open_position(position as u32),
+            None => false,
+        }
+    }
+
     /// Sets up the factory of the rows of the list view.
     ///
     /// Building a row from its template is the most expensive part of
@@ -219,6 +263,57 @@ impl ChatList {
         ));
 
         self.imp().list_view.set_factory(Some(&factory));
+    }
+}
+
+/// The position of the item after (or before, if `delta` is negative) the
+/// `selected` one that is `wanted`, `delta` wanted items away; without a
+/// selected item, the first or the last wanted one.
+fn next_position<T: PartialEq>(
+    items: &[T],
+    selected: Option<&T>,
+    delta: i32,
+    wanted: impl Fn(&T) -> bool,
+) -> Option<usize> {
+    let current = selected.and_then(|selected| items.iter().position(|item| item == selected));
+    let forward = delta >= 0;
+    let candidates: Box<dyn Iterator<Item = usize>> = match (current, forward) {
+        (Some(current), true) => Box::new(current + 1..items.len()),
+        (Some(current), false) => Box::new((0..current).rev()),
+        (None, true) => Box::new(0..items.len()),
+        (None, false) => Box::new((0..items.len()).rev()),
+    };
+    let steps = (delta.unsigned_abs() as usize).max(1);
+    let skip = if current.is_some() { steps - 1 } else { 0 };
+    candidates.filter(|&i| wanted(&items[i])).nth(skip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_position;
+
+    #[test]
+    fn next_position_moves_from_the_selected_item() {
+        let items = [10, 11, 12, 13];
+        let all = |_: &i32| true;
+        assert_eq!(next_position(&items, Some(&11), 1, all), Some(2));
+        assert_eq!(next_position(&items, Some(&11), -1, all), Some(0));
+        assert_eq!(next_position(&items, Some(&13), 1, all), None);
+        assert_eq!(next_position(&items, Some(&10), -1, all), None);
+        // Without a selected item: the first, or the last
+        assert_eq!(next_position(&items, None, 1, all), Some(0));
+        assert_eq!(next_position(&items, None, -1, all), Some(3));
+        assert_eq!(next_position(&items, Some(&99), 1, all), Some(0));
+    }
+
+    #[test]
+    fn next_position_skips_unwanted_items() {
+        let items = [10, 11, 12, 13, 14];
+        let odd = |n: &i32| n % 2 == 1;
+        assert_eq!(next_position(&items, Some(&10), 1, odd), Some(1));
+        assert_eq!(next_position(&items, Some(&11), 1, odd), Some(3));
+        assert_eq!(next_position(&items, Some(&14), -1, odd), Some(3));
+        assert_eq!(next_position(&items, Some(&13), 1, odd), None);
     }
 }
 

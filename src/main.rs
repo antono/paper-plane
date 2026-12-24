@@ -13,7 +13,9 @@ mod ui;
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod config;
 mod expressions;
+mod hotkeys;
 mod i18n;
+mod mcp;
 mod model;
 mod rich_message;
 mod strings;
@@ -36,6 +38,9 @@ use self::application::Application;
 
 pub(crate) static APPLICATION_OPTS: OnceLock<ApplicationOptions> = OnceLock::new();
 pub(crate) static TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// Whether the application was started without a window, for MCP clients.
+pub(crate) static HEADLESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(not(target_os = "android"))]
 fn main() -> glib::ExitCode {
@@ -61,6 +66,12 @@ pub extern "C" fn android_main(
 }
 
 fn run() -> glib::ExitCode {
+    // The bridge of MCP clients is a small program of its own: it never
+    // starts GTK nor TDLib (see `mcp::bridge`).
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
+        std::process::exit(mcp::run_bridge());
+    }
+
     // Prepare i18n before anything is translated, the descriptions of the
     // command line options included, and before any other thread runs.
     // SAFETY: no other thread runs yet, so nothing reads the environment or
@@ -73,7 +84,11 @@ fn run() -> glib::ExitCode {
     let app = setup_cli(Application::default());
 
     // Command line handling
-    app.connect_handle_local_options(|_, dict| {
+    app.connect_handle_local_options(|app, dict| {
+        if dict.contains("mcp") {
+            // `--mcp` given after another option.
+            std::process::exit(mcp::run_bridge());
+        }
         if dict.contains("version") {
             // Print version ...
             println!("paper-plane {}", config::VERSION);
@@ -87,16 +102,21 @@ fn run() -> glib::ExitCode {
 
             register_resources();
 
-            let log_level = match dict.lookup::<String>("log-level") {
+            let log_filter = match dict.lookup::<String>("log-level") {
                 Ok(Some(level)) => match log::Level::from_str(&level) {
-                    Ok(level) => level,
+                    Ok(level) => level.as_str().to_owned(),
                     Err(e) => {
                         eprintln!("Invalid log level '{level}': {e}");
                         return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
                     }
                 },
-                // Standard log levels if not specified by user
-                Ok(None) => log::Level::Warn,
+                // Without the option, a filter of the environment (as
+                // `warn,paper_plane::ui::session::content::chat_history=debug`
+                // of the end-to-end tests), else the standard level.
+                Ok(None) => std::env::var("RUST_LOG")
+                    .ok()
+                    .filter(|filter| !filter.is_empty())
+                    .unwrap_or_else(|| log::Level::Warn.as_str().to_owned()),
                 Err(e) => {
                     eprintln!("Could not read log-level option: {e}");
                     return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
@@ -105,7 +125,7 @@ fn run() -> glib::ExitCode {
 
             let mut application_opts = ApplicationOptions::default();
 
-            std::env::set_var("RUST_LOG", log_level.as_str());
+            std::env::set_var("RUST_LOG", &log_filter);
             pretty_env_logger::init();
 
             if dict.contains("test-dc") {
@@ -140,6 +160,22 @@ fn run() -> glib::ExitCode {
             };
 
             APPLICATION_OPTS.set(application_opts).unwrap();
+
+            if dict.contains("headless") {
+                // Registering runs the startup of the primary instance, so
+                // only once everything above is ready.
+                match app.register(gio::Cancellable::NONE) {
+                    // Paper Plane already runs: it serves the MCP clients.
+                    Ok(()) if app.is_remote() => {
+                        return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS)
+                    }
+                    Ok(()) => HEADLESS.store(true, std::sync::atomic::Ordering::Relaxed),
+                    Err(e) => {
+                        log::error!("Could not register the application: {e}");
+                        return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+                    }
+                }
+            }
 
             std::ops::ControlFlow::Continue(())
         }
@@ -235,6 +271,24 @@ fn setup_cli<A: IsA<gio::Application>>(app: A) -> A {
         glib::OptionFlags::NONE,
         glib::OptionArg::String,
         &gettext("Override the builtin client secret"),
+        None,
+    );
+
+    app.add_main_option(
+        "mcp",
+        b'\0'.into(),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        &gettext("Connect an MCP client on stdio to Paper Plane, starting it if needed"),
+        None,
+    );
+
+    app.add_main_option(
+        "headless",
+        b'\0'.into(),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        &gettext("Start without a window, for MCP clients"),
         None,
     );
 

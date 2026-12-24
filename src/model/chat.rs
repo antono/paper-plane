@@ -135,12 +135,21 @@ mod imp {
         pub(super) last_message: RefCell<Option<model::Message>>,
         #[property(get)]
         pub(super) unread_mention_count: Cell<i32>,
+        /// The unread messages of the chat. In a forum whose topics are
+        /// all loaded it is the sum of the unread messages of its topics,
+        /// see [`super::Chat::update_unread_count`].
         #[property(get)]
         pub(super) unread_count: Cell<i32>,
+        /// The unread count reported by TDLib.
+        pub(super) reported_unread_count: Cell<i32>,
         /// The time in seconds after which the new messages of the chat are
         /// deleted, or 0 if they aren't deleted automatically.
         #[property(get)]
         pub(super) message_auto_delete_time: Cell<i32>,
+        /// Whether the message archive keeps the history of the chat, its
+        /// auto-deleting messages included, even while it is disabled.
+        #[property(get = Self::keeps_history, type = bool)]
+        pub(super) keeps_history: std::marker::PhantomData<bool>,
         #[property(get)]
         pub(super) draft_message: RefCell<Option<model::BoxedDraftMessage>>,
         #[property(get)]
@@ -197,6 +206,12 @@ mod imp {
     }
 
     impl Chat {
+        fn keeps_history(&self) -> bool {
+            let obj = self.obj();
+            obj.session()
+                .is_some_and(|session| session.message_archive().keeps_history(obj.id()))
+        }
+
         pub(crate) fn actions(&self) -> model::ChatActionList {
             self.actions
                 .get_or_init(|| model::ChatActionList::from(&*self.obj()))
@@ -238,6 +253,7 @@ impl Chat {
         );
         imp.unread_mention_count.set(td_chat.unread_mention_count);
         imp.unread_count.set(td_chat.unread_count);
+        imp.reported_unread_count.set(td_chat.unread_count);
         imp.message_auto_delete_time
             .set(td_chat.message_auto_delete_time);
         imp.draft_message
@@ -254,6 +270,8 @@ impl Chat {
             ));
         imp.reply_markup_message_id
             .set(td_chat.reply_markup_message_id);
+
+        obj.load_unread_topics();
 
         obj
     }
@@ -300,7 +318,9 @@ impl Chat {
             }
             ChatReadInbox(update) => {
                 self.set_last_read_inbox_message_id(update.last_read_inbox_message_id);
-                self.set_unread_count(update.unread_count);
+                imp.reported_unread_count.set(update.unread_count);
+                self.update_unread_count();
+                self.load_unread_topics();
             }
             ChatReadOutbox(update) => {
                 self.set_last_read_outbox_message_id(update.last_read_outbox_message_id);
@@ -511,6 +531,33 @@ impl Chat {
         self.notify_unread_mention_count();
     }
 
+    /// Updates the unread count of the chat.
+    ///
+    /// A forum is read topic by topic, and TDLib doesn't follow these reads
+    /// in the unread count of the chat: it stays as the server last sent it,
+    /// also once every topic was read. So once all its topics are loaded,
+    /// the unread count of a forum is the sum of theirs.
+    pub(crate) fn update_unread_count(&self) {
+        let imp = self.imp();
+        let count = imp
+            .forum_topics
+            .get()
+            .and_then(model::ForumTopicList::total_unread_count)
+            .unwrap_or_else(|| imp.reported_unread_count.get());
+        self.set_unread_count(count);
+    }
+
+    /// Loads all the topics of a forum that TDLib reports unread messages
+    /// in, to count them in its topics instead (see
+    /// [`Self::update_unread_count`]).
+    fn load_unread_topics(&self) {
+        if self.imp().reported_unread_count.get() > 0 {
+            if let Some(topics) = self.forum_topics() {
+                topics.load_all();
+            }
+        }
+    }
+
     fn set_unread_count(&self, unread_count: i32) {
         if self.unread_count() == unread_count {
             return;
@@ -661,14 +708,66 @@ impl Chat {
         result
     }
 
-    /// The message archive of the session, if it is enabled and this chat
-    /// may be archived (secret chats are not).
+    /// The message archive of the session, if it is enabled for this chat
+    /// and this chat may be archived (secret chats are not).
     fn archive(&self) -> Option<model::MessageArchive> {
         if matches!(self.chat_type(), ChatType::Secret(_)) {
             return None;
         }
         let archive = self.session()?.message_archive();
-        archive.is_enabled().then_some(archive)
+        archive.is_enabled_for(self.id()).then_some(archive)
+    }
+
+    /// Keeps the history of the chat, its auto-deleting messages included,
+    /// even while the message archive is disabled; or stops keeping it.
+    ///
+    /// The messages already loaded are archived at once, so that they are
+    /// kept too when they are deleted.
+    pub(crate) fn set_keeps_history(&self, keeps_history: bool) {
+        if matches!(self.chat_type(), ChatType::Secret(_)) || self.keeps_history() == keeps_history
+        {
+            return;
+        }
+        let Some(session) = self.session() else {
+            return;
+        };
+        session
+            .message_archive()
+            .set_keeps_history(self.id(), keeps_history);
+        self.notify_keeps_history();
+
+        if !keeps_history || self.archive().is_none() {
+            return;
+        }
+        let ids: Vec<MessageId> = self
+            .imp()
+            .messages
+            .borrow()
+            .iter()
+            .filter(|(_, message)| message.upgrade().is_some_and(|m| !m.is_deleted()))
+            .map(|(id, _)| *id)
+            .collect();
+        let Ok(client_id) = self.client_id() else {
+            return;
+        };
+        if ids.is_empty() {
+            return;
+        }
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                match tdlib::functions::get_messages(obj.id(), ids, client_id).await {
+                    // Inserting a message archives it, as any message TDLib sends.
+                    Ok(tdlib::enums::Messages::Messages(data)) => {
+                        for message in data.messages.into_iter().flatten() {
+                            obj.insert_message(message);
+                        }
+                    }
+                    Err(e) => log::warn!("Could not archive the loaded messages: {e:?}"),
+                }
+            }
+        ));
     }
 
     /// Handles the deletion of messages by TDLib. Deleted messages that the
@@ -793,9 +892,13 @@ impl Chat {
         // the cache doesn't grow unboundedly.
         messages.retain(|_, message| message.upgrade().is_some());
 
-        let archive = self
-            .archive()
-            .filter(|_| model::message_archive_is_archivable(&td_message, false));
+        let archive = self.archive().filter(|archive| {
+            model::message_archive_is_archivable(
+                &td_message,
+                false,
+                archive.keeps_history(self.id()),
+            )
+        });
         if let Some(archive) = &archive {
             archive.save_message(td_message.clone());
         }
@@ -1354,6 +1457,41 @@ mod tests {
                 .unwrap();
             assert_eq!(*deleted.borrow(), [2, 1]);
             assert!(context.block_on(first.versions()).is_empty());
+        });
+    }
+
+    /// Auto-deleting messages are removed when they are deleted, unless the
+    /// user keeps the history of the chat, which works without the archive.
+    #[test]
+    fn kept_history_keeps_auto_deleted_messages() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            let _history = model::ChatHistoryModel::new(&chat);
+            let deleted = deleted_signals(&chat);
+            let auto_deleting = |id| tdlib::types::Message {
+                auto_delete_in: 86400.0,
+                ..message(ME, id, DAY, 0, text("137"))
+            };
+
+            new_message(&session, auto_deleting(1));
+            delete_messages(&session, ME, &[1]);
+            assert_eq!(*deleted.borrow(), [1]);
+
+            assert!(!chat.keeps_history());
+            chat.set_keeps_history(true);
+            assert!(chat.keeps_history());
+            assert!(!session.message_archive().is_enabled());
+
+            new_message(&session, auto_deleting(2));
+            delete_messages(&session, ME, &[2]);
+            assert_eq!(*deleted.borrow(), [1], "a kept message was removed");
+            assert!(chat.message(2).expect("the message stays").is_deleted());
+
+            // Other chats are not kept.
+            let other = add_chat(&session, 42);
+            assert!(!other.keeps_history());
+            assert!(!session.message_archive().is_enabled_for(42));
         });
     }
 

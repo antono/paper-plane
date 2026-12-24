@@ -65,6 +65,15 @@ chatfolderbar .navigation-tabbar row chatfolderrow {
   padding: 6px;
 }
 
+/* The folders in a column on the left of the chats. */
+chatfolderbar.vertical .navigation-tabbar {
+  margin: 3px 0;
+}
+
+chatfolderbar.vertical .navigation-tabbar row {
+  margin: 1px 4px;
+}
+
 .unread-count {
   background-color: @accent_bg_color;
   color: @accent_fg_color;
@@ -697,6 +706,24 @@ messagesticker {
   color: white;
   border-radius: 9999px;
   padding: 3px 6px;
+}
+
+/* The red zigzag line with a label above the oldest new message of a chat history */
+.new-messages-bar {
+  font-size: smaller;
+  font-weight: bold;
+  color: white;
+  margin: 6px 12px;
+}
+
+.new-messages-bar > .zigzag {
+  color: @red_3;
+}
+
+.new-messages-bar > label {
+  background-color: alpha(black, 0.2);
+  border-radius: 9999px;
+  padding: 3px 8px;
 }
 
 .sender-text-red {

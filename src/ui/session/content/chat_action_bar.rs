@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use anyhow::anyhow;
 use gettextrs::gettext;
 use glib::clone;
+use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
@@ -38,6 +39,24 @@ fn clipboard_image_extension(mime: &str) -> Option<&'static str> {
 /// not UTF-8.
 fn local_utf8_path(file: &gio::File) -> Option<String> {
     file.path()?.into_os_string().into_string().ok()
+}
+
+/// The paths of the files that can be sent: folders and files without a
+/// local UTF-8 path are left out.
+fn sendable_paths(files: &[gio::File]) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|file| {
+            let path = local_utf8_path(file).filter(|path| std::path::Path::new(path).is_file());
+            if path.is_none() {
+                log::warn!(
+                    "Cannot send {}: not a local file with a UTF-8 path",
+                    file.uri()
+                );
+            }
+            path
+        })
+        .collect()
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -199,7 +218,13 @@ mod imp {
         #[template_child]
         pub(super) action_bar_stack: TemplateChild<gtk::Stack>,
         #[template_child]
+        pub(super) auto_delete_box: TemplateChild<gtk::Box>,
+        #[template_child]
         pub(super) auto_delete_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) keep_history_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) keep_history_switch: TemplateChild<gtk::Switch>,
     }
 
     #[glib::object_subclass]
@@ -219,6 +244,23 @@ mod imp {
                     widget.cancel_action();
                 },
             );
+            klass.install_action("chat-action-bar.show-emoji", None, |widget, _, _| {
+                let button = widget.imp().message_entry.emoji_button();
+                widget.show_emoji_chooser(&button);
+            });
+            for (name, before, after) in [
+                ("chat-action-bar.bold", "**", "**"),
+                ("chat-action-bar.italic", "__", "__"),
+                ("chat-action-bar.strikethrough", "~~", "~~"),
+                ("chat-action-bar.monospace", "`", "`"),
+            ] {
+                klass.install_action(name, None, move |widget, _, _| {
+                    widget.imp().message_entry.wrap_selection(before, after);
+                });
+            }
+            klass.install_action("chat-action-bar.link", None, |widget, _, _| {
+                widget.imp().message_entry.insert_link();
+            });
             klass.install_action_async(
                 "chat-action-bar.select-file",
                 None,
@@ -413,6 +455,16 @@ mod imp {
                 move |_| obj.open_bot_menu()
             ));
 
+            self.keep_history_switch.connect_active_notify(clone!(
+                #[weak]
+                obj,
+                move |switch| {
+                    if let Some(chat) = obj.chat() {
+                        chat.set_keeps_history(switch.is_active());
+                    }
+                }
+            ));
+
             obj.create_signal_groups();
         }
 
@@ -422,7 +474,7 @@ mod imp {
                     bot.disconnect(handler);
                 }
             }
-            self.auto_delete_label.unparent();
+            self.auto_delete_box.unparent();
             self.top_bar_revealer.unparent();
             self.reply_keyboard_revealer.unparent();
             self.command_suggestions_revealer.unparent();
@@ -479,6 +531,16 @@ impl ChatActionBar {
         );
         chat_signal_group.connect_notify_local(
             Some("message-auto-delete-time"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_auto_delete_notice();
+                }
+            ),
+        );
+        chat_signal_group.connect_notify_local(
+            Some("keeps-history"),
             clone!(
                 #[weak(rename_to = obj)]
                 self,
@@ -712,39 +774,63 @@ impl ChatActionBar {
         emoji_chooser.as_ref().unwrap().popup();
     }
 
+    /// Asks for the files to send: any files, several at once.
     async fn select_file(&self) {
         let dialog = gtk::FileDialog::new();
-        let filter = gtk::FileFilter::new();
         let filters = gio::ListStore::new::<gtk::FileFilter>();
-        let parent = self.root().and_downcast::<gtk::Window>().unwrap();
+        let Some(parent) = self.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
 
-        filter.set_name(Some(&gettext("Images")));
+        let all_files = gtk::FileFilter::new();
+        all_files.set_name(Some(&gettext("All Files")));
+        all_files.add_pattern("*");
+        filters.append(&all_files);
+
+        let media = gtk::FileFilter::new();
+        media.set_name(Some(&gettext("Photos and Videos")));
         for mime in PHOTO_MIME_TYPES {
-            filter.add_mime_type(mime);
+            media.add_mime_type(mime);
         }
+        media.add_mime_type("video/*");
+        filters.append(&media);
 
-        filters.append(&filter);
         dialog.set_filters(Some(&filters));
+        dialog.set_default_filter(Some(&all_files));
 
-        if let Ok(file) = dialog.open_future(Some(&parent)).await {
-            let Some(path) = local_utf8_path(&file) else {
-                log::warn!(
-                    "Cannot send {}: not a local file with a UTF-8 path",
-                    file.uri()
-                );
-                return;
-            };
-            let chat = self.chat().unwrap();
-
-            ui::SendMediaWindow::new(
-                &parent,
-                &chat,
-                self.message_topic(),
-                path,
-                self.imp().state.get().replying(),
-            )
-            .present();
+        if let Ok(files) = dialog.open_multiple_future(Some(&parent)).await {
+            let files: Vec<gio::File> = files.iter::<gio::File>().flatten().collect();
+            self.send_files(&files);
         }
+    }
+
+    /// Opens the window that sends the files to the chat, with a caption.
+    /// Folders and files that TDLib can not read by a path are left out.
+    pub(crate) fn send_files(&self, files: &[gio::File]) {
+        // Dropped or pasted files do not go through the attach button.
+        if self.imp().action_bar_stack.visible_child_name().as_deref() != Some("entry") {
+            return;
+        }
+        let paths = sendable_paths(files);
+        let (Some(chat), Some(parent)) = (self.chat(), self.root().and_downcast::<gtk::Window>())
+        else {
+            return;
+        };
+        if paths.is_empty() {
+            if !files.is_empty() {
+                utils::show_toast(self, gettext("These files can't be sent"));
+            }
+            return;
+        }
+
+        ui::SendMediaWindow::new(
+            &parent,
+            &chat,
+            self.message_topic(),
+            paths,
+            self.imp().state.get().replying(),
+        )
+        .present();
     }
 
     async fn edit_message(&self) {
@@ -994,6 +1080,19 @@ impl ChatActionBar {
     }
 
     async fn handle_image_clipboard(&self, chat: model::Chat) -> Result<(), anyhow::Error> {
+        // Files copied in a file manager
+        let clipboard = self.clipboard();
+        if clipboard
+            .formats()
+            .contains_type(gdk::FileList::static_type())
+        {
+            let value = clipboard
+                .read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT)
+                .await?;
+            self.send_files(&value.get::<gdk::FileList>()?.files());
+            return Ok(());
+        }
+
         if let Ok((stream, mime)) = self
             .clipboard()
             .read_future(PHOTO_MIME_TYPES, glib::Priority::DEFAULT)
@@ -1017,7 +1116,7 @@ impl ChatActionBar {
                 &parent,
                 &chat,
                 self.message_topic(),
-                path,
+                vec![path],
                 self.imp().state.get().replying(),
             )
             .present();
@@ -1528,6 +1627,26 @@ impl ChatActionBar {
         }
     }
 
+    pub(crate) fn message_entry(&self) -> ui::MessageEntry {
+        self.imp().message_entry.get()
+    }
+
+    /// The state for the automation: `Composing`, `Replying(id)` or
+    /// `Editing(id)`.
+    pub(crate) fn auto_state(&self) -> String {
+        format!("{:?}", self.imp().state.get())
+    }
+
+    /// Whether a new message is being written: not a reply or an edit.
+    pub(crate) fn is_composing(&self) -> bool {
+        matches!(self.imp().state.get(), ChatActionBarState::Composing)
+    }
+
+    /// The message that is being replied to, or 0.
+    pub(crate) fn replying_to(&self) -> MessageId {
+        self.imp().state.get().replying()
+    }
+
     pub(crate) fn reply_to_message_id(&self, id: MessageId) {
         self.set_state(ChatActionBarState::Replying(id));
     }
@@ -1622,24 +1741,49 @@ impl ChatActionBar {
 
     /// The notice of how soon the messages are deleted, if it is shown.
     pub(crate) fn auto_delete_notice(&self) -> Option<glib::GString> {
-        let label = &self.imp().auto_delete_label;
-        label.is_visible().then(|| label.label())
+        let imp = self.imp();
+        imp.auto_delete_box
+            .is_visible()
+            .then(|| imp.auto_delete_label.label())
+    }
+
+    /// Whether the "Keep history" switch is shown and on, if it is shown.
+    pub(crate) fn keeps_history_switch(&self) -> Option<bool> {
+        let imp = self.imp();
+        (imp.auto_delete_box.is_visible() && imp.keep_history_box.is_visible())
+            .then(|| imp.keep_history_switch.is_active())
+    }
+
+    /// Flips the "Keep history" switch, as a click would.
+    pub(crate) fn set_keeps_history_switch(&self, keep: bool) {
+        self.imp().keep_history_switch.set_active(keep);
     }
 
     /// Shows how soon the messages are deleted above the composer, in a chat
-    /// whose messages are deleted automatically.
+    /// whose messages are deleted automatically, with a switch to keep their
+    /// history anyway (not in secret chats, which are never archived).
     fn update_auto_delete_notice(&self) {
         let imp = self.imp();
-        let time = self
-            .chat()
+        let chat = self.chat();
+        let time = chat
+            .as_ref()
             .map_or(0, |chat| chat.message_auto_delete_time());
         let shown =
             time > 0 && imp.action_bar_stack.visible_child_name().as_deref() == Some("entry");
-        if shown {
-            imp.auto_delete_label
-                .set_label(&strings::auto_delete_notice(time));
+        if let Some(chat) = chat.filter(|_| shown) {
+            let can_keep = !matches!(chat.chat_type(), model::ChatType::Secret(_));
+            let keeps_history = can_keep && chat.keeps_history();
+            imp.auto_delete_label.set_label(&if keeps_history {
+                strings::auto_delete_kept_notice(time)
+            } else {
+                strings::auto_delete_notice(time)
+            });
+            imp.keep_history_box.set_visible(can_keep);
+            if imp.keep_history_switch.is_active() != keeps_history {
+                imp.keep_history_switch.set_active(keeps_history);
+            }
         }
-        imp.auto_delete_label.set_visible(shown);
+        imp.auto_delete_box.set_visible(shown);
     }
 
     fn update_signal_groups(&self) {

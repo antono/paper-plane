@@ -424,6 +424,26 @@ mod imp {
     }
 
     impl ObjectImpl for MiniApp {
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            // Before the web view, which takes the keys otherwise.
+            let obj = &*self.obj();
+            crate::hotkeys::attach(
+                obj,
+                crate::hotkeys::Group::MiniApp,
+                true,
+                gtk::ShortcutScope::Local,
+                glib::clone!(
+                    #[weak]
+                    obj,
+                    #[upgrade_or]
+                    false,
+                    move |action, arg| crate::hotkeys::activate(&obj, action, arg)
+                ),
+            );
+        }
+
         fn dispose(&self) {
             self.obj().shut_down();
         }

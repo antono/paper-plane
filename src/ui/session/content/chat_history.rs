@@ -9,6 +9,7 @@ use adw::subclass::prelude::*;
 use futures::Future;
 use gettextrs::gettext;
 use glib::clone;
+use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 use gtk::CompositeTemplate;
@@ -16,6 +17,7 @@ use gtk::CompositeTemplate;
 use super::message_selection;
 use super::message_selection::MessageSelection;
 use crate::expressions;
+use crate::hotkeys;
 use crate::i18n::gettext_f;
 use crate::i18n::ngettext_f;
 use crate::model;
@@ -70,6 +72,10 @@ const PRELOAD_OLDER_PAGES: f64 = 4.0;
 /// How long the position must stay still, with no finger on the screen, for
 /// a scroll to count as settled. The kinetic scroll changes it on every frame.
 const SCROLL_SETTLE_DELAY_US: i64 = 150_000;
+/// The deceleration of a fling, per second, as in `GtkScrolledWindow`.
+const FLING_FRICTION: f64 = 4.0;
+/// Pixels per second below which a fling stops.
+const FLING_MIN_VELOCITY: f64 = 10.0;
 
 /// How long after the last touch event the fingers counted on the screen are
 /// no longer believed: an end of a touch that went to a popover or another
@@ -94,6 +100,14 @@ mod imp {
         /// chat, or of its topic, for the corner buttons.
         pub(super) unread_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
         pub(super) model: RefCell<Option<model::ChatHistoryModel>>,
+        /// Follows the messages of `model` for the "New Messages" bar.
+        pub(super) model_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The last read message when the chat, or its topic, was opened
+        /// with unread messages, or 0. The messages after it are new.
+        pub(super) new_messages_after: Cell<i64>,
+        /// The oldest new message shown, which the "New Messages" bar is
+        /// above, or 0.
+        pub(super) first_new_message_id: Cell<i64>,
         pub(super) message_menu: OnceCell<gtk::PopoverMenu>,
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
         pub(super) is_auto_scrolling: Cell<bool>,
@@ -114,6 +128,12 @@ mod imp {
         /// When the scroll position last changed, in the monotonic time of
         /// GLib, see `wait_for_scroll_to_settle`.
         pub(super) last_scroll_time: Cell<i64>,
+        /// The touch scroll, see `setup_touch_scrolling`.
+        pub(super) drag_claimed: Cell<bool>,
+        pub(super) drag_last_y: Cell<f64>,
+        pub(super) fling_velocity: Cell<f64>,
+        pub(super) fling_last_frame: Cell<i64>,
+        pub(super) fling_tick: RefCell<Option<gtk::TickCallbackId>>,
         /// The message that was jumped to, which is tinted for a moment, or 0.
         pub(super) highlighted_message_id: Cell<i64>,
         /// Counts the highlights, so that the end of an older one does not
@@ -129,9 +149,14 @@ mod imp {
         /// Whether the chat picker of the forwarding is open. Escape then
         /// belongs to the dialog, not to the selection behind it.
         pub(super) is_picking_chat: Cell<bool>,
+        /// Whether the selection was made by the Forward of one message (its
+        /// menu or key) and so ends with the chat picker, whatever it gives.
+        pub(super) is_forwarding_single: Cell<bool>,
         /// Whether the view is narrow, as on phones, see `narrow`.
         pub(super) narrow: Cell<bool>,
-        /// The settings, kept to follow `forum-topics-position`. They are
+        /// Whether ghost mode is on, see `ghost_mode`.
+        pub(super) ghost_mode: Cell<bool>,
+        /// The settings, kept to follow `forum-topics-position` and `ghost-mode`. They are
         /// missing in unit tests, which have no settings schema.
         pub(super) settings: OnceCell<Option<gio::Settings>>,
         #[template_child]
@@ -170,6 +195,44 @@ mod imp {
         pub(super) chat_action_bar: TemplateChild<ui::ChatActionBar>,
     }
 
+    impl ChatHistory {
+        /// The controllers of the hotkeys of the chat, see `hotkeys`. Before
+        /// the focused widget, so that the text views do not take the keys,
+        /// and only with the focus in the chat.
+        fn attach_hotkeys(&self) {
+            let obj = &*self.obj();
+            for (widget, group) in [
+                (
+                    obj.upcast_ref::<gtk::Widget>().clone(),
+                    hotkeys::Group::Chat,
+                ),
+                (
+                    obj.upcast_ref::<gtk::Widget>().clone(),
+                    hotkeys::Group::Selection,
+                ),
+                (
+                    self.chat_action_bar.message_entry().upcast(),
+                    hotkeys::Group::Composer,
+                ),
+                (self.list_view.get().upcast(), hotkeys::Group::Message),
+            ] {
+                hotkeys::attach(
+                    &widget,
+                    group,
+                    true,
+                    gtk::ShortcutScope::Local,
+                    clone!(
+                        #[weak]
+                        obj,
+                        #[upgrade_or]
+                        false,
+                        move |action, arg| obj.handle_hotkey(group, action, arg)
+                    ),
+                );
+            }
+        }
+    }
+
     #[glib::object_subclass]
     impl ObjectSubclass for ChatHistory {
         const NAME: &'static str = "PaplChatHistory";
@@ -198,6 +261,7 @@ mod imp {
                 move |widget, _, variant| {
                     let message_id = variant.and_then(|v| v.get()).unwrap();
                     widget.imp().chat_action_bar.reply_to_message_id(message_id);
+                    widget.focus_composer();
                 },
             );
             klass.install_action(
@@ -214,6 +278,7 @@ mod imp {
                 move |widget, _, variant| {
                     let message_id = variant.and_then(|v| v.get()).unwrap();
                     widget.imp().chat_action_bar.edit_message_id(message_id);
+                    widget.focus_composer();
                 },
             );
             klass.install_action(
@@ -239,6 +304,18 @@ mod imp {
                     widget.imp().selection.clear();
                 },
             );
+            klass.install_action("chat-history.reply-prev", None, |widget, _, _| {
+                widget.reply_relative(-1);
+            });
+            klass.install_action("chat-history.reply-next", None, |widget, _, _| {
+                widget.reply_relative(1);
+            });
+            klass.install_action("chat-history.focus-history", None, |widget, _, _| {
+                widget.focus_history();
+            });
+            klass.install_action("chat-history.focus-composer", None, |widget, _, _| {
+                widget.imp().chat_action_bar.message_entry().grab_focus();
+            });
             klass.install_action("chat-history.reply-selected", None, move |widget, _, _| {
                 widget.reply_selected();
             });
@@ -250,6 +327,15 @@ mod imp {
                 None,
                 |widget, _, _| async move {
                     widget.forward_selected().await;
+                },
+            );
+            klass.install_action_async(
+                "chat-history.forward-message",
+                Some(glib::VariantTy::INT64),
+                |widget, _, variant| async move {
+                    if let Some(message_id) = variant.and_then(|v| v.get()) {
+                        widget.forward_message(message_id).await;
+                    }
                 },
             );
             klass.install_action_async(
@@ -296,6 +382,9 @@ mod imp {
                     glib::ParamSpecBoolean::builder("narrow")
                         .explicit_notify()
                         .build(),
+                    glib::ParamSpecBoolean::builder("ghost-mode")
+                        .explicit_notify()
+                        .build(),
                 ]
             })
         }
@@ -311,6 +400,7 @@ mod imp {
                 "topic" => obj.set_topic(value.get().unwrap()),
                 "sticky" => obj.set_sticky(value.get().unwrap()),
                 "narrow" => obj.set_narrow(value.get().unwrap()),
+                "ghost-mode" => obj.set_ghost_mode(value.get().unwrap()),
                 _ => unimplemented!(),
             }
         }
@@ -325,6 +415,7 @@ mod imp {
                 "sticky" => obj.sticky().to_value(),
                 "is-secret-chat" => obj.is_secret_chat().to_value(),
                 "narrow" => obj.narrow().to_value(),
+                "ghost-mode" => obj.ghost_mode().to_value(),
                 _ => unimplemented!(),
             }
         }
@@ -351,6 +442,25 @@ mod imp {
             ));
             self.title_box.add_controller(title_click);
 
+            // Files dropped on the chat are sent to it, as those of the
+            // attach button.
+            let drop_target =
+                gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+            drop_target.connect_drop(clone!(
+                #[weak]
+                obj,
+                #[upgrade_or]
+                false,
+                move |_, value, _, _| {
+                    let Ok(files) = value.get::<gdk::FileList>() else {
+                        return false;
+                    };
+                    obj.imp().chat_action_bar.send_files(&files.files());
+                    true
+                }
+            ));
+            obj.add_controller(drop_target);
+
             // Without a selection the actions are disabled, so that the
             // Escape shortcut is not consumed and falls through.
             for action in [
@@ -375,6 +485,8 @@ mod imp {
                 Some(gtk::NamedAction::new("chat-history.cancel-selection")),
             ));
             obj.add_controller(shortcut_controller);
+
+            self.attach_hotkeys();
 
             // Follows the fingers on the touchscreen, see
             // `wait_for_scroll_to_settle`. A legacy controller sees the touch
@@ -405,6 +517,7 @@ mod imp {
                 }
             ));
             self.scrolled_window.add_controller(touch_controller);
+            obj.setup_touch_scrolling();
 
             let adj = self.list_view.vadjustment().unwrap();
             adj.connect_value_changed(clone!(
@@ -478,6 +591,13 @@ mod imp {
                                 if obj.imp().is_scroll_loading.replace(false) {
                                     obj.imp().is_loading_messages.set(false);
                                 }
+                                let adj = obj.imp().list_view.vadjustment().unwrap();
+                                log::debug!(
+                                    "Scroll-triggered load done (adj.value = {}, adj.upper = {}, adj.page_size = {})",
+                                    adj.value(),
+                                    adj.upper(),
+                                    adj.page_size(),
+                                );
                                 obj.update_sticky_after_loading();
 
                                 if let Err(model::ChatHistoryError::AlreadyLoading) = result {
@@ -498,6 +618,7 @@ mod imp {
                 obj,
                 move |_| {
                     if obj.sticky() || obj.imp().is_auto_scrolling.get() {
+                        log::debug!("Upper changed at the bottom, scrolling down");
                         obj.scroll_down();
                     }
                 }
@@ -583,6 +704,154 @@ impl ChatHistory {
         .bind(&*self.imp().window_title, "subtitle", Some(self));
     }
 
+    /// Handles a hotkey of the chat, see `hotkeys`.
+    fn handle_hotkey(&self, group: hotkeys::Group, action: &str, arg: Option<i32>) -> bool {
+        let imp = self.imp();
+        if self.chat().is_none() {
+            return false;
+        }
+        let bar = &*imp.chat_action_bar;
+        let selecting = imp.selection.active();
+        match group {
+            hotkeys::Group::Selection => selecting && hotkeys::activate(self, action, arg),
+            hotkeys::Group::Composer => match action {
+                "chat-action-bar.edit-last" => {
+                    bar.is_composing() && bar.message_entry().is_empty() && self.edit_last()
+                }
+                "chat-action-bar.cancel-action" => {
+                    !bar.is_composing() && hotkeys::activate(bar, action, arg)
+                }
+                "chat-history.focus-history" => self.focus_history(),
+                _ => hotkeys::activate(bar, action, arg),
+            },
+            hotkeys::Group::Message => {
+                // While selecting, the keys of the selection win, but Space
+                // still selects or deselects the focused message.
+                if selecting && action != "message-row.select" {
+                    return false;
+                }
+                if action == "chat-history.focus-composer" {
+                    return hotkeys::activate(self, action, arg);
+                }
+                let Some(row) = self.focused_message_row() else {
+                    return false;
+                };
+                let Ok(message) = row.message().downcast::<model::Message>() else {
+                    return false;
+                };
+                row.prepare_keyboard_action();
+                match action {
+                    "message-row.menu" => row.show_menu(),
+                    "message-row.forward" => {
+                        let message_id = message.id();
+                        utils::spawn(clone!(
+                            #[weak(rename_to = obj)]
+                            self,
+                            async move { obj.forward_message(message_id).await }
+                        ));
+                    }
+                    _ => return hotkeys::activate(&row, action, arg),
+                }
+                true
+            }
+            _ if action.starts_with("chat-action-bar.") => hotkeys::activate(bar, action, arg),
+            _ => hotkeys::activate(self, action, arg),
+        }
+    }
+
+    /// The messages of the history that are shown, the oldest first, with
+    /// their positions in the list.
+    fn shown_messages(&self) -> Vec<(u32, model::Message)> {
+        let Some(model) = self.imp().list_view.model() else {
+            return Vec::new();
+        };
+        (0..model.n_items())
+            .filter_map(|pos| {
+                let item = model.item(pos).and_downcast::<model::ChatHistoryItem>()?;
+                let message = item.message()?.clone();
+                (!message.is_deleted()).then_some((pos, message))
+            })
+            .collect()
+    }
+
+    /// Replies to the message `delta` messages older (if negative) or newer
+    /// than the one replied to, starting at the newest; newer than the newest
+    /// ends the reply.
+    fn reply_relative(&self, delta: i32) {
+        let bar = &*self.imp().chat_action_bar;
+        let messages = self.shown_messages();
+        let current = bar.replying_to();
+        let index = messages.iter().position(|(_, m)| m.id() == current);
+        let target = match (index, delta < 0) {
+            (Some(i), true) => i.checked_sub(1),
+            (Some(i), false) => Some(i + 1).filter(|&i| i < messages.len()),
+            (None, true) => messages.len().checked_sub(1),
+            (None, false) => None,
+        };
+        match target {
+            Some(i) => {
+                let (pos, message) = &messages[i];
+                bar.reply_to_message_id(message.id());
+                self.imp()
+                    .list_view
+                    .scroll_to(*pos, gtk::ListScrollFlags::NONE, None);
+            }
+            None if index.is_some() => {
+                if let Err(e) = bar.activate_action("chat-action-bar.cancel-action", None) {
+                    log::warn!("Cannot end the reply: {e}");
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Edits the newest text message of the user, if there is one.
+    fn edit_last(&self) -> bool {
+        let last = self.shown_messages().into_iter().rev().find(|(_, m)| {
+            m.is_outgoing() && matches!(m.content().0, tdlib::enums::MessageContent::MessageText(_))
+        });
+        match last {
+            Some((_, message)) => {
+                self.imp().chat_action_bar.edit_message_id(message.id());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Moves the focus from the composer to the newest message.
+    fn focus_history(&self) -> bool {
+        let Some((pos, _)) = self.shown_messages().pop() else {
+            return false;
+        };
+        let list_view = &*self.imp().list_view;
+        list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+
+        // The row of the newest message is normally shown already, and then
+        // the list view does not move the focus to it.
+        let item = list_view.model().and_then(|model| model.item(pos));
+        let mut child = list_view.first_child();
+        while let Some(widget) = child {
+            let row = widget.first_child().and_downcast::<ui::ChatHistoryRow>();
+            if item.is_some() && row.and_then(|row| row.item()) == item {
+                let focused = widget.grab_focus();
+                log::debug!("Focus on the newest message: {focused}");
+                return focused;
+            }
+            child = widget.next_sibling();
+        }
+        true
+    }
+
+    /// The message row of the history that has the focus.
+    fn focused_message_row(&self) -> Option<ui::MessageRow> {
+        let item_widget = self.imp().list_view.focus_child()?;
+        let row = item_widget
+            .first_child()
+            .and_downcast::<ui::ChatHistoryRow>()?;
+        row.child().and_downcast::<ui::MessageRow>()
+    }
+
     pub(crate) fn selection(&self) -> &MessageSelection {
         &self.imp().selection
     }
@@ -663,6 +932,23 @@ impl ChatHistory {
         text
     }
 
+    /// Asks for the chat to forward one message to (a whole media album if it
+    /// is one), as the menu and the key of a message do. The message is
+    /// selected while the chat is picked, and the selection ends with the
+    /// picker.
+    pub(crate) async fn forward_message(&self, message_id: i64) {
+        let imp = self.imp();
+        if imp.selection.active() || imp.is_picking_chat.get() {
+            return;
+        }
+        self.toggle_selection(message_id);
+        if !imp.selection.active() {
+            return;
+        }
+        imp.is_forwarding_single.set(true);
+        self.forward_selected().await;
+    }
+
     /// Asks for the chat to forward the selected messages to.
     async fn forward_selected(&self) {
         let imp = self.imp();
@@ -699,14 +985,26 @@ impl ChatHistory {
         let unchanged = self.chat().as_ref() == Some(&chat) && imp.selection.message_ids() == ids;
         if !unchanged || !messages.iter().all(|m| m.can_be_forwarded()) {
             imp.is_picking_chat.set(false);
+            let single = imp.is_forwarding_single.take();
+            if single && unchanged {
+                imp.selection.clear();
+            }
             self.update_selection_ui();
             if unchanged && self.ancestor(adw::ToastOverlay::static_type()).is_some() {
-                utils::show_toast(self, gettext("Some of these messages can't be forwarded"));
+                utils::show_toast(
+                    self,
+                    if single {
+                        gettext("This message can't be forwarded")
+                    } else {
+                        gettext("Some of these messages can't be forwarded")
+                    },
+                );
             }
             return;
         }
 
         let dialog = ui::ChatPickerDialog::new(&chat.session_());
+        let offered_ids = ids.clone();
         dialog.connect_chat_picked(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -719,7 +1017,12 @@ impl ChatHistory {
             #[weak(rename_to = obj)]
             self,
             move |_| {
-                obj.imp().is_picking_chat.set(false);
+                let imp = obj.imp();
+                imp.is_picking_chat.set(false);
+                // A picked chat is sent the ids, not the selection.
+                if imp.is_forwarding_single.take() && imp.selection.message_ids() == offered_ids {
+                    imp.selection.clear();
+                }
                 obj.update_selection_ui();
             }
         ));
@@ -880,20 +1183,55 @@ impl ChatHistory {
 
     fn open_info_dialog(&self) {
         if let Some(chat) = self.chat() {
-            let dialog = ui::ChatInfoWindow::new(&chat);
-            // A shared media, file or link activated in the profile is shown
-            // in the history, as long as this chat is still the open one.
-            dialog.connect_jump_to_message(clone!(
-                #[weak(rename_to = obj)]
-                self,
-                move |dialog, message_id| {
-                    if obj.chat().as_ref() == dialog.chat() {
-                        obj.jump_to_message(message_id);
-                    }
-                }
-            ));
-            dialog.present(Some(self));
+            self.open_profile(&chat);
         }
+    }
+
+    /// Shows the profile of `chat`, e.g. of the open chat or of the sender
+    /// of a message in it.
+    pub(crate) fn open_profile(&self, chat: &model::Chat) {
+        let dialog = ui::ChatInfoWindow::new(chat);
+        // E.g. a member of a group opens over the profile of the group.
+        dialog.connect_open_profile(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat| obj.open_profile(&chat)
+        ));
+        // A basic group made public is a new supergroup chat.
+        dialog.connect_chat_upgraded(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat| {
+                if let Some(session) = obj
+                    .ancestor(ui::Session::static_type())
+                    .and_downcast::<ui::Session>()
+                {
+                    session.open_chat(chat.id());
+                }
+                obj.open_profile(&chat);
+            }
+        ));
+        // A shared media, file or link activated in the profile is shown in
+        // the history while its chat is the open one. The profile of another
+        // chat, e.g. of a sender, opens that chat instead.
+        dialog.connect_jump_to_message(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |dialog, message_id| {
+                let Some(chat) = dialog.chat() else {
+                    return;
+                };
+                if obj.chat().as_ref() == Some(chat) {
+                    obj.jump_to_message(message_id);
+                } else if let Some(session) = obj
+                    .ancestor(ui::Session::static_type())
+                    .and_downcast::<ui::Session>()
+                {
+                    session.open_chat(chat.id());
+                }
+            }
+        ));
+        dialog.present(Some(self));
     }
 
     async fn show_leave_chat_dialog(&self) {
@@ -1176,6 +1514,12 @@ impl ChatHistory {
                 .map(|_| gio::Settings::new(crate::config::APP_ID))
         });
         if let Some(settings) = settings {
+            // Ghost mode follows the setting, which the toggle and the
+            // hotkey of `app.ghost-mode` change.
+            settings
+                .bind("ghost-mode", self, "ghost-mode")
+                .get()
+                .build();
             settings.connect_changed(
                 Some("forum-topics-position"),
                 clone!(
@@ -1187,6 +1531,23 @@ impl ChatHistory {
         }
 
         self.connect_notify_local(Some("topic"), |obj, _| obj.update_topics_bars());
+    }
+
+    /// Whether ghost mode is on: the `ghost-mode` setting, off without a
+    /// settings schema (unit tests).
+    pub(crate) fn ghost_mode(&self) -> bool {
+        self.imp().ghost_mode.get()
+    }
+
+    /// Turns ghost mode on or off: viewed messages are then not reported,
+    /// and the background shows ghosts, so that the mode is seen.
+    pub(crate) fn set_ghost_mode(&self, ghost_mode: bool) {
+        let imp = self.imp();
+        if imp.ghost_mode.replace(ghost_mode) == ghost_mode {
+            return;
+        }
+        imp.background.set_ghost(ghost_mode);
+        self.notify("ghost-mode");
     }
 
     /// Shows the other topics of a forum beside the messages of a topic: on
@@ -1336,6 +1697,8 @@ impl ChatHistory {
     /// Opens the history of the chat, or of its topic, at the first unread
     /// message.
     fn open_history(&self, chat: &model::Chat) {
+        // The new messages are the ones of this chat, or topic.
+        self.imp().new_messages_after.set(0);
         match self.topic() {
             Some(topic) => {
                 let model = model::ChatHistoryModel::new_for_topic(chat, &topic);
@@ -1353,7 +1716,7 @@ impl ChatHistory {
     fn clear_history_model(&self) {
         let imp = self.imp();
         imp.list_view.set_model(None::<&gtk::SelectionModel>);
-        imp.model.replace(None);
+        self.replace_model(None);
         self.set_highlighted_message_id(0);
     }
 
@@ -1434,8 +1797,18 @@ impl ChatHistory {
 
         position += self.sponsored_message_count();
 
+        // Another chat was opened while the messages were loading: the list
+        // view shows its history, maybe still empty, not this one.
+        if imp.model.borrow().as_ref() != Some(model) {
+            return;
+        }
+
         // The list view shows the history in reverse order (newest at the bottom)
         let n_items = imp.list_view.model().map_or(0, |m| m.n_items());
+        if n_items == 0 {
+            self.end_highlight_later(anchor);
+            return;
+        }
         let position = n_items.saturating_sub(1).saturating_sub(position);
 
         imp.list_view
@@ -1501,7 +1874,12 @@ impl ChatHistory {
         let selection = gtk::NoSelection::new(Some(list_view_model));
         imp.list_view.set_model(Some(&selection));
 
-        imp.model.replace(Some(model.clone()));
+        // The new messages stay marked when the history is opened again
+        // elsewhere, e.g. at the newest messages.
+        if model.is_unread_anchor() {
+            imp.new_messages_after.set(model.anchor());
+        }
+        self.replace_model(Some(model));
 
         let widget = self.clone();
         let model_weak = model.downgrade();
@@ -1664,6 +2042,55 @@ impl ChatHistory {
         self.set_history_model(&chat, &model);
     }
 
+    /// Replaces the history model, and follows its messages for the "New
+    /// Messages" bar.
+    fn replace_model(&self, model: Option<&model::ChatHistoryModel>) {
+        let imp = self.imp();
+        if let (Some(old), Some(handler)) = (imp.model.take(), imp.model_handler.take()) {
+            old.disconnect(handler);
+        }
+        if let Some(model) = model {
+            let handler = model.connect_items_changed(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _, _, _| obj.update_first_new_message_id()
+            ));
+            imp.model_handler.replace(Some(handler));
+        }
+        imp.model.replace(model.cloned());
+        self.update_first_new_message_id();
+    }
+
+    /// The oldest new message shown, which the "New Messages" bar is above,
+    /// or 0.
+    pub(crate) fn first_new_message_id(&self) -> i64 {
+        self.imp().first_new_message_id.get()
+    }
+
+    fn update_first_new_message_id(&self) {
+        let imp = self.imp();
+        let after = imp.new_messages_after.get();
+        let id = imp.model.borrow().as_ref().map_or(0, |model| {
+            first_new_message_id(
+                after,
+                model
+                    .iter::<model::ChatHistoryItem>()
+                    .filter_map(Result::ok)
+                    .filter_map(|item| item.message().map(|m| (m.id(), m.is_outgoing()))),
+            )
+        });
+        if imp.first_new_message_id.replace(id) == id {
+            return;
+        }
+        let mut child = imp.list_view.first_child();
+        while let Some(widget) = child {
+            if let Some(row) = widget.first_child().and_downcast::<ui::ChatHistoryRow>() {
+                row.sync_new_messages_bar();
+            }
+            child = widget.next_sibling();
+        }
+    }
+
     /// The message that was jumped to, e.g. from the profile or a reply,
     /// which is tinted for a moment, or 0.
     pub(crate) fn highlighted_message_id(&self) -> i64 {
@@ -1722,6 +2149,7 @@ impl ChatHistory {
             return;
         }
 
+        log::debug!("Sticky = {sticky}");
         self.imp().sticky.set(sticky);
         self.update_scroll_down_button();
         self.notify("sticky");
@@ -1767,13 +2195,19 @@ impl ChatHistory {
 
         imp.is_auto_scrolling.set(true);
 
+        let adj = imp.list_view.vadjustment().unwrap();
+        log::debug!(
+            "Scrolling down (adj.value = {}, adj.upper = {}, adj.page_size = {})",
+            adj.value(),
+            adj.upper(),
+            adj.page_size(),
+        );
         imp.scrolled_window
             .emit_by_name::<bool>("scroll-child", &[&gtk::ScrollType::End, &false]);
 
         // Already at the bottom, the scroll changes nothing and no change of
         // the position would end it: the flag stayed up, and scrolling up
         // later kept the view sticky and the scroll-down button hidden.
-        let adj = imp.list_view.vadjustment().unwrap();
         if adj.value() + adj.page_size() >= adj.upper() {
             imp.is_auto_scrolling.set(false);
             self.set_sticky(true);
@@ -1786,18 +2220,15 @@ impl ChatHistory {
     /// Older messages are inserted above the view only then. The list view
     /// keeps the visible messages in place by moving the scroll position by
     /// the height of what was inserted above them (and by the error of the
-    /// height it estimated for rows not shown yet). But a touch drag and a
-    /// kinetic scroll of `GtkScrolledWindow` (also a fling on a touchpad) set
-    /// the position from where they started, without that shift, on the next
-    /// event or frame: the view jumped by the height of the inserted
-    /// messages. The mouse wheel scrolls from the current position and was
-    /// not affected.
+    /// height it estimated for rows not shown yet). The kinetic scroll of
+    /// `GtkScrolledWindow` after a fling on a touchpad sets the position from
+    /// where it started, without that shift, on the next frame: the view
+    /// jumped by the height of the inserted messages. The touchscreen no
+    /// longer goes through it, see `setup_touch_scrolling`, and the mouse
+    /// wheel scrolls from the current position.
     ///
-    /// TODO: This works around GTK, where the proper fix belongs:
-    /// `GtkScrolledWindow` should shift the start of a drag and the position
-    /// of its kinetic scroll when the position is changed by someone else.
-    /// Until then the rows that get their real height as they are scrolled
-    /// into view from above still make the view twitch slightly.
+    /// TODO: This works around GTK, where the proper fix belongs, see
+    /// `setup_touch_scrolling`.
     fn wait_for_scroll_to_settle(&self) -> impl Future<Output = ()> + 'static {
         let obj = self.downgrade();
         async move {
@@ -1812,11 +2243,141 @@ impl ChatHistory {
                     now - imp.last_touch_time.get(),
                     now - imp.last_scroll_time.get(),
                 ) {
+                    obj.keep_top_divider_out_of_anchor();
                     return;
                 }
                 drop(obj);
                 glib::timeout_future(std::time::Duration::from_millis(50)).await;
             }
+        }
+    }
+
+    /// At the very top, the list view keeps in place the first row, the day
+    /// divider of the oldest loaded messages. The insertion of older messages
+    /// of the same day removes it (a new one goes above them), the list view
+    /// loses what it kept in place and the view jumped to the inserted
+    /// messages. Scrolling to the row below it, already in view, makes the
+    /// list view keep that one instead, without moving.
+    fn keep_top_divider_out_of_anchor(&self) {
+        let imp = self.imp();
+        let adj = imp.list_view.vadjustment().unwrap();
+        let n_items = imp.list_view.model().map_or(0, |m| m.n_items());
+        if adj.value() < 1.0 && n_items > 1 {
+            imp.list_view.scroll_to(1, gtk::ListScrollFlags::NONE, None);
+        }
+    }
+
+    /// Scrolls by touch instead of `GtkScrolledWindow`.
+    ///
+    /// Its drag and kinetic scroll set the position from where they started,
+    /// on every event and frame. The list view moves the position to keep the
+    /// visible rows in place whenever the rows above them change their
+    /// height: when older messages are inserted, and on nearly every frame,
+    /// since rows not in view get an estimated height that changes as rows
+    /// come into view. GTK overwrote these shifts and the view jumped back
+    /// and forth by up to hundreds of pixels. Here the drag and the fling
+    /// move the position by their own change only.
+    ///
+    /// TODO: The proper fix belongs in GTK: `GtkScrolledWindow` should
+    /// follow a change of the position by someone else during a drag or a
+    /// kinetic scroll. The kinetic scroll of a touchpad still has the issue.
+    fn setup_touch_scrolling(&self) {
+        let imp = self.imp();
+        // Turns off the drag, swipe and long press of the scrolled window.
+        imp.scrolled_window.set_kinetic_scrolling(false);
+
+        let drag = gtk::GestureDrag::new();
+        drag.set_touch_only(true);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        drag.connect_drag_begin(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, _, _| {
+                obj.stop_fling();
+                let imp = obj.imp();
+                imp.drag_claimed.set(false);
+                imp.drag_last_y.set(0.0);
+            }
+        ));
+        drag.connect_drag_update(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |gesture, _, offset_y| {
+                let imp = obj.imp();
+                if !imp.drag_claimed.get() {
+                    let threshold = obj.settings().gtk_dnd_drag_threshold() as f64;
+                    if offset_y.abs() < threshold {
+                        return;
+                    }
+                    imp.drag_claimed.set(true);
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
+                let delta = offset_y - imp.drag_last_y.replace(offset_y);
+                let adj = imp.list_view.vadjustment().unwrap();
+                adj.set_value(adj.value() - delta);
+            }
+        ));
+
+        let swipe = gtk::GestureSwipe::new();
+        swipe.set_touch_only(true);
+        swipe.set_propagation_phase(gtk::PropagationPhase::Capture);
+        swipe.group_with(&drag);
+        swipe.connect_swipe(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, _, velocity_y| {
+                if obj.imp().drag_claimed.get() {
+                    obj.start_fling(-velocity_y);
+                }
+            }
+        ));
+
+        imp.scrolled_window.add_controller(drag);
+        imp.scrolled_window.add_controller(swipe);
+    }
+
+    /// Continues a touch drag with a decelerating scroll, as GTK does.
+    fn start_fling(&self, velocity: f64) {
+        self.stop_fling();
+        if velocity.abs() < FLING_MIN_VELOCITY {
+            return;
+        }
+        let imp = self.imp();
+        imp.fling_velocity.set(velocity);
+        imp.fling_last_frame.set(0);
+        let id = imp.scrolled_window.add_tick_callback(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[upgrade_or]
+            glib::ControlFlow::Break,
+            move |_, clock| {
+                let imp = obj.imp();
+                let now = clock.frame_time();
+                let last = imp.fling_last_frame.replace(now);
+                if last == 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                let dt = (now - last) as f64 / 1_000_000.0;
+                let velocity = fling_velocity_after(imp.fling_velocity.get(), dt);
+                imp.fling_velocity.set(velocity);
+
+                let adj = imp.list_view.vadjustment().unwrap();
+                let max = adj.upper() - adj.page_size();
+                let value = adj.value() + velocity * dt;
+                adj.set_value(value);
+                if velocity.abs() < FLING_MIN_VELOCITY || value <= adj.lower() || value >= max {
+                    imp.fling_tick.take();
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            }
+        ));
+        imp.fling_tick.replace(Some(id));
+    }
+
+    fn stop_fling(&self) {
+        if let Some(id) = self.imp().fling_tick.take() {
+            id.remove();
         }
     }
 
@@ -1857,6 +2418,7 @@ impl ChatHistory {
             .borrow()
             .as_ref()
             .is_none_or(|model| model.at_newest());
+        log::debug!("Scroll-down button pressed (at_newest = {at_newest})");
 
         match scroll_down_move(at_newest) {
             ScrollDownMove::ScrollToBottom => {
@@ -1942,6 +2504,14 @@ impl ChatHistory {
         if imp.viewed_message_ids_changed.get() {
             imp.viewed_message_ids_changed.set(false);
 
+            // In ghost mode nothing is reported: the messages stay unread and
+            // their senders get no read receipt. Messages still on screen once
+            // it is turned off are reported with the next change of the view.
+            if self.ghost_mode() {
+                log::debug!("Ghost mode: viewed messages are not reported to TDLib");
+                return;
+            }
+
             // The report is delayed, and the chat may have been closed in
             // the meantime (switching chats, quitting).
             let Some(chat) = self.chat() else {
@@ -1981,6 +2551,12 @@ impl ChatHistory {
 /// Whether a scroll settled: no finger is on the touchscreen (or none was
 /// heard of for `TOUCH_STALE_US`) and the position did not change for
 /// `SCROLL_SETTLE_DELAY_US`.
+/// The velocity of a fling `dt` seconds later, decaying as the kinetic
+/// scroll of `GtkScrolledWindow` does.
+fn fling_velocity_after(velocity: f64, dt: f64) -> f64 {
+    velocity * (-FLING_FRICTION * dt).exp()
+}
+
 fn scroll_settled(
     active_touches: u32,
     since_last_touch_us: i64,
@@ -2002,6 +2578,20 @@ fn scroll_down_button_shown(sticky: bool, is_filling: bool) -> bool {
 /// stays there.
 fn sticky_after_loading(at_bottom: bool, at_newest: bool) -> bool {
     at_bottom && at_newest
+}
+
+/// The oldest incoming message of `messages`, as their ids and whether they
+/// are outgoing, that is newer than the last read message `after`; 0 if
+/// there is none or no message was unread (`after` is 0).
+fn first_new_message_id(after: i64, messages: impl Iterator<Item = (i64, bool)>) -> i64 {
+    if after == 0 {
+        return 0;
+    }
+    messages
+        .filter(|&(id, is_outgoing)| id > after && !is_outgoing)
+        .map(|(id, _)| id)
+        .min()
+        .unwrap_or(0)
 }
 
 /// Where the viewed messages are shown, for `viewMessages`. In a forum topic
@@ -2093,6 +2683,7 @@ pub(crate) fn gtk_check() {
     selection_gtk_check();
     message_tap_gtk_check();
     corner_buttons_gtk_check();
+    ghost_background_gtk_check();
 
     eprintln!("secret chat style in the chat history");
 
@@ -2195,6 +2786,20 @@ mod tests {
         assert!(scroll_settled(1, TOUCH_STALE_US, still));
     }
 
+    /// A fling slows down as the kinetic scroll of GTK does, in either
+    /// direction, and keeps its direction.
+    #[test]
+    fn fling_decelerates() {
+        let velocity = 137.0 * 10.0;
+        assert_eq!(fling_velocity_after(velocity, 0.0), velocity);
+        let later = fling_velocity_after(velocity, 1.0);
+        assert!((later - velocity * (-FLING_FRICTION).exp()).abs() < 1e-9);
+        // Two frames decelerate as much as one frame of their total length.
+        let two_frames = fling_velocity_after(fling_velocity_after(-velocity, 0.016), 0.016);
+        assert!((two_frames - fling_velocity_after(-velocity, 0.032)).abs() < 1e-9);
+        assert!(two_frames < 0.0 && two_frames > -velocity);
+    }
+
     /// The scroll-down button ends at the newest message: scrolling to it
     /// when it is loaded, loading the history there otherwise, also when
     /// the chat was opened at its unread messages (it used to re-open the
@@ -2221,6 +2826,23 @@ mod tests {
         assert!(!sticky_after_loading(true, false));
         assert!(!sticky_after_loading(false, true));
         assert!(!sticky_after_loading(false, false));
+    }
+
+    /// The bar is above the oldest incoming message after the last read one.
+    #[test]
+    fn new_messages_start_after_the_last_read_message() {
+        let messages = [
+            (14, false),
+            (13, true),
+            (12, false),
+            (11, true),
+            (10, false),
+        ];
+        assert_eq!(first_new_message_id(10, messages.into_iter()), 12);
+        // Only own messages after it: nothing is new.
+        assert_eq!(first_new_message_id(10, [(11, true)].into_iter()), 0);
+        // The chat had no unread messages.
+        assert_eq!(first_new_message_id(0, messages.into_iter()), 0);
     }
 
     /// The messages viewed in a forum topic are read in the topic, so that
@@ -2316,6 +2938,44 @@ fn corner_buttons_gtk_check() {
         assert_eq!(history.corner_buttons(), (false, 0, 1));
 
         history.set_chat(None);
+    });
+}
+
+/// The background shows the ghosts while ghost mode is on, and the usual
+/// pattern again once it is off; the history is off without a setting.
+#[cfg(test)]
+fn ghost_background_gtk_check() {
+    use crate::model::test_support::*;
+
+    eprintln!("ghost mode: the background shows ghosts");
+    isolated(|| {
+        let history = ChatHistory::new();
+        let background = &history.imp().background;
+        assert!(!history.ghost_mode());
+        assert!(!background.is_ghost());
+        assert!(!background.has_css_class("ghost"));
+
+        history.set_property("ghost-mode", true);
+        assert!(history.ghost_mode());
+        assert!(background.has_css_class("ghost"));
+
+        // Turned on twice, it is still on; turned off, the ghosts go away.
+        history.set_ghost_mode(true);
+        assert!(background.is_ghost());
+        history.set_property("ghost-mode", false);
+        assert!(!history.ghost_mode());
+        assert!(!background.has_css_class("ghost"));
+
+        // A widget that follows the setting through a binding.
+        let source = gtk::Switch::new();
+        source
+            .bind_property("active", &history, "ghost-mode")
+            .sync_create()
+            .build();
+        source.set_active(true);
+        assert!(background.is_ghost());
+        source.set_active(false);
+        assert!(!background.is_ghost());
     });
 }
 
@@ -2849,6 +3509,79 @@ fn selection_actions_gtk_check() {
         }
         assert!(!cancel_enabled());
         assert_eq!(window.dialogs().n_items(), 0);
+
+        window.set_content(gtk::Widget::NONE);
+        window.destroy();
+    });
+
+    eprintln!("forward of one message: its selection ends with the chat picker");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        let chat = add_private_chat(&session, 42, 42, "Alice");
+        let history = ChatHistory::new();
+        history.set_chat(Some(&chat));
+        for id in 1..=2 {
+            new_message(&session, message(42, id, DAY + id as i32, 0, text("text")));
+        }
+        let window = adw::Window::new();
+        window.set_content(Some(&history));
+        window.present();
+        wait_until(&|| history.is_mapped());
+        let context = glib::MainContext::ref_thread_default();
+        let imp = history.imp();
+
+        let toggle = |id: i64| {
+            history
+                .activate_action("chat-history.toggle-selection", Some(&id.to_variant()))
+                .unwrap()
+        };
+        // What `forward_message` does before it asks TDLib
+        let select_to_forward = || {
+            toggle(2);
+            imp.is_picking_chat.set(true);
+            imp.is_forwarding_single.set(true);
+            history.update_selection_ui();
+        };
+
+        // What "Forward" of the menu of a message activates. The test
+        // session knows nothing of the message, so it can't be forwarded.
+        history
+            .activate_action("chat-history.forward-message", Some(&2i64.to_variant()))
+            .unwrap();
+        wait_until(&|| !imp.is_picking_chat.get() && !imp.is_forwarding_single.get());
+        assert!(!history.selection().active(), "refused: no selection left");
+        assert_eq!(window.dialogs().n_items(), 0);
+
+        // The same with the answer of TDLib set by hand
+        select_to_forward();
+        let messages = history.selection().messages();
+        messages[0].set_can_be_forwarded(false);
+        history.offer_forwarding(chat.clone(), messages.clone(), vec![2]);
+        assert!(!history.selection().active(), "refused: no selection left");
+        assert!(!imp.is_forwarding_single.get());
+        assert_eq!(window.dialogs().n_items(), 0);
+
+        // It can: the picker opens, and closing it leaves the selection mode.
+        messages[0].set_can_be_forwarded(true);
+        select_to_forward();
+        history.offer_forwarding(chat.clone(), messages, vec![2]);
+        assert_eq!(window.dialogs().n_items(), 1);
+        assert_eq!(history.selection().ids(), [2], "selected behind the picker");
+        window.visible_dialog().unwrap().force_close();
+        wait_until(&|| !imp.is_picking_chat.get());
+        assert!(!history.selection().active(), "closing the picker ends it");
+
+        // While selecting, the selection is forwarded, not one message.
+        toggle(1);
+        history
+            .activate_action("chat-history.forward-message", Some(&2i64.to_variant()))
+            .unwrap();
+        for _ in 0..50 {
+            context.iteration(false);
+        }
+        assert_eq!(history.selection().ids(), [1]);
+        assert!(!imp.is_picking_chat.get());
 
         window.set_content(gtk::Widget::NONE);
         window.destroy();

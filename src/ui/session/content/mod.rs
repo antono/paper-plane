@@ -15,6 +15,7 @@ mod message_row;
 mod message_selection;
 #[cfg_attr(not(feature = "mini-apps"), path = "mini_app_stub.rs")]
 pub(crate) mod mini_app;
+mod save_media;
 mod send_media_window;
 pub(crate) mod telegram_link;
 
