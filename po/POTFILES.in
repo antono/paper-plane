@@ -133,6 +133,8 @@ src/ui/session/content/message_row/sticker.blp
 src/ui/session/content/message_row/sticker.rs
 src/ui/session/content/message_row/text.blp
 src/ui/session/content/message_row/text.rs
+src/ui/session/content/message_row/poll.blp
+src/ui/session/content/message_row/poll.rs
 src/ui/session/content/message_row/venue.blp
 src/ui/session/content/message_row/venue.rs
 src/ui/session/content/message_row/video.blp

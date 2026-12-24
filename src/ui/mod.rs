@@ -69,6 +69,7 @@ pub(crate) use self::session::MessageLabel;
 pub(crate) use self::session::MessageLocation;
 pub(crate) use self::session::MessageMediaAlbum;
 pub(crate) use self::session::MessagePhoto;
+pub(crate) use self::session::MessagePoll;
 pub(crate) use self::session::MessageReactions;
 pub(crate) use self::session::MessageReply;
 pub(crate) use self::session::MessageRow;
@@ -159,6 +160,7 @@ pub(crate) fn init() {
     MessageRow::static_type();
     MessageSticker::static_type();
     MessageText::static_type();
+    MessagePoll::static_type();
     MessageVenue::static_type();
     MessageVideo::static_type();
     MessageVoiceNote::static_type();

@@ -17,6 +17,7 @@ mod media_picture;
 mod media_thumbnail;
 mod media_video_tile;
 mod photo;
+mod poll;
 mod quick_reactions;
 mod reaction_icon;
 mod reactions;
@@ -60,6 +61,7 @@ pub(crate) use self::media_picture::MediaPicture;
 pub(crate) use self::media_thumbnail::MediaThumbnail;
 pub(crate) use self::media_video_tile::MediaVideoTile;
 pub(crate) use self::photo::MessagePhoto;
+pub(crate) use self::poll::MessagePoll;
 pub(crate) use self::quick_reactions::QuickReactions;
 pub(crate) use self::reaction_icon::custom_emoji;
 pub(crate) use self::reactions::MessageReactions;
@@ -166,6 +168,12 @@ mod imp {
             });
             klass.install_action("message-row.save", None, move |widget, _, _| {
                 widget.save_file()
+            });
+            klass.install_action("message-row.retract-vote", None, move |widget, _, _| {
+                widget.retract_vote()
+            });
+            klass.install_action("message-row.stop-poll", None, move |widget, _, _| {
+                widget.show_stop_poll_dialog()
             });
         }
 
@@ -633,6 +641,65 @@ impl Row {
         );
     }
 
+    fn retract_vote(&self) {
+        let Ok(message) = self.message().downcast::<model::Message>() else {
+            return;
+        };
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                if let Err(e) = message.set_poll_answer(Vec::new()).await {
+                    log::warn!("Error retracting a vote: {e:?}");
+                    utils::show_toast(&obj, e.message);
+                }
+            }
+        ));
+    }
+
+    fn show_stop_poll_dialog(&self) {
+        let Some(window) = self.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
+
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("Stop Poll?"))
+            .body(gettext(
+                "The results become final and nobody can vote anymore. This cannot be undone.",
+            ))
+            .build();
+        dialog.add_responses(&[
+            ("cancel", &gettext("_Cancel")),
+            ("stop", &gettext("_Stop Poll")),
+        ]);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+
+        dialog.choose(
+            Some(&window),
+            gio::Cancellable::NONE,
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |response| {
+                    if response != "stop" {
+                        return;
+                    }
+                    let Ok(message) = obj.message().downcast::<model::Message>() else {
+                        return;
+                    };
+                    utils::spawn(async move {
+                        if let Err(e) = message.stop_poll().await {
+                            log::warn!("Error stopping a poll: {e:?}");
+                            utils::show_toast(&obj, e.message);
+                        }
+                    });
+                }
+            ),
+        );
+    }
+
     pub(crate) fn message(&self) -> glib::Object {
         self.imp().message.borrow().clone().unwrap()
     }
@@ -744,6 +811,8 @@ impl Row {
                 "can-be-deleted-for-all-users",
                 "deleted-at",
                 "is-edited",
+                // The vote of the user and the state of a poll.
+                "content",
             ] {
                 let obj_weak = obj_weak.clone();
 
@@ -914,6 +983,21 @@ impl Row {
             !is_deleted && message.as_ref().is_some_and(|m| m.chat_().can_react()),
         );
         self.action_set_enabled("message-row.forget-deleted", is_deleted);
+        let poll = message
+            .as_ref()
+            .filter(|_| !is_deleted)
+            .and_then(model::Message::poll);
+        self.action_set_enabled(
+            "message-row.retract-vote",
+            poll.as_ref().is_some_and(poll::can_retract_vote),
+        );
+        self.action_set_enabled(
+            "message-row.stop-poll",
+            poll.as_ref().is_some_and(|poll| !poll.is_closed)
+                && message
+                    .as_ref()
+                    .is_some_and(|m| m.is_outgoing() && m.can_be_edited()),
+        );
         self.action_set_enabled(
             "message-row.show-edit-history",
             message.as_ref().is_some_and(|message| {
@@ -993,6 +1077,9 @@ impl Row {
                     }
                     MessageVenue(_) => {
                         self.update_specific_content::<_, ui::MessageVenue>(message_);
+                    }
+                    MessagePoll(_) => {
+                        self.update_specific_content::<_, ui::MessagePoll>(message_);
                     }
                     _ => {
                         self.update_specific_content::<_, ui::MessageText>(&message);

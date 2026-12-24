@@ -50,6 +50,7 @@
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/reply.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/sticker.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/text.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/poll.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/venue.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/video.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/voice.ui</file>

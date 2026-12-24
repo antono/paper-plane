@@ -369,6 +369,31 @@ impl Message {
         ));
     }
 
+    /// The poll of this message, if it is one.
+    pub(crate) fn poll(&self) -> Option<tdlib::types::Poll> {
+        match self.content().0 {
+            tdlib::enums::MessageContent::MessagePoll(data) => Some(data.poll),
+            _ => None,
+        }
+    }
+
+    /// Votes in the poll of this message for the options `option_ids`
+    /// (0-based, in the order TDLib sent them), or retracts the vote when
+    /// empty. TDLib updates the content of the message with the result.
+    pub(crate) async fn set_poll_answer(
+        &self,
+        option_ids: Vec<i32>,
+    ) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::set_poll_answer(chat.id(), self.id(), option_ids, chat.client_id()?).await
+    }
+
+    /// Closes the poll of this message: nobody can vote in it anymore.
+    pub(crate) async fn stop_poll(&self) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::stop_poll(chat.id(), self.id(), chat.client_id()?).await
+    }
+
     /// Replaces a partial rich message by the full one. TDLib sends long
     /// rich messages cut (`is_full` false); the rest is requested once.
     pub(crate) fn fetch_full_rich_message(&self) {

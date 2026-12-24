@@ -1,0 +1,82 @@
+using Gtk 4.0;
+
+template $PaplMessagePoll : $PaplMessageBase {
+  layout-manager: BinLayout {};
+
+  $PaplMessageBubble message_bubble {
+    styles ["poll"]
+
+    prefix: Box {
+      styles ["poll-body"]
+
+      orientation: vertical;
+      spacing: 6;
+
+      Label question_label {
+        styles ["heading"]
+
+        wrap: true;
+        wrap-mode: word_char;
+        xalign: 0.0;
+        use-markup: true;
+      }
+
+      Box {
+        spacing: 6;
+
+        Label kind_label {
+          styles ["caption", "dim-label"]
+
+          hexpand: true;
+          xalign: 0.0;
+        }
+
+        MenuButton explanation_button {
+          styles ["flat", "circular", "poll-explanation"]
+
+          icon-name: "dialog-information-symbolic";
+          tooltip-text: _("Explanation");
+          visible: false;
+
+          popover: Popover {
+            styles ["poll-explanation"]
+
+            Label explanation_label {
+              wrap: true;
+              wrap-mode: word_char;
+              max-width-chars: 40;
+              xalign: 0.0;
+              use-markup: true;
+            }
+          };
+        }
+      }
+
+      Label description_label {
+        styles ["caption"]
+
+        wrap: true;
+        wrap-mode: word_char;
+        xalign: 0.0;
+        use-markup: true;
+        visible: false;
+      }
+
+      Box options_box {
+        styles ["poll-options"]
+
+        orientation: vertical;
+        spacing: 3;
+      }
+
+      Button vote_button {
+        styles ["flat", "poll-vote"]
+
+        label: _("_Vote");
+        use-underline: true;
+        visible: false;
+        clicked => $on_vote_button_clicked() swapped;
+      }
+    };
+  }
+}

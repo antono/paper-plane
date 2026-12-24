@@ -428,6 +428,51 @@ fn content_text(content: &enums::MessageContent) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The question, the options and the results of a poll, as far as the user
+/// may see them.
+fn poll_json(poll: &types::Poll) -> Value {
+    let quiz = match &poll.r#type {
+        enums::PollType::Quiz(quiz) => Some(quiz),
+        enums::PollType::Regular => None,
+    };
+    let options = poll
+        .options
+        .iter()
+        .enumerate()
+        .map(|(id, option)| {
+            let mut value = json!({
+                "option_id": id,
+                "text": option.text.text,
+                "is_chosen": option.is_chosen,
+            });
+            if poll.can_see_results {
+                value["voter_count"] = option.voter_count.into();
+                value["vote_percentage"] = option.vote_percentage.into();
+            }
+            if let Some(quiz) = quiz.filter(|quiz| !quiz.correct_option_ids.is_empty()) {
+                value["is_correct"] = quiz.correct_option_ids.contains(&(id as i32)).into();
+            }
+            value
+        })
+        .collect::<Vec<_>>();
+    let mut value = json!({
+        "question": poll.question.text,
+        "type": if quiz.is_some() { "quiz" } else { "regular" },
+        "options": options,
+        "total_voter_count": poll.total_voter_count,
+        "is_anonymous": poll.is_anonymous,
+        "allows_multiple_answers": poll.allows_multiple_answers,
+        "is_closed": poll.is_closed,
+    });
+    if let Some(explanation) = quiz
+        .map(|quiz| &quiz.explanation.text)
+        .filter(|t| !t.is_empty())
+    {
+        value["explanation"] = explanation.clone().into();
+    }
+    value
+}
+
 fn content_type(content: &enums::MessageContent) -> String {
     serde_json::to_value(content)
         .ok()
@@ -638,6 +683,9 @@ impl Ctx {
             if c.from_user_id != 0 {
                 value["auto_delete_default_of_user_id"] = c.from_user_id.into();
             }
+        }
+        if let enums::MessageContent::MessagePoll(c) = &message.content {
+            value["poll"] = poll_json(&c.poll);
         }
         if message.edit_date != 0 {
             value["edited"] = iso_date(message.edit_date);
@@ -1293,6 +1341,54 @@ async fn press_button(ctx: &Ctx, args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polls_show_results_only_when_visible() {
+        let text = |t: &str| types::FormattedText {
+            text: t.to_owned(),
+            ..Default::default()
+        };
+        let mut poll = types::Poll {
+            id: 1,
+            question: text("Lunch?"),
+            options: vec![
+                types::PollOption {
+                    text: text("Pizza"),
+                    voter_count: 137,
+                    vote_percentage: 100,
+                    is_chosen: true,
+                    ..Default::default()
+                },
+                types::PollOption {
+                    text: text("Soup"),
+                    ..Default::default()
+                },
+            ],
+            total_voter_count: 137,
+            recent_voter_ids: Vec::new(),
+            can_get_voters: false,
+            can_see_results: true,
+            is_anonymous: true,
+            allows_multiple_answers: false,
+            allows_revoting: true,
+            members_only: false,
+            country_codes: Vec::new(),
+            option_order: Vec::new(),
+            r#type: enums::PollType::Regular,
+            open_period: 0,
+            close_date: 0,
+            is_closed: false,
+            vote_restriction_reason: None,
+        };
+        let value = poll_json(&poll);
+        assert_eq!(value["type"], "regular");
+        assert_eq!(value["options"][0]["voter_count"], 137);
+        assert_eq!(value["options"][0]["is_chosen"], true);
+        assert!(value["options"][0].get("is_correct").is_none());
+
+        poll.can_see_results = false;
+        assert!(poll_json(&poll)["options"][0].get("voter_count").is_none());
+    }
 
     #[test]
     fn auto_delete_timer_events_have_a_text() {

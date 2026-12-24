@@ -45,6 +45,18 @@ menu model {
     }
 
     item {
+      label: _("_Retract Vote");
+      action: "message-row.retract-vote";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("S_top Poll");
+      action: "message-row.stop-poll";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("_Select");
       action: "message-row.select";
       hidden-when: "action-disabled";
