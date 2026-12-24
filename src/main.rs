@@ -55,14 +55,129 @@ pub extern "C" fn android_main(
     _argc: libc::c_int,
     _argv: *const *const libc::c_char,
 ) -> libc::c_int {
-    // Android sets no TMPDIR, and the default of Rust is not writable by
-    // applications: the temporary files go to the cache directory, which
-    // GTK has set up.
-    if std::env::var_os("TMPDIR").is_none() {
-        // No other thread of the application runs yet.
-        std::env::set_var("TMPDIR", glib::user_cache_dir());
+    // Android sets no HOME (GLib takes /data, of the passwd entry), no
+    // XDG_CACHE_HOME and no TMPDIR: the cache of GLib, of Fontconfig and the
+    // temporary files would go to directories that applications cannot write
+    // to. They go to the internal directories of the application instead.
+    // No other thread of the application runs yet.
+    if let Some(app_dir) = android_app_dir() {
+        let cache = app_dir.join("cache");
+        if std::env::var_os("HOME").is_none() {
+            std::env::set_var("HOME", app_dir.join("files"));
+        }
+        if std::env::var_os("XDG_CACHE_HOME").is_none() {
+            std::env::set_var("XDG_CACHE_HOME", &cache);
+        }
+        if std::env::var_os("TMPDIR").is_none() {
+            std::env::set_var("TMPDIR", &cache);
+        }
     }
+    if std::env::var_os("RUST_LOG").is_none() {
+        // Info would give TDLib verbosity 3, which floods the 256 KiB of
+        // logcat (src/model/client.rs).
+        std::env::set_var("RUST_LOG", "warn");
+    }
+    redirect_stdio_to_logcat();
+    set_android_locale();
+    eprintln!(
+        "Directories: data {:?}, cache {:?}, config {:?}, home {:?}, LANG {:?}",
+        glib::user_data_dir(),
+        glib::user_cache_dir(),
+        glib::user_config_dir(),
+        glib::home_dir(),
+        std::env::var_os("LANG"),
+    );
     libc::c_int::from(run())
+}
+
+/// The internal directory of the application, `/data/data/<package>`: the
+/// process is named after the package.
+#[cfg(target_os = "android")]
+fn android_app_dir() -> Option<PathBuf> {
+    let cmdline = std::fs::read("/proc/self/cmdline").ok()?;
+    let package = cmdline.split(|&b| b == 0).next()?;
+    let package = std::str::from_utf8(package).ok()?.split(':').next()?;
+    let dir = PathBuf::from("/data/data").join(package);
+    dir.is_dir().then_some(dir)
+}
+
+/// Android sets no `LANG`: without it the locale is unknown, and the login
+/// selects no country. The locale of the system (as `en-US`) gives it.
+#[cfg(target_os = "android")]
+fn set_android_locale() {
+    if std::env::var_os("LANG").is_some() {
+        return;
+    }
+    let read = |name: &std::ffi::CStr| {
+        let mut value = [0 as libc::c_char; 92]; // PROP_VALUE_MAX
+        // SAFETY: the buffer has room for PROP_VALUE_MAX bytes.
+        let len = unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+        (len > 0).then(|| {
+            // SAFETY: the property is NUL-terminated.
+            unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        })
+    };
+    let locale = read(c"persist.sys.locale")
+        .or_else(|| read(c"ro.product.locale"))
+        .unwrap_or_else(|| "en-US".to_owned());
+    // `en-US` → `en_US.UTF-8`; a script (`sr-Latn-RS`) is left out.
+    let mut parts = locale.split('-');
+    let language = parts.next().unwrap_or("en");
+    let region = parts.filter(|part| part.len() == 2).last();
+    let lang = match region {
+        Some(region) => format!("{language}_{region}.UTF-8"),
+        None => format!("{language}.UTF-8"),
+    };
+    // No other thread of the application but the logger runs yet, and it
+    // does not read the environment.
+    std::env::set_var("LANG", lang);
+}
+
+/// Android drops what a process writes to its standard output and error:
+/// they go to logcat instead, under the tag `paperplane`, the logs of the
+/// application and of TDLib included.
+#[cfg(target_os = "android")]
+fn redirect_stdio_to_logcat() {
+    use std::io::BufRead;
+    use std::os::fd::FromRawFd;
+
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_write(
+            prio: libc::c_int,
+            tag: *const libc::c_char,
+            text: *const libc::c_char,
+        ) -> libc::c_int;
+    }
+    const ANDROID_LOG_INFO: libc::c_int = 4;
+
+    let mut fds = [0; 2];
+    // SAFETY: `fds` has room for the two descriptors of the pipe.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    // SAFETY: the descriptors were just opened.
+    unsafe {
+        libc::dup2(fds[1], libc::STDOUT_FILENO);
+        libc::dup2(fds[1], libc::STDERR_FILENO);
+        libc::close(fds[1]);
+    }
+    // SAFETY: the read end of the pipe is owned by the file from now on.
+    let reader = std::io::BufReader::new(unsafe { std::fs::File::from_raw_fd(fds[0]) });
+    std::thread::spawn(move || {
+        let tag = c"paperplane";
+        for line in reader.split(b'\n').map_while(Result::ok) {
+            let mut line = line;
+            line.retain(|&b| b != 0);
+            line.push(0);
+            // SAFETY: both strings end with a NUL byte.
+            unsafe {
+                __android_log_write(ANDROID_LOG_INFO, tag.as_ptr(), line.as_ptr().cast());
+            }
+        }
+    });
 }
 
 fn run() -> glib::ExitCode {

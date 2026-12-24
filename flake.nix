@@ -411,6 +411,8 @@
             ];
             ANDROID_HOME = "${sdk}/libexec/android-sdk";
             ANDROID_NDK_ROOT = "${sdk}/libexec/android-sdk/ndk/27.3.13750724";
+            # The symbolic icons, which the APK carries (src/meson.build)
+            ADWAITA_ICON_THEME = "${pkgs.adwaita-icon-theme}/share/icons/Adwaita";
             GI_TYPELIB_PATH = "${pkgs.appstream}/lib/girepository-1.0";
             # The aapt2 that Gradle downloads does not run on NixOS
             GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/libexec/android-sdk/build-tools/36.0.0/aapt2";

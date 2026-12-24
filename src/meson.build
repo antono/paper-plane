@@ -129,6 +129,10 @@ if android
     # Line tables are enough for the backtraces of the prototype, and keep
     # the debug library small
     'CARGO_PROFILE_DEV_DEBUG=line-tables-only',
+    # The thread of GTK on Android has the default stack of bionic (about
+    # 1 MiB, not the 8 MiB of a main thread): the frames of unoptimized code,
+    # as of the handling of the updates of TDLib, overflow it.
+    'CARGO_PROFILE_DEV_OPT_LEVEL=1',
   ]
   android_features = [
     '--no-default-features',
@@ -164,6 +168,16 @@ if android
     meson.get_external_property('sys_root', '') / 'usr/lib' / rust_triple / 'libc++_shared.so',
     install_dir: get_option('libdir'),
   )
+
+  # Android has no icon theme: the symbolic icons of Adwaita, which the
+  # interface of GTK, libadwaita and Paper Plane uses, from the android dev
+  # shell of the flake.
+  adwaita_icons = run_command('sh', '-c', 'echo "$ADWAITA_ICON_THEME"', check: true).stdout().strip()
+  if adwaita_icons == ''
+    error('ADWAITA_ICON_THEME is not set: build in the android dev shell of the flake')
+  endif
+  install_data(adwaita_icons / 'index.theme', install_dir: get_option('datadir') / 'icons/Adwaita', install_tag: 'runtime')
+  install_subdir(adwaita_icons / 'symbolic', install_dir: get_option('datadir') / 'icons/Adwaita', install_tag: 'runtime')
   subdir_done()
 endif
 

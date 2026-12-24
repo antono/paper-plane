@@ -82,6 +82,23 @@ mod imp {
     impl WindowImpl for Window {
         // Save window state on delete event
         fn close_request(&self) -> glib::Propagation {
+            // The back button of Android closes the window: it goes back a
+            // step instead, and with nothing left to go back to, puts the
+            // application in the background as other applications do.
+            if cfg!(target_os = "android") {
+                let obj = self.obj();
+                if let Some(dialog) = adw::prelude::AdwApplicationWindowExt::visible_dialog(&*obj) {
+                    adw::prelude::AdwDialogExt::close(&dialog);
+                } else if !obj
+                    .client_manager_view()
+                    .session()
+                    .is_some_and(|session| session.navigate_back())
+                {
+                    obj.minimize();
+                }
+                return glib::Propagation::Stop;
+            }
+
             if let Err(err) = self.obj().save_window_size() {
                 log::warn!("Failed to save window state, {}", err);
             }

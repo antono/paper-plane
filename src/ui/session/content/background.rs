@@ -89,11 +89,10 @@ mod imp {
 
             let obj = self.obj();
 
-            let pattern = gdk::Texture::from_resource("/app/drey/paper-plane/images/pattern.svg");
+            let pattern = super::svg_texture("/app/drey/paper-plane/images/pattern.svg");
 
             self.pattern.set(pattern).unwrap();
-            let ghost_pattern =
-                gdk::Texture::from_resource("/app/drey/paper-plane/images/ghost-pattern.svg");
+            let ghost_pattern = super::svg_texture("/app/drey/paper-plane/images/ghost-pattern.svg");
             self.ghost_pattern.set(ghost_pattern).unwrap();
 
             let style_manager = adw::StyleManager::default();
@@ -484,4 +483,34 @@ fn hard_coded_themes(dark: bool) -> tdlib::types::ThemeSettings {
     } else {
         theme(dark, vec![0x94dae9, 0x9aeddb, 0x94c3f6, 0xac96f7])
     }
+}
+
+/// The texture of an SVG file of the resources.
+#[cfg(not(target_os = "android"))]
+fn svg_texture(path: &str) -> gdk::Texture {
+    gdk::Texture::from_resource(path)
+}
+
+/// The texture of an SVG file of the resources. Android has no SVG loader
+/// of gdk-pixbuf (librsvg): GTK's own renderer of SVG draws it instead.
+#[cfg(target_os = "android")]
+fn svg_texture(path: &str) -> gdk::Texture {
+    use gtk::gsk::prelude::*;
+
+    let svg = gtk::Svg::from_resource(path);
+    let width = svg.intrinsic_width().max(1);
+    let height = svg.intrinsic_height().max(1);
+    let snapshot = gtk::Snapshot::new();
+    svg.snapshot(&snapshot, f64::from(width), f64::from(height));
+    let bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+    let node = snapshot
+        .to_node()
+        .unwrap_or_else(|| gtk::gsk::ColorNode::new(&gdk::RGBA::TRANSPARENT, &bounds).upcast());
+    let renderer = gtk::gsk::CairoRenderer::new();
+    renderer
+        .realize_for_display(&gdk::Display::default().unwrap())
+        .expect("Failed to realize a Cairo renderer");
+    let texture = renderer.render_texture(&node, Some(&bounds));
+    renderer.unrealize();
+    texture
 }

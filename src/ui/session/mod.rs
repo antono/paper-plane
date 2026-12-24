@@ -365,6 +365,22 @@ impl Session {
         imp.sidebar.begin_chats_search();
     }
 
+    /// Goes back one step, as the back button of Android asks: closes the
+    /// media viewer, leaves the chat for the chat list when they do not fit
+    /// side by side, or pops a page of the sidebar. Whether it went back.
+    pub(crate) fn navigate_back(&self) -> bool {
+        let imp = self.imp();
+        if imp.media_viewer.is_visible() {
+            imp.media_viewer.close();
+            return true;
+        }
+        if imp.split_view.is_collapsed() && imp.split_view.shows_content() {
+            imp.split_view.set_show_content(false);
+            return true;
+        }
+        imp.sidebar.navigate_back()
+    }
+
     /// Handles a hotkey of the session or of the chat list.
     fn handle_hotkey(&self, action: &str, arg: Option<i32>) -> bool {
         let imp = self.imp();

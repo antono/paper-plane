@@ -367,6 +367,13 @@ impl Sidebar {
         self.imp().navigation_view.push_by_tag("sessions");
     }
 
+    /// Pops the page of the sidebar on top (the search, the archive, …), if
+    /// there is one over the chats. Whether it popped one.
+    pub(crate) fn navigate_back(&self) -> bool {
+        let navigation_view = &self.imp().navigation_view;
+        navigation_view.navigation_stack().n_items() > 1 && navigation_view.pop()
+    }
+
     pub(crate) fn begin_chats_search(&self) {
         let imp = self.imp();
         imp.search.reset();

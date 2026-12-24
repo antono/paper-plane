@@ -35,6 +35,15 @@ which returns the untranslated strings.
 - `build-aux/android/android.cross`: no pkg-config for the host machine,
   else the libraries of the dev shell (built for the build machine) are
   found instead of the subprojects.
+- Android differs from a desktop in a few ways that `src/main.rs` and the
+  build make up for: no `HOME`, `XDG_CACHE_HOME`, `TMPDIR` nor `LANG` (they
+  are set from the internal directory of the application and the locale of
+  the system), standard output and error go to logcat (tag `paperplane`),
+  the back button closes the window (it goes back a step, else the
+  application goes to the background), the thread of GTK has a stack of
+  about 1 MiB (the Rust code is built with `opt-level=1`), there is no icon
+  theme (the symbolic icons of Adwaita are packed) and no SVG loader of
+  gdk-pixbuf (GtkSvg draws the SVG files of the resources).
 - TDLib and libvpx are built beforehand, into `_android/deps/<abi>`:
   `build-tdlib.sh` (the scripts of TDLib's `example/android`) and
   `build-vpx.sh`.
@@ -71,13 +80,15 @@ nix develop .#android-emulator
 avdmanager create avd -n paper-plane -k "system-images;android-36;google_apis;x86_64" -d pixel_7
 emulator -avd paper-plane &
 adb install .pixiewood/android/app/build/outputs/apk/debug/app-x86_64-debug.apk
-adb logcat | grep -E 'GTK|Gdk|GLib|DLTD|paperplane'
+adb logcat -s paperplane:* DLTD:* AndroidRuntime:E DEBUG:F
 ```
 
 ## Known gaps
 
-- The logo of the welcome page is missing: the icons of the application are
-  not in an icon theme on Android.
+- The libraries are not aligned to pages of 16 KiB: Android 16 warns about
+  it at every start of the debug APK ("Don't Show Again" silences it).
+- The chat background has no animated gradient: the renderer of GTK on
+  Android does not support GL shaders (the snow neither).
 - The debug APK is about 440 MB (the debug Rust library is 260 MB): a
   release build is not set up yet.
 - Notifications, the file chooser and keeping TDLib running in the
