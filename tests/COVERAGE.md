@@ -354,6 +354,11 @@ that message and then the next older one, and the list of all pinned ones to
 jump to one or unpin them: `e2e:pinned-messages`. Forums, whose topics have
 their own pinned messages, have no bar yet.
 
+Autoplay of GIFs (fix/gif-preview-autoplay, the `autoplay-animations`
+setting, on by default): a GIF plays muted and looping once it is downloaded
+and visible, and a click pauses it: `e2e:gifs-autoplay`;
+`e2e:gifs-play-and-pause-on-click` runs with autoplay off.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
