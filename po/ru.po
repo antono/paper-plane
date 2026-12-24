@@ -67,6 +67,16 @@ msgstr "Цветовая схема"
 msgid "The color scheme to be used in the app"
 msgstr "Цветовая схема, которая будет использоваться в приложении"
 
+msgid "Chat List Width"
+msgstr "Ширина списка чатов"
+
+msgid ""
+"The width in pixels the list of chats was resized to by dragging its edge, "
+"at most half of the window. 0 gives the automatic width."
+msgstr ""
+"Ширина в пикселях, до которой список чатов растянут перетаскиванием его "
+"края, не больше половины окна. 0 — автоматическая ширина."
+
 #: data/app.drey.PaperPlane.metainfo.xml.in.in:10
 msgid ""
 "Paper Plane is an alternative Telegram client. It uses libadwaita for its "
