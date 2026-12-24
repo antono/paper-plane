@@ -188,7 +188,7 @@ impl Client {
             application_opts.client_id,
             application_opts.client_secret.to_string(),
             system_language_code,
-            "Desktop".into(),
+            "Paper Plane".into(),
             String::new(),
             config::VERSION.into(),
             self.id(),
