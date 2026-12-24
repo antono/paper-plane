@@ -339,6 +339,15 @@ mod imp {
                 },
             );
             klass.install_action_async(
+                "chat-history.save-message",
+                Some(glib::VariantTy::INT64),
+                |widget, _, variant| async move {
+                    if let Some(message_id) = variant.and_then(|v| v.get()) {
+                        widget.save_message(message_id).await;
+                    }
+                },
+            );
+            klass.install_action_async(
                 "chat-history.delete-selected",
                 None,
                 |widget, _, _| async move {
@@ -949,6 +958,50 @@ impl ChatHistory {
         self.forward_selected().await;
     }
 
+    /// Forwards one message (a whole media album if it is one) to the Saved
+    /// Messages, without the chat picker and without selecting it.
+    pub(crate) async fn save_message(&self, message_id: i64) {
+        let Some(chat) = self.chat() else {
+            return;
+        };
+        let Some(message) = chat.message(message_id) else {
+            return;
+        };
+        let messages = match message.media_album() {
+            Some(album) if album.len() >= 2 => album.messages(),
+            _ => vec![message],
+        };
+
+        // Whether a message can be forwarded is only known after TDLib was
+        // asked, which is normally done lazily.
+        futures::future::join_all(messages.iter().map(|m| m.load_properties())).await;
+        self.save_messages(&chat, &messages).await;
+    }
+
+    /// Forwards the messages of the chat, whose properties are loaded, to
+    /// the Saved Messages and tells how it went.
+    async fn save_messages(&self, chat: &model::Chat, messages: &[model::Message]) {
+        let toast = if !messages.iter().all(|m| m.can_be_forwarded()) {
+            gettext("This message can't be forwarded")
+        } else {
+            let ids = messages.iter().map(|m| m.id()).collect();
+            let saved = match chat.session_().saved_messages_chat().await {
+                Ok(target) => target.forward_messages(chat, ids).await,
+                Err(e) => Err(e),
+            };
+            match saved {
+                Ok(()) => gettext("Saved to Saved Messages"),
+                Err(e) => {
+                    log::warn!("Error saving a message to the Saved Messages: {e:?}");
+                    gettext("Could not forward the messages")
+                }
+            }
+        };
+        if self.ancestor(adw::ToastOverlay::static_type()).is_some() {
+            utils::show_toast(self, toast);
+        }
+    }
+
     /// Asks for the chat to forward the selected messages to.
     async fn forward_selected(&self) {
         let imp = self.imp();
@@ -1051,7 +1104,10 @@ impl ChatHistory {
                 if self.chat().as_ref() == Some(chat) {
                     self.imp().selection.clear();
                 }
-                gettext_f("Forwarded to {chat}", &[("chat", &target.title())])
+                gettext_f(
+                    "Forwarded to {chat}",
+                    &[("chat", &expressions::chat_display_name_of(target))],
+                )
             }
             Err(e) => {
                 log::warn!("Error forwarding messages: {e:?}");

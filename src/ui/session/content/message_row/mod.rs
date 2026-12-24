@@ -152,6 +152,11 @@ mod imp {
                 widget.forward()
             });
             klass.install_action(
+                "message-row.save-to-saved-messages",
+                None,
+                move |widget, _, _| widget.save_to_saved_messages(),
+            );
+            klass.install_action(
                 "message-row.show-edit-history",
                 None,
                 move |widget, _, _| widget.show_edit_history(),
@@ -349,6 +354,17 @@ impl Row {
             // No chat history above the row: nothing to do
             let _ = self.activate_action(
                 "chat-history.forward-message",
+                Some(&message.id().to_variant()),
+            );
+        }
+    }
+
+    /// Forwards the message to the Saved Messages.
+    fn save_to_saved_messages(&self) {
+        if let Ok(message) = self.message().downcast::<model::Message>() {
+            // No chat history above the row: nothing to do
+            let _ = self.activate_action(
+                "chat-history.save-message",
                 Some(&message.id().to_variant()),
             );
         }
@@ -867,6 +883,16 @@ impl Row {
         self.action_set_enabled(
             "message-row.forward",
             message.is_some() && !is_deleted && !self.selection_active(),
+        );
+
+        // In the Saved Messages the message is saved already.
+        self.action_set_enabled(
+            "message-row.save-to-saved-messages",
+            message
+                .as_ref()
+                .is_some_and(|message| !message.chat_().is_own_chat())
+                && !is_deleted
+                && !self.selection_active(),
         );
 
         if let Some(message) = &message {

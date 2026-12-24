@@ -1547,6 +1547,31 @@ def test_selection_delete(app):
     app.assert_all_requests_supported()
 
 
+def test_save_to_saved_messages(app):
+    """"Save to Saved Messages" of the menu of a message forwards it to the
+    chat of the user with themselves, which TDLib is asked for, without a
+    selection and without the chat picker."""
+    open_selection_chat(app, 1001, 4)
+    app.action("auto-history-action", "('save-message', int64 3)")
+    requests = app.wait_for("forwardMessages", lambda: app.requests("forwardMessages"))
+    request = requests[0]["request"]
+    assert request["chat_id"] == 137, request
+    assert request["from_chat_id"] == 1001, request
+    assert request["message_ids"] == [3], request
+    assert request["send_copy"] is False, request
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [137]
+    assert not selection(app)[0]
+
+    # Once more: the chat is known by now
+    app.action("auto-history-action", "('save-message', int64 1)")
+    app.wait_for("the second forwardMessages", lambda: len(app.requests("forwardMessages")) == 2)
+    assert app.requests("forwardMessages")[1]["request"]["chat_id"] == 137
+    assert len(app.requests("createPrivateChat")) == 1
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_selection_forward(app):
     """Forwarding sends one forwardMessages request to the picked chat with
     the selected messages, and ends the selection."""
@@ -2676,6 +2701,7 @@ TESTS = [
     ("selection-copy-and-reply", "selection.json", test_selection_copy_and_reply),
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
+    ("save-to-saved-messages", "selection.json", test_save_to_saved_messages),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),

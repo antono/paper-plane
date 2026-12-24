@@ -39,6 +39,12 @@ menu model {
     }
 
     item {
+      label: _("Save to Saved _Messages");
+      action: "message-row.save-to-saved-messages";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("_Select");
       action: "message-row.select";
       hidden-when: "action-disabled";

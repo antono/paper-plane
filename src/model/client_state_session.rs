@@ -236,6 +236,28 @@ impl ClientStateSession {
             .join(bot_user_id.to_string())
     }
 
+    /// The chat of the user with themselves (the Saved Messages), if TDLib
+    /// has told about it already.
+    pub(crate) fn own_chat(&self) -> Option<model::Chat> {
+        self.try_chat(self.me()?.id())
+            .filter(model::Chat::is_own_chat)
+    }
+
+    /// The Saved Messages, asked from TDLib if it has not told about the chat
+    /// yet (it has none before the first message is saved).
+    pub(crate) async fn saved_messages_chat(&self) -> Result<model::Chat, tdlib::types::Error> {
+        if let Some(chat) = self.own_chat() {
+            return Ok(chat);
+        }
+        let gone = || tdlib::types::Error {
+            code: 500,
+            message: "The Saved Messages are not known".to_owned(),
+        };
+        let (me, client) = self.me().zip(self.client()).ok_or_else(gone)?;
+        tdlib::functions::create_private_chat(me.id(), false, client.id()).await?;
+        self.own_chat().ok_or_else(gone)
+    }
+
     /// Returns the `model::Chat` of the specified id, if present.
     pub(crate) fn try_chat(&self, id: ChatId) -> Option<model::Chat> {
         self.imp().chats.borrow().get(&id).cloned()

@@ -1120,8 +1120,11 @@ impl Application {
             log::warn!("auto-history-action: no chat history");
             return;
         };
-        let parameter = matches!(name, "jump-to-message" | "reply" | "toggle-selection")
-            .then(|| message_id.to_variant());
+        let parameter = matches!(
+            name,
+            "jump-to-message" | "reply" | "save-message" | "toggle-selection"
+        )
+        .then(|| message_id.to_variant());
         if let Err(e) = history.activate_action(&format!("chat-history.{name}"), parameter.as_ref())
         {
             log::warn!("auto-history-action: {e}");
