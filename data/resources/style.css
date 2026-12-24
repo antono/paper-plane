@@ -543,6 +543,14 @@ mediadownloadbutton:active {
   opacity: 0.7;
 }
 
+/* The play button above a GIF or a video that is not playing. */
+.media-play-button {
+  background-color: alpha(black, 0.6);
+  color: white;
+  border-radius: 9999px;
+  padding: 12px;
+}
+
 messagebubble.media mediapicture {
   min-width: 150px;
   min-height: 100px;
