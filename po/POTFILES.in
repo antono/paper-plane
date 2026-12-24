@@ -142,6 +142,8 @@ src/ui/session/content/message_row/video.rs
 src/ui/session/content/mini_app/mod.rs
 src/ui/session/content/mod.blp
 src/ui/session/content/mod.rs
+src/ui/session/content/pinned.rs
+src/ui/session/content/pinned_bar.rs
 src/ui/session/content/save_media.rs
 src/ui/session/content/send_media_window.blp
 src/ui/session/content/send_media_window.rs

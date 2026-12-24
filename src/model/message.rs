@@ -80,6 +80,13 @@ mod imp {
         pub(super) can_be_deleted_for_all_users: Cell<bool>,
         #[property(get, set)]
         pub(super) can_be_forwarded: Cell<bool>,
+        /// Whether the message can be pinned or unpinned, as TDLib says (the
+        /// rights of the user in the chat included).
+        #[property(get, set)]
+        pub(super) can_be_pinned: Cell<bool>,
+        /// Whether the message is pinned in its chat.
+        #[property(get, set)]
+        pub(super) is_pinned: Cell<bool>,
         #[property(get, set, construct_only)]
         pub(super) sending_state: OnceCell<Option<model::BoxedMessageSendingState>>,
         #[property(get, set, construct_only)]
@@ -212,6 +219,7 @@ impl Message {
         imp.content
             .replace(model::BoxedMessageContent(td_message.content));
         imp.is_edited.set(td_message.edit_date > 0);
+        imp.is_pinned.set(td_message.is_pinned);
         imp.reply_markup
             .replace(td_message.reply_markup.map(model::BoxedReplyMarkup));
 
@@ -270,6 +278,7 @@ impl Message {
                 self.set_can_be_deleted_only_for_self(properties.can_be_deleted_only_for_self);
                 self.set_can_be_deleted_for_all_users(properties.can_be_deleted_for_all_users);
                 self.set_can_be_forwarded(properties.can_be_forwarded);
+                self.set_can_be_pinned(properties.can_be_pinned);
                 self.imp().properties_fetched.set(true);
             }
             Err(e) => log::warn!("Error getting message properties: {e:?}"),
@@ -308,8 +317,34 @@ impl Message {
                 self.set_reply_markup(data.reply_markup.map(model::BoxedReplyMarkup));
             }
             MessageInteractionInfo(data) => self.interaction_info().update(data.interaction_info),
+            MessageIsPinned(data) => self.set_is_pinned(data.is_pinned),
             _ => {}
         }
+    }
+
+    /// Pins the message in its chat. `disable_notification` pins it silently
+    /// (groups); `only_for_self` pins it only for the current user (private
+    /// chats).
+    pub(crate) async fn pin(
+        &self,
+        disable_notification: bool,
+        only_for_self: bool,
+    ) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::pin_chat_message(
+            chat.id(),
+            self.id(),
+            disable_notification,
+            only_for_self,
+            chat.client_id()?,
+        )
+        .await
+    }
+
+    /// Unpins the message in its chat, for everybody it is pinned for.
+    pub(crate) async fn unpin(&self) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::unpin_chat_message(chat.id(), self.id(), chat.client_id()?).await
     }
 
     /// Deletes the message. A message that is already deleted, and only

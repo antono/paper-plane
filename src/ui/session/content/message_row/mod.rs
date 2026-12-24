@@ -175,6 +175,12 @@ mod imp {
             klass.install_action("message-row.stop-poll", None, move |widget, _, _| {
                 widget.show_stop_poll_dialog()
             });
+            klass.install_action("message-row.pin", None, move |widget, _, _| {
+                widget.toggle_pinned(true)
+            });
+            klass.install_action("message-row.unpin", None, move |widget, _, _| {
+                widget.toggle_pinned(false)
+            });
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -587,6 +593,24 @@ impl Row {
         ));
     }
 
+    /// Asks whether to pin or unpin the message, and does it.
+    fn toggle_pinned(&self, pin: bool) {
+        let Ok(message) = self.message().downcast::<model::Message>() else {
+            return;
+        };
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                if pin {
+                    super::pinned::pin(&obj, &message).await;
+                } else {
+                    super::pinned::unpin(&obj, &message).await;
+                }
+            }
+        ));
+    }
+
     /// Removes the deleted message from the message archive, and so from the
     /// chat history.
     fn forget_deleted(&self) {
@@ -809,6 +833,8 @@ impl Row {
                 "can-be-edited",
                 "can-be-deleted-only-for-self",
                 "can-be-deleted-for-all-users",
+                "can-be-pinned",
+                "is-pinned",
                 "deleted-at",
                 "is-edited",
                 // The vote of the user and the state of a poll.
@@ -982,6 +1008,12 @@ impl Row {
             "message-row.react-menu",
             !is_deleted && message.as_ref().is_some_and(|m| m.chat_().can_react()),
         );
+        let can_pin = !is_deleted
+            && !self.selection_active()
+            && message.as_ref().is_some_and(|m| m.can_be_pinned());
+        let is_pinned = message.as_ref().is_some_and(model::Message::is_pinned);
+        self.action_set_enabled("message-row.pin", can_pin && !is_pinned);
+        self.action_set_enabled("message-row.unpin", can_pin && is_pinned);
         self.action_set_enabled("message-row.forget-deleted", is_deleted);
         let poll = message
             .as_ref()

@@ -107,6 +107,11 @@
       <summary>Ghost Mode</summary>
       <description>Whether messages are read without telling Telegram: the messages that are viewed stay unread, and their senders get no read receipt.</description>
     </key>
+    <key name="hidden-pinned-messages" type="a{xx}">
+      <default>{}</default>
+      <summary>Hidden Pinned Messages</summary>
+      <description>The chats whose pinned message bar was hidden by a user who cannot unpin messages there, with the pinned message that was shown. The bar shows up again when another message is pinned.</description>
+    </key>
     <key name="mcp-mode" type="s">
       <choices>
         <choice value="off"/>
