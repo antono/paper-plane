@@ -89,7 +89,7 @@
           webkitgtk_6_0
         ];
 
-      version = "0.4.3";
+      version = "0.5.0";
 
       # The vendored crates, shared by the dependencies and the application:
       # Cargo tells crates apart by the path of their sources, so building

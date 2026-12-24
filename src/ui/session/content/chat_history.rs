@@ -210,6 +210,13 @@ mod imp {
         pub(super) list_view: TemplateChild<gtk::ListView>,
         #[template_child]
         pub(super) chat_action_bar: TemplateChild<ui::ChatActionBar>,
+        #[template_child]
+        pub(super) pinned_bar: TemplateChild<ui::PinnedBar>,
+        /// The last scroll position, to tell scrolls down from scrolls up.
+        pub(super) last_scroll_value: Cell<f64>,
+        /// Whether the newest message on screen is to be told to the pinned
+        /// message bar, see `update_pinned_bar`.
+        pub(super) pinned_bar_update_scheduled: Cell<bool>,
     }
 
     impl ChatHistory {
@@ -570,12 +577,26 @@ mod imp {
             ));
             self.scrolled_window.add_controller(press);
 
+            self.pinned_bar.connect_jump(clone!(
+                #[weak]
+                obj,
+                move |_, message_id| obj.jump_to_message(message_id)
+            ));
+
             let adj = self.list_view.vadjustment().unwrap();
             adj.connect_value_changed(clone!(
                 #[weak]
                 obj,
                 move |adj| {
                     obj.schedule_view_messages();
+                    obj.schedule_pinned_bar_update();
+                    let imp = obj.imp();
+                    if adj.value() > imp.last_scroll_value.replace(adj.value())
+                        && !imp.is_auto_scrolling.get()
+                        && !imp.is_loading_messages.get()
+                    {
+                        imp.pinned_bar.scrolled_down();
+                    }
 
                     let imp = obj.imp();
                     imp.last_scroll_time.set(glib::monotonic_time());
@@ -691,6 +712,7 @@ mod imp {
                 #[weak]
                 obj,
                 move |_| {
+                    obj.schedule_pinned_bar_update();
                     // The slide follows the bottom by itself.
                     if obj.imp().slide_animation.borrow().is_some() {
                         return;
@@ -835,6 +857,56 @@ impl ChatHistory {
             _ if action.starts_with("chat-action-bar.") => hotkeys::activate(bar, action, arg),
             _ => hotkeys::activate(self, action, arg),
         }
+    }
+
+    /// The pinned message bar.
+    pub(crate) fn pinned_bar(&self) -> ui::PinnedBar {
+        self.imp().pinned_bar.get()
+    }
+
+    /// Tells the pinned message bar the newest message on screen, once the
+    /// history is laid out.
+    fn schedule_pinned_bar_update(&self) {
+        let imp = self.imp();
+        if imp.pinned_bar_update_scheduled.replace(true) {
+            return;
+        }
+        glib::idle_add_local_once(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move || {
+                obj.imp().pinned_bar_update_scheduled.set(false);
+                obj.update_pinned_bar();
+            }
+        ));
+    }
+
+    fn update_pinned_bar(&self) {
+        let imp = self.imp();
+        let viewport = &*imp.scrolled_window;
+        let height = viewport.height() as f32;
+        let mut bottom: Option<i64> = None;
+        let mut child = imp.list_view.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            let Some(row) = widget.first_child().and_downcast::<ui::ChatHistoryRow>() else {
+                continue;
+            };
+            let Some(bounds) = widget.compute_bounds(viewport) else {
+                continue;
+            };
+            if bounds.y() >= height || bounds.y() + bounds.height() <= 0.0 {
+                continue;
+            }
+            let id = row
+                .item()
+                .and_downcast::<model::ChatHistoryItem>()
+                .and_then(|item| item.message().map(|m| m.id()));
+            if let Some(id) = id {
+                bottom = Some(bottom.map_or(id, |bottom| bottom.max(id)));
+            }
+        }
+        imp.pinned_bar.set_bottom_message(bottom);
     }
 
     /// The messages of the history that are shown, the oldest first, with
@@ -1316,6 +1388,23 @@ impl ChatHistory {
     /// of a message in it.
     pub(crate) fn open_profile(&self, chat: &model::Chat) {
         let dialog = ui::ChatInfoWindow::new(chat);
+        // The Message button would open the chat that is open already.
+        dialog.set_shows_message_button(self.chat().as_ref() != Some(chat));
+        // The chat of a user opens in place of the profiles, e.g. of the
+        // user over that of their group.
+        dialog.connect_open_chat(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat| {
+                if let Some(session) = obj
+                    .ancestor(ui::Session::static_type())
+                    .and_downcast::<ui::Session>()
+                {
+                    session.open_chat(chat.id());
+                }
+                obj.close_profiles();
+            }
+        ));
         // E.g. a member of a group opens over the profile of the group.
         dialog.connect_open_profile(clone!(
             #[weak(rename_to = obj)]
@@ -1357,6 +1446,29 @@ impl ChatHistory {
             }
         ));
         dialog.present(Some(self));
+    }
+
+    /// Closes the profiles shown over the window, e.g. that of a member over
+    /// that of their group.
+    fn close_profiles(&self) {
+        let Some(root) = self.root() else {
+            return;
+        };
+        let mut widgets = vec![root.upcast::<gtk::Widget>()];
+        while let Some(widget) = widgets.pop() {
+            match widget.downcast::<ui::ChatInfoWindow>() {
+                Ok(dialog) => {
+                    dialog.close();
+                }
+                Err(widget) => {
+                    let mut child = widget.first_child();
+                    while let Some(c) = child {
+                        child = c.next_sibling();
+                        widgets.push(c);
+                    }
+                }
+            }
+        }
     }
 
     async fn show_leave_chat_dialog(&self) {

@@ -27,11 +27,13 @@ use crate::utils;
 
 mod members;
 mod shared_media;
+mod user_actions;
 
 use members::MemberAction;
 use members::MyRights;
 use shared_media::SharedMediaKind;
 use shared_media::SharedMediaTile;
+use user_actions::UserAction;
 
 mod imp {
     use super::*;
@@ -46,6 +48,12 @@ mod imp {
         pub(super) name_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) subtitle_label: TemplateChild<gtk::Inscription>,
+        #[template_child]
+        pub(super) user_actions_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) message_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) user_menu_button: TemplateChild<gtk::MenuButton>,
         #[template_child]
         pub(super) info_list: TemplateChild<gtk::ListBox>,
         #[template_child]
@@ -109,6 +117,18 @@ mod imp {
         fn class_init(klass: &mut Self::Class) {
             klass.bind_template();
             klass.bind_template_callbacks();
+
+            for action in [
+                UserAction::Block,
+                UserAction::Unblock,
+                UserAction::ReportSpam,
+            ] {
+                klass.install_action(
+                    &format!("profile.{}", action.name()),
+                    None,
+                    move |obj, _, _| obj.on_user_action(action),
+                );
+            }
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -136,6 +156,11 @@ mod imp {
                     // became, so that it is opened instead. The dialog
                     // closes itself right after.
                     Signal::builder("chat-upgraded")
+                        .param_types([model::Chat::static_type()])
+                        .build(),
+                    // Emitted with the private chat of the profile when the
+                    // Message button is clicked, so that it is opened.
+                    Signal::builder("open-chat")
                         .param_types([model::Chat::static_type()])
                         .build(),
                 ]
@@ -192,6 +217,11 @@ mod imp {
             }
 
             glib::Propagation::Proceed
+        }
+
+        #[template_callback]
+        fn on_message_clicked(&self) {
+            self.obj().open_chat();
         }
 
         #[template_callback]
@@ -323,6 +353,19 @@ impl ChatInfoWindow {
         )
     }
 
+    /// Calls `f` with the private chat of the profile when the user wants to
+    /// write to its user, from the Message button.
+    pub(crate) fn connect_open_chat<F: Fn(&Self, model::Chat) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "open-chat",
+            false,
+            glib::closure_local!(move |obj: &Self, chat: model::Chat| f(obj, chat)),
+        )
+    }
+
     fn setup_window(&self) {
         let imp = self.imp();
         let chat_expression = Self::this_expression("chat");
@@ -349,6 +392,7 @@ impl ChatInfoWindow {
             }
         }
 
+        self.setup_user_actions();
         self.setup_shared_media();
     }
 
@@ -983,6 +1027,18 @@ impl ChatInfoWindow {
             .flatten()
             .unwrap_or_default();
         let mut out = format!("profile-page\t{page}\n");
+        if imp.user_actions_box.is_visible() {
+            let actions: Vec<_> = self.user_actions().iter().map(|a| a.name()).collect();
+            out.push_str(&format!(
+                "profile-actions\t{}\t{}\n",
+                if imp.message_button.is_visible() {
+                    "message"
+                } else {
+                    ""
+                },
+                actions.join(",")
+            ));
+        }
         for member in imp.member_rows.borrow().iter() {
             if !member.row.is_child_visible() {
                 continue;
@@ -1042,8 +1098,10 @@ impl ChatInfoWindow {
     /// Does what a management row does, by `what`: `copy-link`,
     /// `create-link`, `reset-link` (not confirmed), `approve` with `arg`
     /// "true" or "false", `username` to make the group public with `arg`
-    /// (private if empty), or `search` for `arg` in the members. Used by the
-    /// automation of the end-to-end tests.
+    /// (private if empty), or `search` for `arg` in the members; in the
+    /// profile of a user, `message` as the Message button does, and `block`,
+    /// `unblock` or `report-spam` as the items of its menu do, confirmations
+    /// included. Used by the automation of the end-to-end tests.
     pub(crate) fn automation_manage(&self, what: &str, arg: &str) -> bool {
         let imp = self.imp();
         match what {
@@ -1074,7 +1132,14 @@ impl ChatInfoWindow {
                 imp.shared_stack.set_visible_child_name("members");
                 imp.search_entry.set_text(arg);
             }
-            _ => return false,
+            "message" if imp.message_button.is_visible() => imp.message_button.emit_clicked(),
+            action => {
+                let Some(action) = self.user_actions().into_iter().find(|a| a.name() == action)
+                else {
+                    return false;
+                };
+                self.on_user_action(action);
+            }
         }
         true
     }

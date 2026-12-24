@@ -101,6 +101,9 @@ mod imp {
             let obj = &*self.obj();
             let sidebar = utils::ancestor::<_, ui::Sidebar>(obj);
             let menu = sidebar.row_menu();
+            if let Some(chat) = obj.item().and_then(|item| item.chat()) {
+                sidebar.update_row_folder_menu(menu, &chat);
+            }
 
             menu.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 0, 0)));
             menu.unparent();

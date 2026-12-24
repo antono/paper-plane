@@ -14,6 +14,8 @@ mod media_viewer_page;
 mod message_row;
 mod message_selection;
 pub(crate) mod mini_app;
+mod pinned;
+mod pinned_bar;
 mod save_media;
 mod send_media_window;
 pub(crate) mod telegram_link;
@@ -66,6 +68,7 @@ pub(crate) use self::message_row::QuickReactions;
 pub(crate) use self::message_row::ReactionsChooser;
 pub(crate) use self::message_row::Row as MessageRow;
 pub(crate) use self::message_selection::MessageSelection;
+pub(crate) use self::pinned_bar::PinnedBar;
 pub(crate) use self::send_media_window::SendMediaWindow;
 use crate::model;
 

@@ -459,6 +459,10 @@ def test_login_with_phone_number(app):
         "the login screen",
         lambda: app.state().get("client-state", [""])[0] == "ClientStateAuth",
     )
+    # Telegram names the session after the device model in the list of
+    # active sessions of the account.
+    params = app.requests("setTdlibParameters")
+    assert params and params[0]["request"]["device_model"] == "Paper Plane", params
     app.action("auto-submit-phone", "'9996612345'")
     app.wait_for("the code request", lambda: app.requests("setAuthenticationPhoneNumber"))
     app.action("auto-submit-code", "'00000'")
@@ -627,8 +631,10 @@ def test_gifs_play_and_pause_on_click(app):
     (fix/gif-playback): the tile keeps its click handler once its stream is
     created, and counts as visible although the chat is scrolled. Before
     the click, the first frame of its MPEG4 thumbnail is the preview, not
-    the blurred minithumbnail (fix/gif-thumbnail)."""
+    the blurred minithumbnail (fix/gif-thumbnail). Autoplay is off, as
+    it would play the GIF before the click."""
     app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('autoplay-animations', false)")
     app.open_chat(1005)
     app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
     scroll = app.state()["scroll"]
@@ -732,6 +738,23 @@ def test_polls_vote_retract_and_stop(app):
     assert len(app.requests("stopPoll")) == 1
     assert poll(5)[2] == "results", poll(5)
 
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_autoplay(app):
+    """With autoplay on (the default), a GIF plays muted and looping once it
+    is downloaded and visible, with no click; a click pauses it."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+
+    def gif():
+        return app.state()["gifs"].get(32)
+
+    app.wait_for("the GIF playing by itself", lambda: gif() == "playing", 30)
+    assert app.state()["gif-shown"][32] == "stream", "the preview hides the playing GIF"
+    app.action("auto-click-animations")
+    app.wait_for("the GIF paused by a click", lambda: gif() == "paused")
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1102,6 +1125,59 @@ def test_scroll_down_button_is_shown_above_the_bottom(app):
     app.assert_all_requests_supported()
 
 
+def pinned_bar(app):
+    """The pinned message bar of the open chat: (shown, message id, title)."""
+    shown, message_id, title = app.state()["pinned"]
+    return shown == "true", int(message_id), title
+
+
+def test_pinned_messages(app):
+    """The pinned message bar shows the pinned message above the screen;
+    clicking it shows that message and then the next older one, and after
+    the oldest one the most recent again. A pinned message is followed with
+    updateMessageIsPinned; a chat without pinned messages has no bar."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for(
+        "the most recent pinned message in the bar",
+        lambda: pinned_bar(app) == (True, 30, "Pinned Message"),
+    )
+    assert any(
+        r["request"]["filter"]["@type"] == "searchMessagesFilterPinned"
+        for r in app.requests("searchChatMessages")
+    ), "the pinned messages were not asked for"
+    app.screenshot("pinned-bar")
+
+    app.action("auto-pinned-bar-click")
+    app.wait_for(
+        "the history at the pinned message, the older one in the bar",
+        lambda: (r := history_ids(app, 1001)) and 30 in r[1]
+        and pinned_bar(app) == (True, 5, "Previous Pinned Message"),
+    )
+    app.action("auto-pinned-bar-click")
+    app.wait_for(
+        "the history at the oldest pinned message, the most recent one in the bar",
+        lambda: (r := history_ids(app, 1001)) and 5 in r[1]
+        and pinned_bar(app) == (True, 30, "Pinned Message"),
+    )
+
+    # Pinned only for the user, as the dialog does by default in a private
+    # chat: the newest pinned message is shown at the bottom.
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.action("auto-pin", "(int64 50, false, true)")
+    app.wait_for(
+        "the new pinned message in the bar",
+        lambda: pinned_bar(app) == (True, 50, "Pinned Message"),
+    )
+    pins = app.requests("pinChatMessage")
+    assert pins and pins[-1]["request"]["only_for_self"] is True, pins
+
+    app.open_chat(1002)
+    app.wait_for("no bar without pinned messages", lambda: pinned_bar(app)[0] is False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_jump_to_message_and_back_to_the_newest(app):
     """Jumping to an old message (as a reply does) loads the history around
     it; the scroll-down button then re-opens the history at the newest
@@ -1211,7 +1287,11 @@ def test_mention_button_goes_to_the_unread_mentions(app):
             lambda: (s := app.state()) and corner(s)[2] == left and s,
         )
 
-    searches = app.requests("searchChatMessages")
+    # The pinned message bar searches the pinned messages of the chat.
+    searches = [
+        r for r in app.requests("searchChatMessages")
+        if r["request"]["filter"]["@type"] != "searchMessagesFilterPinned"
+    ]
     assert searches and all(
         r["request"]["filter"]["@type"] == "searchMessagesFilterUnreadMention"
         for r in searches
@@ -1248,6 +1328,27 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     for request in ("searchChats", "searchChatsOnServer", "searchContacts", "searchPublicChats"):
         assert app.requests(request), f"{request} was not requested"
         assert app.requests(request)[0]["request"]["query"] == "alice"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_search_finds_chats_in_the_other_layout(app):
+    """A query typed in the other keyboard layout finds the chats too:
+    "фдшсу" is "alice" typed on the Russian layout. The sidebar search asks
+    TDLib for both queries (TDLib itself ignores the case and the diacritics
+    but not the layout), and lists a chat once."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.action("auto-search", "'ФДШСУ'")
+    state = app.wait_for(
+        "the search results",
+        lambda: (s := app.state()) and "Alice Example" in s.get("search-results", []) and s,
+    )
+    results = state["search-results"]
+    assert results.count("Alice Example") == 1, results
+    assert "Bob Example" not in results, results
+    queries = [r["request"]["query"] for r in app.requests("searchChats")]
+    assert "ФДШСУ" in queries and "alice" in queries, queries
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1835,6 +1936,89 @@ def test_avatar_opens_the_profile_of_the_sender(app):
     assert state.get("open-chat", [None])[0] == "-1001370", state
     time.sleep(1)
     app.screenshot("avatar-profile")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_profile_message_block_and_report_spam(app):
+    """The profile of another user has a Message button, which opens their
+    chat, and a menu that blocks them after a confirmation, unblocks them,
+    and reports their chat as spam after a confirmation, with the reason the
+    server asks for. The button is not shown in the profile opened from
+    that chat."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the messages of the topic",
+        lambda: [m[0] for m in app.state()["messages"]] == [5, 3],
+    )
+    app.action("auto-avatar-click", "int64 5")
+    state = app.wait_for(
+        "Alice's profile",
+        lambda: (s := app.state()).get("profile") == ["1001"] and s.get("profile-actions") and s,
+    )
+    assert state["profile-actions"] == ["message", "block,report-spam"], state
+    time.sleep(1)
+    app.screenshot("profile-user-actions")
+
+    def actions():
+        return app.state().get("profile-actions")
+
+    def answer(heading, response):
+        app.wait_for(f"the dialog {heading}", lambda: app.state().get("alert") == [heading])
+        app.action("auto-dialog-response", f"'{response}'")
+
+    # Blocking asks first; the menu follows the update of the chat.
+    app.action("auto-manage", "('block', '')")
+    answer("Block Alice Example?", "block")
+    app.wait_for("Alice blocked", lambda: actions() == ["message", "unblock,report-spam"])
+    blocked = app.requests("setMessageSenderBlockList")
+    assert [r["request"]["sender_id"]["user_id"] for r in blocked] == [1001], blocked
+    assert blocked[0]["request"]["block_list"]["@type"] == "blockListMain", blocked
+    app.wait_for(
+        "the toast", lambda: "Alice Example is blocked" in "".join(app.state().get("toast", []))
+    )
+
+    # Unblocking does not ask.
+    app.action("auto-manage", "('unblock', '')")
+    app.wait_for("Alice unblocked", lambda: actions() == ["message", "block,report-spam"])
+    assert app.requests("setMessageSenderBlockList")[-1]["request"]["block_list"] is None
+
+    # A cancelled report sends nothing.
+    app.action("auto-manage", "('report-spam', '')")
+    answer("Report Spam?", "cancel")
+    time.sleep(0.5)
+    assert not app.requests("reportChat")
+
+    # The report asks the server, which wants a reason: the user picks Spam.
+    app.action("auto-manage", "('report-spam', '')")
+    answer("Report Spam?", "report")
+    answer("Report", "option-1")
+    app.wait_for(
+        "the thanks", lambda: "Thank you for your report" in "".join(app.state().get("toast", []))
+    )
+    reports = [r["request"] for r in app.requests("reportChat")]
+    assert [(r["chat_id"], r["option_id"], r["message_ids"]) for r in reports] == [
+        (1001, "", []),
+        (1001, "c3BhbQ==", []),
+    ], reports
+
+    # The Message button opens Alice's chat in place of the profile.
+    app.action("auto-manage", "('message', '')")
+    app.wait_for(
+        "Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001" and "profile" not in s,
+    )
+
+    # Her profile opened from her chat has no Message button.
+    app.action("auto-history-action", "('view-info', int64 0)")
+    state = app.wait_for(
+        "Alice's profile from her chat",
+        lambda: (s := app.state()).get("profile") == ["1001"] and s.get("profile-actions") and s,
+    )
+    assert state["profile-actions"] == ["", "block,report-spam"], state
     app.quit()
     app.assert_all_requests_supported()
 
@@ -2766,6 +2950,7 @@ def test_hotkeys_follow_the_config_file(app):
 
 
 TESTS = [
+    ("pinned-messages", "pinned.json", test_pinned_messages),
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
     ("composer-menu-on-long-press", "two-chats.json", test_composer_menu_on_long_press),
@@ -2777,6 +2962,7 @@ TESTS = [
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
+    ("gifs-autoplay", "animation.json", test_gifs_autoplay),
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
@@ -2793,6 +2979,7 @@ TESTS = [
     ("ghost-mode-keeps-viewed-messages-unread", "long-chat.json", test_ghost_mode_keeps_viewed_messages_unread),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("search-finds-chats-in-the-other-layout", "search.json", test_search_finds_chats_in_the_other_layout),
     ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
     ("contacts-open-the-chosen-chat", "search-open.json", test_contacts_open_the_chosen_chat),
     ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
@@ -2806,6 +2993,7 @@ TESTS = [
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
+    ("profile-message-block-and-report-spam", "forum.json", test_profile_message_block_and_report_spam),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
     ("group-members-and-management", "forum-owner.json", test_group_members_and_management),
     ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),

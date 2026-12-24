@@ -175,7 +175,7 @@ glib::wrapper! {
 }
 
 /// The names TDLib gives the icons of the chat folders.
-const FOLDER_ICONS: &[&str] = &[
+pub(super) const FOLDER_ICONS: &[&str] = &[
     "Airplane", "Book", "Bots", "Cat", "Channels", "Crown", "Favorite", "Flower", "Game", "Groups",
     "Home", "Light", "Like", "Love", "Mask", "Money", "Note", "Palette", "Party", "Private",
     "Setup", "Sport", "Study", "Trade", "Travel", "Unmuted", "Unread", "Work",
@@ -186,7 +186,7 @@ const FOLDER_ICONS: &[&str] = &[
 /// The icons are in the resources as `folder-<name>-symbolic`, made from
 /// the GNOME icon development kit; "All" has the icon of the main chat
 /// list, and "Custom" and unknown names a plain folder.
-fn folder_icon_name(icon: &str) -> String {
+pub(super) fn folder_icon_name(icon: &str) -> String {
     if icon == "All" {
         "all-chats-symbolic".to_owned()
     } else if FOLDER_ICONS.contains(&icon) {

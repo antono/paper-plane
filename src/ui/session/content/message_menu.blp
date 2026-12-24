@@ -45,6 +45,18 @@ menu model {
     }
 
     item {
+      label: _("_Pin");
+      action: "message-row.pin";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("U_npin");
+      action: "message-row.unpin";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("_Retract Vote");
       action: "message-row.retract-vote";
       hidden-when: "action-disabled";

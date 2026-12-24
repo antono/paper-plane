@@ -250,6 +250,9 @@ pub struct MessageSpec {
     /// A poll whose question is `text`.
     #[serde(default)]
     pub poll: Option<PollSpec>,
+    /// Whether the message is pinned.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// A poll of a scenario, and its state as the votes change it.
@@ -1236,6 +1239,7 @@ pub fn matches_search_filter(message: &types::Message, filter: &str) -> bool {
         "searchMessagesFilterVoiceNote" => matches!(message.content, C::MessageVoiceNote(_)),
         "searchMessagesFilterAudio" => matches!(message.content, C::MessageAudio(_)),
         "searchMessagesFilterUnreadMention" => message.contains_unread_mention,
+        "searchMessagesFilterPinned" => message.is_pinned,
         "searchMessagesFilterUrl" => match &message.content {
             C::MessageText(data) => !data.text.entities.is_empty() || data.link_preview.is_some(),
             _ => false,

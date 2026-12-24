@@ -27,21 +27,6 @@ chatfoldericon .unread-mask {
   padding: 1px;
 }
 
-headerbar .two-line-window-title {
-  padding: 0 9px;
-  margin: -1px 0;
-}
-
-headerbar .unread-label {
-  border-radius: 9999px;
-  background-color: @dark_2;
-  color: @accent_fg_color;
-  padding: 0 4px;
-  font-size: x-small;
-  font-weight: bold;
-  font-feature-settings: "tnum";
-}
-
 chatfoldericon .unread-label {
   border-radius: 9999px;
   background-color: @accent_bg_color;
@@ -1056,4 +1041,31 @@ forumtopicsbar .topic-badge {
   font-size: x-small;
   padding: 0 4px;
   margin: -4px -6px 0 0;
+}
+
+/* The pinned message bar above the chat history */
+pinnedbar {
+  padding: 3px 6px;
+}
+
+pinnedbar .pinned-message {
+  padding: 3px 6px;
+}
+
+pinnedbar .pinned-line {
+  min-width: 2px;
+  border-radius: 1px;
+  background-color: var(--accent-bg-color);
+}
+
+pinnedbar .pinned-title {
+  color: var(--accent-color);
+}
+
+pinnedbar .pinned-message label {
+  font-weight: normal;
+}
+
+pinnedbar .pinned-message label.pinned-title {
+  font-weight: bold;
 }

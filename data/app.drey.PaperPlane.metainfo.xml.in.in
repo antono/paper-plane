@@ -43,6 +43,35 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.5.0" date="2026-12-24">
+      <description translate="no">
+        <p>Paper Plane 0.5.0 adds pinned messages, polls, editable chat folders, a resizable chat list and more group and profile actions.</p>
+        <ul>
+          <li>New: Pin messages, and a bar above the chat with the pinned ones.</li>
+          <li>New: Polls: vote, retract a vote and stop a poll.</li>
+          <li>New: Edit chat folders and add chats to them from the chat menu.</li>
+          <li>New: Chat folders in a column on the left; the archive moved into the main menu.</li>
+          <li>New: Resize the chat list by dragging its edge.</li>
+          <li>New: Message, Block and Report Spam in the profile of a user.</li>
+          <li>New: Group members list and basic group administration.</li>
+          <li>New: Forward a message from its menu or save it to Saved Messages.</li>
+          <li>New: Send any files, several at once.</li>
+          <li>New: Copy the displayed photo or video.</li>
+          <li>New: Keep the history of a chat with auto-delete.</li>
+          <li>New: GIFs play by themselves again, with a setting to turn it off.</li>
+          <li>New: New messages are marked with a line and slide in from the bottom.</li>
+          <li>Fixed: Search in the chat picker ignores case and the keyboard layout, as the chat search does.</li>
+          <li>Fixed: The device is named Paper Plane in the active sessions of the account.</li>
+          <li>Fixed: Service messages, such as the auto-delete timer, are shown in the chat.</li>
+          <li>Fixed: Unread messages of a forum are counted in its topics.</li>
+          <li>Fixed: Scrolling to the bottom, to a sent photo and when switching chats.</li>
+          <li>Fixed: The cursor goes into the composer on reply and edit.</li>
+          <li>Fixed: The opened photo is sharp when the viewer is opened again.</li>
+          <li>Fixed: The session of a client is kept when Paper Plane quits.</li>
+          <li>Fixed: Chat folder icons and the folder column at full height.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.3" date="2026-12-22">
       <description translate="no">
         <p>Paper Plane 0.4.3 keeps deleted messages and edits by default and shows ghosts on the chat background in ghost mode.</p>

@@ -86,6 +86,15 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+The chat list is resized by dragging the edge of the chat (a handle at the
+left of the content, hidden on a phone), no narrower than before and no wider
+than half of the window; the width is kept in the `sidebar-width` setting for
+all accounts and restored on the next start, 0 keeping the automatic width:
+`gtk:resizable chat list`,
+`unit:ui::session::sidebar_resize::tests::widths_stay_between_the_minimum_and_half_of_the_window`,
+and the `resizable sidebar` mutations in tests/mutations.py. The drag itself
+by a real pointer is not covered.
+
 Ghost mode (a toggle with a ghost in the header of the chat list, kept in
 the `ghost-mode` setting for all accounts): viewed messages are not reported
 with `viewMessages`, so they stay unread and their senders get no read
@@ -186,6 +195,16 @@ changes, a basic group becomes a supergroup, opened in its place:
 `e2e:group-made-public-and-private`, and the `username-checked-first` and
 `upgraded-group-opens` mutations in tests/mutations.py.
 
+The profile of another user has a Message button and a menu, as in Telegram
+Desktop (feature/profile-message-block-spam): the button opens their chat in
+place of the profiles and is hidden in the profile opened from that chat;
+the menu blocks them after a confirmation and unblocks them
+(`setMessageSenderBlockList`, its items following `updateChatBlockList`),
+and reports their chat as spam after a confirmation, with the reason the
+server asks for (`reportChat`): `e2e:profile-message-block-and-report-spam`,
+and the `profile-message-button` and `block-confirmed` mutations in
+tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
@@ -219,6 +238,20 @@ end-to-end test `save-to-saved-messages` (the `forwardMessages` request, and
 in the Saved Messages themselves and while selecting, the refusal of a message
 that can not be forwarded, and the toasts.
 
+The search of the chat picker finds chats as the chat search does, through
+one shared helper (`src/search.rs`): in any case, without diacritics (`ё` is
+`е`), and typed in the other keyboard layout ("ghbdtn" finds "привет",
+"руддщ" finds "hello"). The sidebar search, which asks TDLib (TDLib ignores
+the case and the diacritics but not the layout), also asks for the query in
+the other layout: `unit:search::tests::other_layout_swaps_latin_and_cyrillic_keys`,
+`unit:search::tests::normalize_ignores_case_and_diacritics`,
+`unit:search::tests::query_finds_names_in_any_case_and_layout`, `gtk:chat
+picker: finds chats as the chat search does (case, layout, ё)`,
+`e2e:search-finds-chats-in-the-other-layout`, and the `chat search`, `chat
+picker` and `sidebar search` mutations in tests/mutations.py. TDLib's
+phonetic transliteration ("privet" finds "привет") is only in the sidebar
+search: the picker filters its list itself and does not ask TDLib.
+
 Sending files with the attach button, a drop or a paste (any files, several
 at once, videos and audio files, albums, the caption on the first message):
 `unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,
@@ -232,6 +265,22 @@ with GStreamer and the round trip of `sendMessageAlbum` are not covered.
 `unit:ui::session::content::save_media::tests::copied_photos_are_an_image_and_a_file`
 and the gtk check `media viewer: save the displayed item`. The download and
 the clipboard of the display are not covered.
+
+The archive in the primary menu instead of the title of the chat list, with
+the number of its unread chats and only while it has chats:
+`gtk:archive in the primary menu while it has chats`. Opening the archive
+from the menu is not covered.
+
+Editing folders: a dialog to create a folder ("New Folder" in the primary
+menu) or edit one ("Edit…" in the menu of its tab) with its name, icon,
+included chat types and chats, and excluded chats; "Add to Folder" in the
+menu of a chat, a checked item per folder that adds the chat or excludes it:
+`gtk:chat folder editor: a new folder needs a name and chats`,
+`gtk:chat folder editor: included and excluded chats`,
+`gtk:add to folder in the menu of a chat` and
+`unit:model::chat_list::folder_tests::chats_are_added_to_and_removed_from_folders`.
+The round trips of `getChatFolder`, `editChatFolder` and `createChatFolder`
+are not covered: the fake TDLib does not have them.
 
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
@@ -346,6 +395,18 @@ older messages of the same day replaces the divider. The fling decelerates as
 in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
 and its mutation. The drag, the fling and the top divider need a touchscreen
 and were checked on a phone (mobix) with a trace of the scroll position.
+
+Pinned messages: "Pin" and "Unpin" in the menu of a message (for both sides
+of a private chat or with a notification in a group, as chosen), the bar above
+the history with the pinned message above the screen, its click that shows
+that message and then the next older one, and the list of all pinned ones to
+jump to one or unpin them: `e2e:pinned-messages`. Forums, whose topics have
+their own pinned messages, have no bar yet.
+
+Autoplay of GIFs (fix/gif-preview-autoplay, the `autoplay-animations`
+setting, on by default): a GIF plays muted and looping once it is downloaded
+and visible, and a click pauses it: `e2e:gifs-autoplay`;
+`e2e:gifs-play-and-pause-on-click` runs with autoplay off.
 
 ## Known gaps
 

@@ -84,6 +84,14 @@
               bind-property="topic" bind-flags="sync-create"/>
           </object>
         </child>
+        <!-- The pinned messages -->
+        <child type="top">
+          <object class="PaplPinnedBar" id="pinned_bar">
+            <binding name="chat">
+              <lookup name="chat">PaplChatHistory</lookup>
+            </binding>
+          </object>
+        </child>
         <property name="content">
           <object class="GtkBox">
             <!-- The other topics of a forum, on the left -->
