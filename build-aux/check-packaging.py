@@ -196,13 +196,16 @@ def _():
 
 @check("the removed autoplay setting left nothing behind")
 def _():
+    # The autoplay-videos key of b6522213; autoplay-animations is another
+    # setting, for GIFs.
     schema = (ROOT / "data/app.drey.PaperPlane.gschema.xml.in").read_text()
-    if "autoplay" in schema:
-        return "the schema still has an autoplay key"
+    if "autoplay-videos" in schema:
+        return "the schema still has the autoplay-videos key"
     leftovers = [
         f"{path.relative_to(ROOT)}"
         for path in (ROOT / "src").rglob("*")
-        if path.suffix in (".rs", ".blp") and "autoplay" in path.read_text()
+        if path.suffix in (".rs", ".blp")
+        and re.search(r"autoplay[-_]videos", path.read_text())
     ]
     if leftovers:
         return ", ".join(leftovers)
