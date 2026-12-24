@@ -1400,6 +1400,84 @@ msgstr "_Тестовый Сервер"
 msgid "New Session"
 msgstr "Новый сеанс"
 
+msgid "U_npin"
+msgstr "_Открепить"
+
+msgid "Do you want to pin an older message while leaving a more recent one pinned?"
+msgstr "Закрепить более старое сообщение, оставив закреплённым более новое?"
+
+msgid "Pin this message in the group?"
+msgstr "Закрепить это сообщение в группе?"
+
+msgid "Would you like to pin this message?"
+msgstr "Закрепить это сообщение?"
+
+msgid "Pin Message"
+msgstr "Закрепить сообщение"
+
+msgid "Also pin for {name}"
+msgstr "Также закрепить для {name}"
+
+msgid "Notify all members"
+msgstr "Уведомить всех участников"
+
+msgid "Could not pin the message"
+msgstr "Не удалось закрепить сообщение"
+
+msgid "Unpin Message"
+msgstr "Открепить сообщение"
+
+msgid "Would you like to unpin this message?"
+msgstr "Открепить это сообщение?"
+
+msgid "Could not unpin the message"
+msgstr "Не удалось открепить сообщение"
+
+msgid "Unpin All Messages"
+msgstr "Открепить все сообщения"
+
+msgid "Do you want to unpin all messages?"
+msgstr "Открепить все сообщения?"
+
+msgid "Could not unpin the messages"
+msgstr "Не удалось открепить сообщения"
+
+msgid "Hide Pinned Messages"
+msgstr "Скрыть закреплённые сообщения"
+
+msgid "Do you want to hide the pinned message bar? It will stay hidden until a new message is pinned."
+msgstr "Скрыть панель закреплённых сообщений? Она останется скрытой, пока не будет закреплено новое сообщение."
+
+msgid "_Hide"
+msgstr "_Скрыть"
+
+msgid "Pinned Message"
+msgstr "Закреплённое сообщение"
+
+msgid "Previous Pinned Message"
+msgstr "Предыдущее закреплённое сообщение"
+
+msgid "Don't Show Pinned Messages"
+msgstr "Не показывать закреплённые сообщения"
+
+msgid "_Unpin {count} Message"
+msgid_plural "_Unpin All {count} Messages"
+msgstr[0] "_Открепить {count} сообщение"
+msgstr[1] "_Открепить все {count} сообщения"
+msgstr[2] "_Открепить все {count} сообщений"
+
+msgid "{count} Pinned Message"
+msgid_plural "{count} Pinned Messages"
+msgstr[0] "{count} закреплённое сообщение"
+msgstr[1] "{count} закреплённых сообщения"
+msgstr[2] "{count} закреплённых сообщений"
+
+msgid "Unpin {count} Message"
+msgid_plural "Unpin All {count} Messages"
+msgstr[0] "Открепить {count} сообщение"
+msgstr[1] "Открепить все {count} сообщения"
+msgstr[2] "Открепить все {count} сообщений"
+
 #~ msgid "A Telegram client optimized for the GNOME desktop"
 #~ msgstr "Клиент Telegram, оптимизированный для рабочего стола GNOME"
 

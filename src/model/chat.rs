@@ -163,6 +163,9 @@ mod imp {
         /// The topics of the chat, if it is a forum. They are created when
         /// they are first needed.
         pub(super) forum_topics: OnceCell<model::ForumTopicList>,
+        /// The pinned messages of the chat, created when they are first
+        /// needed.
+        pub(super) pinned_messages: OnceCell<model::PinnedMessages>,
         /// The message whose reply keyboard (or reply request) the composer
         /// shows. Only loaded once `load_reply_markup_message` asks for it.
         #[property(get)]
@@ -344,6 +347,9 @@ impl Chat {
                     }
                 } else {
                     drop(messages);
+                    if let Some(pinned) = imp.pinned_messages.get() {
+                        pinned.handle_deleted(&data.message_ids);
+                    }
                     self.handle_deleted_messages(data.message_ids, data.is_permanent);
                 }
             }
@@ -366,6 +372,15 @@ impl Chat {
             MessageInteractionInfo(ref data) => {
                 if let Some(message) = self.message(data.message_id) {
                     message.handle_update(update);
+                }
+            }
+            MessageIsPinned(ref data) => {
+                let (message_id, is_pinned) = (data.message_id, data.is_pinned);
+                if let Some(message) = self.message(message_id) {
+                    message.handle_update(update);
+                }
+                if let Some(pinned) = imp.pinned_messages.get() {
+                    pinned.handle_is_pinned(message_id, is_pinned);
                 }
             }
             MessageSendSucceeded(data) => {
@@ -867,6 +882,22 @@ impl Chat {
         }
 
         Ok(())
+    }
+
+    /// The pinned messages of the chat. They are loaded on the first call.
+    pub(crate) fn pinned_messages(&self) -> model::PinnedMessages {
+        let pinned = self
+            .imp()
+            .pinned_messages
+            .get_or_init(|| model::PinnedMessages::new(self))
+            .clone();
+        pinned.load();
+        pinned
+    }
+
+    /// Unpins all the pinned messages of the chat.
+    pub(crate) async fn unpin_all_messages(&self) -> Result<(), tdlib::types::Error> {
+        tdlib::functions::unpin_all_chat_messages(self.id(), self.client_id()?).await
     }
 
     /// Returns the `Message` of the specified id, if present in the cache.

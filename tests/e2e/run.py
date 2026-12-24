@@ -1003,6 +1003,59 @@ def test_scroll_down_button_is_shown_above_the_bottom(app):
     app.assert_all_requests_supported()
 
 
+def pinned_bar(app):
+    """The pinned message bar of the open chat: (shown, message id, title)."""
+    shown, message_id, title = app.state()["pinned"]
+    return shown == "true", int(message_id), title
+
+
+def test_pinned_messages(app):
+    """The pinned message bar shows the pinned message above the screen;
+    clicking it shows that message and then the next older one, and after
+    the oldest one the most recent again. A pinned message is followed with
+    updateMessageIsPinned; a chat without pinned messages has no bar."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for(
+        "the most recent pinned message in the bar",
+        lambda: pinned_bar(app) == (True, 30, "Pinned Message"),
+    )
+    assert any(
+        r["request"]["filter"]["@type"] == "searchMessagesFilterPinned"
+        for r in app.requests("searchChatMessages")
+    ), "the pinned messages were not asked for"
+    app.screenshot("pinned-bar")
+
+    app.action("auto-pinned-bar-click")
+    app.wait_for(
+        "the history at the pinned message, the older one in the bar",
+        lambda: (r := history_ids(app, 1001)) and 30 in r[1]
+        and pinned_bar(app) == (True, 5, "Previous Pinned Message"),
+    )
+    app.action("auto-pinned-bar-click")
+    app.wait_for(
+        "the history at the oldest pinned message, the most recent one in the bar",
+        lambda: (r := history_ids(app, 1001)) and 5 in r[1]
+        and pinned_bar(app) == (True, 30, "Pinned Message"),
+    )
+
+    # Pinned only for the user, as the dialog does by default in a private
+    # chat: the newest pinned message is shown at the bottom.
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.action("auto-pin", "(int64 50, false, true)")
+    app.wait_for(
+        "the new pinned message in the bar",
+        lambda: pinned_bar(app) == (True, 50, "Pinned Message"),
+    )
+    pins = app.requests("pinChatMessage")
+    assert pins and pins[-1]["request"]["only_for_self"] is True, pins
+
+    app.open_chat(1002)
+    app.wait_for("no bar without pinned messages", lambda: pinned_bar(app)[0] is False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_jump_to_message_and_back_to_the_newest(app):
     """Jumping to an old message (as a reply does) loads the history around
     it; the scroll-down button then re-opens the history at the newest
@@ -1112,7 +1165,11 @@ def test_mention_button_goes_to_the_unread_mentions(app):
             lambda: (s := app.state()) and corner(s)[2] == left and s,
         )
 
-    searches = app.requests("searchChatMessages")
+    # The pinned message bar searches the pinned messages of the chat.
+    searches = [
+        r for r in app.requests("searchChatMessages")
+        if r["request"]["filter"]["@type"] != "searchMessagesFilterPinned"
+    ]
     assert searches and all(
         r["request"]["filter"]["@type"] == "searchMessagesFilterUnreadMention"
         for r in searches
@@ -2642,6 +2699,7 @@ def test_hotkeys_follow_the_config_file(app):
 
 
 TESTS = [
+    ("pinned-messages", "pinned.json", test_pinned_messages),
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
     ("composer-menu-on-long-press", "two-chats.json", test_composer_menu_on_long_press),

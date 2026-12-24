@@ -242,6 +242,9 @@ pub struct MessageSpec {
     /// Whether the message was edited (a minute after it was sent).
     #[serde(default)]
     pub edited: bool,
+    /// Whether the message is pinned.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1134,6 +1137,7 @@ pub fn matches_search_filter(message: &types::Message, filter: &str) -> bool {
         "searchMessagesFilterVoiceNote" => matches!(message.content, C::MessageVoiceNote(_)),
         "searchMessagesFilterAudio" => matches!(message.content, C::MessageAudio(_)),
         "searchMessagesFilterUnreadMention" => message.contains_unread_mention,
+        "searchMessagesFilterPinned" => message.is_pinned,
         "searchMessagesFilterUrl" => match &message.content {
             C::MessageText(data) => !data.text.entities.is_empty() || data.link_preview.is_some(),
             _ => false,

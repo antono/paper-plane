@@ -51,6 +51,7 @@ pub(crate) use self::session::Content;
 pub(crate) use self::session::EventRow;
 pub(crate) use self::session::ForumTopicsBar;
 pub(crate) use self::session::ForumTopicsView;
+pub(crate) use self::session::PinnedBar;
 pub(crate) use self::session::MediaAlbumGrid;
 pub(crate) use self::session::MediaDownloadButton;
 pub(crate) use self::session::MediaPhotoTile;
@@ -127,6 +128,7 @@ pub(crate) fn init() {
     EventRow::static_type();
     ForumTopicsBar::static_type();
     ForumTopicsView::static_type();
+    PinnedBar::static_type();
     IconMapMarker::static_type();
     LoadingIndicator::static_type();
     Login::static_type();

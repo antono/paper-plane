@@ -287,6 +287,31 @@ impl Application {
             },
         );
         self.add_auto_action(
+            "auto-pin",
+            Some(glib::VariantTy::new("(xbb)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, bool, bool)>()) {
+                // What the pin dialog does once confirmed
+                Some((id, disable_notification, only_for_self)) => match app.open_chat_message(id)
+                {
+                    Some(message) => utils::spawn(async move {
+                        if let Err(e) = message.pin(disable_notification, only_for_self).await {
+                            log::warn!("auto-pin: {e:?}");
+                        }
+                    }),
+                    None => log::warn!("auto-pin: message {id} is not loaded"),
+                },
+                None => log::warn!("auto-pin: missing parameters"),
+            },
+        );
+        self.add_auto_action(
+            "auto-pinned-bar-click",
+            None,
+            |app, _| match app.chat_history() {
+                Some(history) => history.pinned_bar().click(),
+                None => log::warn!("auto-pinned-bar-click: no chat history"),
+            },
+        );
+        self.add_auto_action(
             "auto-scroll",
             Some(glib::VariantTy::DOUBLE),
             |app, p| match p.and_then(|p| p.get::<f64>()) {
@@ -1048,6 +1073,9 @@ impl Application {
             // count, and the unread mentions of the mention button.
             let (scroll_down, unread, mentions) = history.corner_buttons();
             out.push_str(&format!("corner\t{scroll_down}\t{unread}\t{mentions}\n"));
+            // The pinned message bar: shown, its message, its title.
+            let (shown, pinned_id, title) = history.pinned_bar().state();
+            out.push_str(&format!("pinned\t{shown}\t{pinned_id}\t{title}\n"));
             for reply in replies {
                 out.push_str(&format!("reply\t{reply}\n"));
             }

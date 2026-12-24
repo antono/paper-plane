@@ -113,6 +113,7 @@ impl Engine {
                 reply_to: None,
                 reactions: vec![],
                 edited: false,
+                pinned: false,
             });
             let mut all: Vec<_> = filler.collect();
             all.append(&mut chat.messages);
@@ -173,6 +174,7 @@ impl Engine {
                         );
                     }
                     message.interaction_info = scenario::interaction_info(&m.reactions);
+                    message.is_pinned = m.pinned;
                     if m.edited {
                         message.edit_date = message.date + 60;
                     }
@@ -1302,12 +1304,62 @@ impl Engine {
             "editMessageText" => self.edit_message_text(client_id, request, extra),
             "forwardMessages" => self.forward_messages(client_id, request, extra),
             "deleteMessages" => self.delete_messages(client_id, request, extra),
+            // As TDLib: the change comes as `updateMessageIsPinned`.
+            "pinChatMessage" | "unpinChatMessage" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let id = request["message_id"].as_i64().unwrap_or_default();
+                let is_pinned = type_ == "pinChatMessage";
+                if self.set_pinned(client_id, chat_id, &[id], is_pinned) {
+                    self.ok(client_id, extra);
+                } else {
+                    self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+                }
+            }
+            "unpinAllChatMessages" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let ids: Vec<i64> = self
+                    .messages
+                    .get(&chat_id)
+                    .map(|messages| messages.values().filter(|m| m.is_pinned).map(|m| m.id).collect())
+                    .unwrap_or_default();
+                self.set_pinned(client_id, chat_id, &ids, false);
+                self.ok(client_id, extra);
+            }
             "close" => {
                 self.ok(client_id, extra);
                 self.auth_state(client_id, enums::AuthorizationState::Closing);
                 self.auth_state(client_id, enums::AuthorizationState::Closed);
             }
             _ => return false,
+        }
+        true
+    }
+
+    /// Pins or unpins the messages `ids` of the chat `chat_id` and tells the
+    /// app. Returns whether they all exist.
+    fn set_pinned(&mut self, client_id: i32, chat_id: i64, ids: &[i64], is_pinned: bool) -> bool {
+        let mut changed = Vec::new();
+        let Some(messages) = self.messages.get_mut(&chat_id) else {
+            return false;
+        };
+        for id in ids {
+            let Some(message) = messages.get_mut(id) else {
+                return false;
+            };
+            if message.is_pinned != is_pinned {
+                message.is_pinned = is_pinned;
+                changed.push(*id);
+            }
+        }
+        for message_id in changed {
+            self.update(
+                client_id,
+                enums::Update::MessageIsPinned(types::UpdateMessageIsPinned {
+                    chat_id,
+                    message_id,
+                    is_pinned,
+                }),
+            );
         }
         true
     }
