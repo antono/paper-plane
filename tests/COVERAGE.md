@@ -347,6 +347,11 @@ in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
 and its mutation. The drag, the fling and the top divider need a touchscreen
 and were checked on a phone (mobix) with a trace of the scroll position.
 
+Autoplay of GIFs (fix/gif-preview-autoplay, the `autoplay-animations`
+setting, on by default): a GIF plays muted and looping once it is downloaded
+and visible, and a click pauses it: `e2e:gifs-autoplay`;
+`e2e:gifs-play-and-pause-on-click` runs with autoplay off.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

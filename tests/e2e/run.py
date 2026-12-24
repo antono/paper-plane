@@ -627,8 +627,10 @@ def test_gifs_play_and_pause_on_click(app):
     (fix/gif-playback): the tile keeps its click handler once its stream is
     created, and counts as visible although the chat is scrolled. Before
     the click, the first frame of its MPEG4 thumbnail is the preview, not
-    the blurred minithumbnail (fix/gif-thumbnail)."""
+    the blurred minithumbnail (fix/gif-thumbnail). Autoplay is off, as
+    it would play the GIF before the click."""
     app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('autoplay-animations', false)")
     app.open_chat(1005)
     app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
     scroll = app.state()["scroll"]
@@ -732,6 +734,23 @@ def test_polls_vote_retract_and_stop(app):
     assert len(app.requests("stopPoll")) == 1
     assert poll(5)[2] == "results", poll(5)
 
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_autoplay(app):
+    """With autoplay on (the default), a GIF plays muted and looping once it
+    is downloaded and visible, with no click; a click pauses it."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+
+    def gif():
+        return app.state()["gifs"].get(32)
+
+    app.wait_for("the GIF playing by itself", lambda: gif() == "playing", 30)
+    assert app.state()["gif-shown"][32] == "stream", "the preview hides the playing GIF"
+    app.action("auto-click-animations")
+    app.wait_for("the GIF paused by a click", lambda: gif() == "paused")
     app.quit()
     app.assert_all_requests_supported()
 
@@ -2777,6 +2796,7 @@ TESTS = [
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
+    ("gifs-autoplay", "animation.json", test_gifs_autoplay),
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
