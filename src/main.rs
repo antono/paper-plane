@@ -10,6 +10,7 @@ mod i18n;
 mod mcp;
 mod model;
 mod rich_message;
+mod search;
 mod strings;
 mod types;
 mod utils;

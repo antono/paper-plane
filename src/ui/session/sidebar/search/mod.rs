@@ -20,6 +20,7 @@ pub(crate) use self::section::Section;
 pub(crate) use self::section::SectionType;
 pub(crate) use self::section_row::SectionRow;
 use crate::model;
+use crate::search;
 use crate::types::ChatId;
 use crate::ui;
 use crate::utils;
@@ -207,6 +208,11 @@ impl Search {
         let imp = self.imp();
         let session = self.session().unwrap();
         let query = imp.search_entry.text().to_string();
+        // TDLib ignores the case and the diacritics; a query typed in the
+        // other keyboard layout is asked for too ("ghbdtn" finds "привет").
+        let queries: Vec<String> = std::iter::once(query.clone())
+            .chain(search::other_layout(&query))
+            .collect();
         let list = gio::ListStore::new::<glib::Object>();
         let mut found_chat_ids: Vec<i64> = vec![];
 
@@ -231,11 +237,7 @@ impl Search {
         // before even starting the search.
         imp.stack.set_visible_child_name("results");
 
-        if !query.is_empty()
-            && gettext("Saved Messages")
-                .to_lowercase()
-                .contains(&query.to_lowercase())
-        {
+        if !query.is_empty() && search::Query::new(&query).matches(&gettext("Saved Messages")) {
             let own_user_id = session.me_().id();
             if let Some(own_chat) = session.try_chat(own_user_id) {
                 list.append(&Section::new(SectionType::Chats));
@@ -246,29 +248,38 @@ impl Search {
         }
 
         // Search chats locally (or get the recently found chats if the query is empty)
-        match tdlib::functions::search_chats(query.clone(), None, 30, session.client_().id()).await
-        {
-            Ok(tdlib::enums::Chats::Chats(mut data)) if !data.chat_ids.is_empty() => {
-                list.append(&Section::new(if query.is_empty() {
-                    SectionType::Recent
-                } else {
-                    SectionType::Chats
-                }));
-
-                let chats: Vec<model::Chat> = data
-                    .chat_ids
-                    .iter()
-                    .filter(|id| !found_chat_ids.contains(id))
-                    .filter_map(|id| known_chat(&session, *id))
-                    .collect();
-
-                found_chat_ids.append(&mut data.chat_ids);
-                list.extend_from_slice(&chats);
+        let mut local_chat_ids: Vec<i64> = vec![];
+        for query in &queries {
+            match tdlib::functions::search_chats(query.clone(), None, 30, session.client_().id())
+                .await
+            {
+                Ok(tdlib::enums::Chats::Chats(data)) => {
+                    for id in data.chat_ids {
+                        if !local_chat_ids.contains(&id) {
+                            local_chat_ids.push(id);
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::warn!("Error searching chats: {:?}", e);
+                }
             }
-            Err(e) => {
-                log::warn!("Error searching chats: {:?}", e);
-            }
-            _ => {}
+        }
+        if !local_chat_ids.is_empty() {
+            list.append(&Section::new(if query.is_empty() {
+                SectionType::Recent
+            } else {
+                SectionType::Chats
+            }));
+
+            let chats: Vec<model::Chat> = local_chat_ids
+                .iter()
+                .filter(|id| !found_chat_ids.contains(id))
+                .filter_map(|id| known_chat(&session, *id))
+                .collect();
+
+            found_chat_ids.append(&mut local_chat_ids);
+            list.extend_from_slice(&chats);
         }
 
         // Show the empty page if there are no results after the first part of the search
@@ -283,38 +294,43 @@ impl Search {
         }
 
         // Search known chats on server
-        match tdlib::functions::search_chats_on_server(
-            query.clone(),
-            None,
-            MAX_KNOWN_CHATS - found_chat_ids.len() as i32,
-            session.client_().id(),
-        )
-        .await
-        {
-            Ok(tdlib::enums::Chats::Chats(data)) if !data.chat_ids.is_empty() => {
-                if found_chat_ids.is_empty() {
-                    list.append(&Section::new(SectionType::Chats));
+        for query in &queries {
+            if found_chat_ids.len() as i32 >= MAX_KNOWN_CHATS {
+                break;
+            }
+            match tdlib::functions::search_chats_on_server(
+                query.clone(),
+                None,
+                MAX_KNOWN_CHATS - found_chat_ids.len() as i32,
+                session.client_().id(),
+            )
+            .await
+            {
+                Ok(tdlib::enums::Chats::Chats(data)) if !data.chat_ids.is_empty() => {
+                    if found_chat_ids.is_empty() {
+                        list.append(&Section::new(SectionType::Chats));
+                    }
+
+                    let chats: Vec<model::Chat> = data
+                        .chat_ids
+                        .into_iter()
+                        .filter_map(|id| {
+                            if found_chat_ids.contains(&id) {
+                                None
+                            } else {
+                                found_chat_ids.push(id);
+                                known_chat(&session, id)
+                            }
+                        })
+                        .collect();
+
+                    list.extend_from_slice(&chats);
                 }
-
-                let chats: Vec<model::Chat> = data
-                    .chat_ids
-                    .into_iter()
-                    .filter_map(|id| {
-                        if found_chat_ids.contains(&id) {
-                            None
-                        } else {
-                            found_chat_ids.push(id);
-                            known_chat(&session, id)
-                        }
-                    })
-                    .collect();
-
-                list.extend_from_slice(&chats);
+                Err(e) => {
+                    log::warn!("Error searching chats on server: {:?}", e);
+                }
+                _ => {}
             }
-            Err(e) => {
-                log::warn!("Error searching chats on server: {:?}", e);
-            }
-            _ => {}
         }
 
         if found_chat_ids.len() as i32 >= MAX_KNOWN_CHATS {
@@ -322,39 +338,44 @@ impl Search {
         }
 
         // Search contacts
-        match tdlib::functions::search_contacts(
-            query.clone(),
-            MAX_KNOWN_CHATS - found_chat_ids.len() as i32,
-            session.client_().id(),
-        )
-        .await
-        {
-            Ok(tdlib::enums::Users::Users(data)) if !data.user_ids.is_empty() => {
-                if found_chat_ids.is_empty() {
-                    list.append(&Section::new(SectionType::Chats));
+        for query in &queries {
+            if found_chat_ids.len() as i32 >= MAX_KNOWN_CHATS {
+                break;
+            }
+            match tdlib::functions::search_contacts(
+                query.clone(),
+                MAX_KNOWN_CHATS - found_chat_ids.len() as i32,
+                session.client_().id(),
+            )
+            .await
+            {
+                Ok(tdlib::enums::Users::Users(data)) if !data.user_ids.is_empty() => {
+                    if found_chat_ids.is_empty() {
+                        list.append(&Section::new(SectionType::Chats));
+                    }
+
+                    let users: Vec<model::User> = data
+                        .user_ids
+                        .into_iter()
+                        .filter_map(|id| {
+                            // The user IDs are the same as their respective private chat IDs,
+                            // so we can just check for chat IDs here.
+                            if found_chat_ids.contains(&id) {
+                                None
+                            } else {
+                                found_chat_ids.push(id);
+                                Some(session.user_or_fetch(id))
+                            }
+                        })
+                        .collect();
+
+                    list.extend_from_slice(&users);
                 }
-
-                let users: Vec<model::User> = data
-                    .user_ids
-                    .into_iter()
-                    .filter_map(|id| {
-                        // The user IDs are the same as their respective private chat IDs,
-                        // so we can just check for chat IDs here.
-                        if found_chat_ids.contains(&id) {
-                            None
-                        } else {
-                            found_chat_ids.push(id);
-                            Some(session.user_or_fetch(id))
-                        }
-                    })
-                    .collect();
-
-                list.extend_from_slice(&users);
+                Err(e) => {
+                    log::warn!("Error searching contacts: {:?}", e);
+                }
+                _ => {}
             }
-            Err(e) => {
-                log::warn!("Error searching contacts: {:?}", e);
-            }
-            _ => {}
         }
 
         // Search public chats

@@ -12,6 +12,7 @@ use gtk::CompositeTemplate;
 
 use crate::expressions;
 use crate::model;
+use crate::search;
 use crate::ui;
 use crate::utils;
 
@@ -22,8 +23,8 @@ mod imp {
     #[template(resource = "/app/drey/paper-plane/ui/session/content/chat_picker_dialog.ui")]
     pub(crate) struct ChatPickerDialog {
         pub(super) filter: OnceCell<gtk::CustomFilter>,
-        /// What the search asks for, in lower case.
-        pub(super) search: Rc<RefCell<String>>,
+        /// What the search asks for.
+        pub(super) search: Rc<RefCell<search::Query>>,
         /// The Saved Messages, which lead the list.
         pub(super) own_chats: OnceCell<gio::ListStore>,
         pub(super) filtered: OnceCell<gtk::FilterListModel>,
@@ -199,10 +200,11 @@ impl ChatPickerDialog {
         }
     }
 
-    /// Shows only the chats whose name contains the text.
+    /// Shows only the chats the text finds, as the chat search does (see
+    /// `search::Query`).
     fn set_search(&self, text: &str) {
         let imp = self.imp();
-        imp.search.replace(text.to_lowercase());
+        imp.search.replace(search::Query::new(text));
         if let Some(filter) = imp.filter.get() {
             filter.changed(gtk::FilterChange::Different);
         }
@@ -254,13 +256,11 @@ fn chat_of(item: &glib::Object) -> Option<model::Chat> {
     })
 }
 
-/// Whether the search (in lower case) finds the chat: by the name it is
-/// listed with, and the Saved Messages by the name of the user too.
-fn matches(chat: &model::Chat, search: &str) -> bool {
-    expressions::chat_display_name_of(chat)
-        .to_lowercase()
-        .contains(search)
-        || (chat.is_own_chat() && chat.title().to_lowercase().contains(search))
+/// Whether the search finds the chat: by the name it is listed with, and the
+/// Saved Messages by the name of the user too.
+fn matches(chat: &model::Chat, search: &search::Query) -> bool {
+    search.matches(&expressions::chat_display_name_of(chat))
+        || (chat.is_own_chat() && search.matches(&chat.title()))
 }
 
 /// The chat picker (forwarding), see `ui::tests`.
@@ -322,6 +322,39 @@ pub(crate) fn gtk_check() {
             dialog.imp().stack.visible_child_name().as_deref(),
             Some("list")
         );
+    });
+
+    eprintln!("chat picker: finds chats as the chat search does (case, layout, ё)");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        for (id, title) in [(1, "Привет мир"), (2, "Hello"), (3, "Ёлка"), (4, "Zoë")]
+        {
+            add_private_chat(&session, id, 42, title);
+            add_to_main_list(&session, id);
+        }
+        let dialog = ChatPickerDialog::new(&session);
+        let names = |dialog: &ChatPickerDialog| -> Vec<String> {
+            let model = dialog.imp().list_view.model().unwrap();
+            (0..model.n_items())
+                .filter_map(|i| model.item(i).as_ref().and_then(chat_of))
+                .map(|chat| chat.title())
+                .collect()
+        };
+
+        for (text, expected) in [
+            ("ПРИВЕТ", "Привет мир"),
+            ("ghbdtn", "Привет мир"),
+            ("GHBDTN VBH", "Привет мир"),
+            ("hELLo", "Hello"),
+            ("руддщ", "Hello"),
+            ("елка", "Ёлка"),
+            ("tkrf", "Ёлка"),
+            ("zoe", "Zoë"),
+        ] {
+            search(&dialog, text);
+            assert_eq!(names(&dialog), [expected], "{text}");
+        }
     });
 
     eprintln!("chat picker: activating a row emits chat-picked");
