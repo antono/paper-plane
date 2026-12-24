@@ -208,6 +208,9 @@
 
           # meson test: clippy, the unit tests and the GTK checks, which need
           # a display (Xvfb, software rendering).
+          # The default screen of xvfb-run (640x480, 8-bit) is too small:
+          # windows are clamped to it ("resizable chat list" wants 1200
+          # pixels), and GTK draws nothing in 8 bits.
           doCheck = true;
           nativeCheckInputs = with pkgs; [
             clippy
@@ -223,7 +226,7 @@
             export CARGO_PROFILE_DEV_DEBUG=0
             GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none PAPER_PLANE_REQUIRE_DISPLAY=1 \
               dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf \
-              xvfb-run -a meson test --print-errorlogs --num-processes 1
+              xvfb-run -a -s "-screen 0 1280x800x24" meson test --print-errorlogs --num-processes 1
             runHook postCheck
           '';
 
