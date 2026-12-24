@@ -32,6 +32,9 @@ mod imp {
         pub(super) picture: super::super::MediaPicture,
         pub(super) indicator: gtk::Label,
         pub(super) download_button: super::super::MediaDownloadButton,
+        /// The play button, shown above a downloaded media that is not
+        /// playing, so that it is clear that a click plays it.
+        pub(super) play_button: gtk::Image,
         pub(super) click: gtk::GestureClick,
         pub(super) loader: super::super::MediaLoader,
         /// Whether the current media is an animation (GIF).
@@ -57,6 +60,7 @@ mod imp {
         /// the chat; videos are played in the media viewer.
         pub(super) media: RefCell<Option<PlayerStream>>,
         pub(super) prepared_handler_id: RefCell<Option<glib::SignalHandlerId>>,
+        pub(super) playing_handler_id: RefCell<Option<glib::SignalHandlerId>>,
         /// Whether the playback should start as soon as the media stream is
         /// ready, as a result of an explicit user action. Only animations
         /// use this: videos are opened in the media viewer.
@@ -135,6 +139,16 @@ mod imp {
             self.download_button.set_halign(gtk::Align::Center);
             self.download_button.set_valign(gtk::Align::Center);
             self.overlay.add_overlay(&self.download_button);
+
+            self.play_button
+                .set_icon_name(Some("media-playback-start-symbolic"));
+            self.play_button.set_pixel_size(20);
+            self.play_button.set_halign(gtk::Align::Center);
+            self.play_button.set_valign(gtk::Align::Center);
+            self.play_button.set_can_target(false);
+            self.play_button.add_css_class("media-play-button");
+            self.play_button.set_visible(false);
+            self.overlay.add_overlay(&self.play_button);
 
             self.click.set_button(1);
             self.overlay.add_controller(self.click.clone());
@@ -284,16 +298,25 @@ impl MediaVideoTile {
         self.notify("aspect-ratio");
         imp.picture.set_aspect_ratio(aspect_ratio);
 
-        imp.loader.bind(session, MediaType::Video, file);
-        self.update_status();
-
         // Store the low-resolution preview and the high-resolution thumbnail,
         // so that the preview is never empty. The component's generation is
         // bumped before binding the media, so that in-flight asynchronous
         // operations for the previous media are discarded.
+        //
+        // This comes before the status is updated, which shows the preview:
+        // the other way round, the preview of the previous media was decoded
+        // and discarded, and a tile rebound while mapped (as the rows of the
+        // chat history are) kept the blurry minithumbnail for good.
         imp.thumbnail.set_preview(minithumbnail);
         imp.thumbnail.set_thumbnail(thumbnail);
         imp.thumbnail.bump_generation();
+
+        imp.loader.bind(session, MediaType::Video, file);
+        self.update_status();
+
+        // A thumbnail downloaded already is shown right away, whatever the
+        // status of the media file itself.
+        self.try_show_thumbnail();
 
         // If the widget is already shown, the pending downloads must be
         // started right away instead of waiting for the next mapping.
@@ -317,8 +340,10 @@ impl MediaVideoTile {
                 self.try_show_thumbnail();
 
                 if imp.is_animation.get() {
-                    // Animations are played manually by clicking.
+                    // Animations are played inline, on a click or, when
+                    // the settings say so, as soon as they are visible.
                     self.connect_playback_toggle_handler();
+                    self.maybe_autoplay();
                 } else {
                     // Videos are opened in the media viewer on click.
                     self.connect_open_viewer_handler();
@@ -363,6 +388,60 @@ impl MediaVideoTile {
         // The indicator depends on the loader status: it shows the file
         // size while the download is pending.
         self.update_indicator();
+        self.update_play_button();
+    }
+
+    /// Shows the play button above a downloaded media that is not playing.
+    fn update_play_button(&self) {
+        let imp = self.imp();
+
+        let is_playing = imp
+            .media
+            .borrow()
+            .as_ref()
+            .is_some_and(|media| media.is_playing());
+
+        imp.play_button
+            .set_visible(imp.loader.status() == FileStatus::Downloaded && !is_playing);
+    }
+
+    /// Whether animations are played as soon as they are visible.
+    fn autoplay_enabled(&self) -> bool {
+        self.imp()
+            .loader
+            .session()
+            .is_some_and(|session| session.media_manager().autoplay_animations())
+    }
+
+    /// Starts the playback of a downloaded animation that is visible on
+    /// screen, if the settings ask for animations to be played automatically
+    /// and the user did not pause it.
+    fn maybe_autoplay(&self) {
+        let imp = self.imp();
+
+        if !imp.is_animation.get()
+            || imp.user_paused.get()
+            || !imp.visible_on_screen.get()
+            || imp.loader.status() != FileStatus::Downloaded
+            || !self.autoplay_enabled()
+        {
+            return;
+        }
+
+        if imp
+            .media
+            .borrow()
+            .as_ref()
+            .is_some_and(|media| media.is_playing())
+        {
+            return;
+        }
+
+        // Requested after the stream is created, which resets the pending
+        // playback.
+        self.maybe_prepare_media();
+        imp.pending_play.set(true);
+        self.maybe_start_playback();
     }
 
     /// Loads the video or animation located at `path` into a media stream
@@ -405,6 +484,15 @@ impl MediaVideoTile {
         ));
         *imp.prepared_handler_id.borrow_mut() = Some(handler_id);
 
+        let handler_id = media.connect_playing_notify(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                obj.update_play_button();
+            }
+        ));
+        *imp.playing_handler_id.borrow_mut() = Some(handler_id);
+
         *imp.media.borrow_mut() = Some(media.clone());
         imp.picture.set_paintable(Some(&media));
 
@@ -435,7 +523,13 @@ impl MediaVideoTile {
     fn close_media(&self) {
         let imp = self.imp();
 
-        if let Some(handler_id) = imp.prepared_handler_id.take() {
+        for handler_id in [
+            imp.prepared_handler_id.take(),
+            imp.playing_handler_id.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if let Some(media) = imp.media.borrow().as_ref() {
                 media.disconnect(handler_id);
             }
@@ -459,6 +553,7 @@ impl MediaVideoTile {
         // media stream is closed.
         imp.thumbnail.set_visible(true);
         self.try_show_thumbnail();
+        self.update_play_button();
     }
 
     /// Prepares the media stream from the bound file if it has been downloaded
@@ -719,6 +814,7 @@ impl MediaVideoTile {
             if imp.pending_play.get() {
                 self.maybe_start_playback();
             }
+            self.maybe_autoplay();
         } else {
             self.pause_for_invisibility();
         }
@@ -891,6 +987,8 @@ fn format_duration(time: i64) -> String {
 /// see `ui::tests`.
 #[cfg(test)]
 pub(crate) fn gtk_check() {
+    use gtk::gio;
+
     use crate::model::test_support::*;
     use crate::ui::session::playback_manager;
 
@@ -993,5 +1091,113 @@ pub(crate) fn gtk_check() {
             tile.is_preview_shown(),
             "the tile is empty once its stream is closed"
         );
+    });
+
+    eprintln!("GIFs show their thumbnail, a play button and play by themselves");
+
+    isolated(|| {
+        let session = session();
+        let settings = gio::Settings::new(crate::config::APP_ID);
+        let context = glib::MainContext::ref_thread_default();
+        let wait_until = |done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !done() && std::time::Instant::now() < deadline {
+                context.iteration(false);
+            }
+        };
+
+        // A downloaded PNG thumbnail of the given width.
+        let thumbnail = |id: i32, width: i32| {
+            let path = std::env::temp_dir().join(format!(
+                "paper-plane-test-{}-thumbnail-{width}.png",
+                std::process::id()
+            ));
+            gdk::MemoryTexture::new(
+                width,
+                2,
+                gdk::MemoryFormat::R8g8b8a8,
+                &glib::Bytes::from_owned(vec![0u8; width as usize * 2 * 4]),
+                width as usize * 4,
+            )
+            .save_to_png(&path)
+            .unwrap();
+            let mut file = file(id);
+            file.local.path = path.to_str().unwrap().to_owned();
+            file.local.is_downloading_completed = true;
+            tdlib::types::Thumbnail {
+                format: tdlib::enums::ThumbnailFormat::Png,
+                width,
+                height: 2,
+                file,
+            }
+        };
+        let path = playback_manager::tests::silent_wav("autoplay");
+        let animation = |id: i32, thumbnail: tdlib::types::Thumbnail| {
+            let mut animation_file = file(id);
+            animation_file.local.path = path.to_str().unwrap().to_owned();
+            animation_file.local.is_downloading_completed = true;
+            animation_file.local.downloaded_size = animation_file.size;
+            tdlib::types::Animation {
+                duration: 1,
+                width: 320,
+                height: 240,
+                file_name: "loop.mp4".to_owned(),
+                mime_type: "video/mp4".to_owned(),
+                has_stickers: false,
+                minithumbnail: None,
+                thumbnail: Some(thumbnail),
+                animation: animation_file,
+            }
+        };
+
+        settings.set_boolean("autoplay-animations", false).unwrap();
+
+        // The thumbnail replaces the preview without the tile being mapped
+        // again: rows of the chat history are rebound while they are shown,
+        // and kept the blurry minithumbnail of the GIF.
+        let tile = MediaVideoTile::default();
+        tile.set_animation(&session, &animation(801, thumbnail(802, 8)));
+        wait_until(&|| tile.preview_width() == 8);
+        assert_eq!(tile.preview_width(), 8, "the thumbnail is not shown");
+        tile.set_animation(&session, &animation(803, thumbnail(804, 6)));
+        wait_until(&|| tile.preview_width() == 6);
+        assert_eq!(
+            tile.preview_width(),
+            6,
+            "a rebound tile keeps the old preview"
+        );
+
+        // Without autoplay, a downloaded GIF waits for a click, under a
+        // play button, even when it is visible.
+        let imp = tile.imp();
+        assert!(imp.play_button.is_visible(), "no play button");
+        tile.set_visible_on_screen(true);
+        assert!(imp.media.borrow().is_none(), "played without a click");
+
+        // With autoplay, it plays as soon as it is visible, and the play
+        // button steps aside.
+        settings.set_boolean("autoplay-animations", true).unwrap();
+        tile.set_visible_on_screen(false);
+        tile.set_visible_on_screen(true);
+        wait_until(&|| tile.playback_state() == "playing");
+        assert_eq!(tile.playback_state(), "playing", "the GIF did not autoplay");
+        assert!(
+            !imp.play_button.is_visible(),
+            "a play button over a playing GIF"
+        );
+
+        // Paused by a click, it stays paused when it is scrolled back.
+        tile.toggle_playback();
+        assert!(imp.play_button.is_visible());
+        tile.set_visible_on_screen(false);
+        tile.set_visible_on_screen(true);
+        assert_eq!(tile.playback_state(), "paused");
+
+        // Another GIF in the same tile plays by itself again.
+        tile.set_animation(&session, &animation(805, thumbnail(806, 4)));
+        wait_until(&|| tile.playback_state() == "playing");
+        assert_eq!(tile.playback_state(), "playing");
+
+        settings.reset("autoplay-animations");
     });
 }

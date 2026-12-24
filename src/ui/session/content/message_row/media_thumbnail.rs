@@ -49,6 +49,12 @@ mod imp {
         /// Incremented every time new media is set, used to discard the
         /// results of asynchronous operations that became out-of-date.
         pub(super) generation: Cell<u64>,
+        /// The high-resolution thumbnail of the current generation, once
+        /// decoded, so that showing it again does not decode it anew.
+        pub(super) thumbnail_texture: RefCell<Option<gdk::Texture>>,
+        /// Whether the thumbnail of the current generation is being decoded,
+        /// so that it is decoded only once however often it is asked for.
+        pub(super) decoding: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -177,12 +183,19 @@ impl MediaThumbnail {
     pub(crate) fn bump_generation(&self) {
         let imp = self.imp();
         imp.generation.set(imp.generation.get() + 1);
+        imp.thumbnail_texture.replace(None);
+        imp.decoding.set(false);
     }
 
     /// Shows the thumbnail as a higher-quality preview if it has been
     /// downloaded and decoded, falling back to the minithumbnail preview.
     pub(crate) fn try_show_thumbnail(&self) {
         let imp = self.imp();
+
+        if let Some(texture) = imp.thumbnail_texture.borrow().as_ref() {
+            imp.picture.set_paintable(Some(texture));
+            return;
+        }
 
         let thumbnail_ref = imp.thumbnail.borrow();
         let Some(thumbnail) = thumbnail_ref.as_ref() else {
@@ -192,6 +205,15 @@ impl MediaThumbnail {
 
         if !thumbnail.file.local.is_downloading_completed {
             imp.picture.set_paintable(imp.preview.borrow().as_ref());
+            return;
+        }
+
+        // The preview is shown until the decoded thumbnail replaces it.
+        if imp.picture.paintable().is_none() {
+            imp.picture.set_paintable(imp.preview.borrow().as_ref());
+        }
+
+        if imp.decoding.replace(true) {
             return;
         }
 
@@ -229,8 +251,11 @@ impl MediaThumbnail {
     /// downloaded and decoded, falling back to the minithumbnail preview.
     fn show_thumbnail_texture(&self, texture: Option<&gdk::MemoryTexture>) {
         let imp = self.imp();
+        imp.decoding.set(false);
 
         if let Some(texture) = texture {
+            imp.thumbnail_texture
+                .replace(Some(texture.clone().upcast()));
             imp.picture.set_paintable(Some(texture));
         } else {
             imp.picture.set_paintable(imp.preview.borrow().as_ref());

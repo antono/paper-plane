@@ -56,6 +56,8 @@ mod imp {
         #[template_child]
         pub(super) auto_download_files_switch: TemplateChild<gtk::Switch>,
         #[template_child]
+        pub(super) autoplay_animations_switch: TemplateChild<gtk::Switch>,
+        #[template_child]
         pub(super) auto_download_files_max_size_spin: TemplateChild<adw::SpinRow>,
         #[template_child]
         pub(super) cache_size_label: TemplateChild<gtk::Label>,
@@ -316,6 +318,13 @@ impl PreferencesDialog {
             .bind(
                 "auto-download-videos",
                 &*imp.auto_download_videos_switch,
+                "active",
+            )
+            .build();
+        settings
+            .bind(
+                "autoplay-animations",
+                &*imp.autoplay_animations_switch,
                 "active",
             )
             .build();
