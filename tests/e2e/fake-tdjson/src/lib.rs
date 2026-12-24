@@ -807,6 +807,17 @@ impl Engine {
             "createPrivateChat" => {
                 let user_id = request["user_id"].as_i64().unwrap_or_default();
                 match self.scenario.chats.iter().find(|c| c.with.id == user_id).cloned() {
+                    // The Saved Messages, which are in no chat list until
+                    // something is saved.
+                    None if user_id == self.scenario.me.id => {
+                        let chat = scenario::unlisted_chat(&self.scenario.me);
+                        self.messages.entry(chat.id).or_default();
+                        self.update(
+                            client_id,
+                            enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                        );
+                        self.emit(client_id, enums::Chat::Chat(chat), extra);
+                    }
                     Some(spec) => {
                         let chat = scenario::private_chat(&spec, 0);
                         self.update(

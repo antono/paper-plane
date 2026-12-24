@@ -1,15 +1,19 @@
 use std::cell::OnceCell;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use glib::subclass::Signal;
+use gtk::gio;
 use gtk::glib;
 use gtk::CompositeTemplate;
 
 use crate::expressions;
 use crate::model;
 use crate::ui;
+use crate::utils;
 
 mod imp {
     use super::*;
@@ -17,7 +21,11 @@ mod imp {
     #[derive(Debug, Default, CompositeTemplate)]
     #[template(resource = "/app/drey/paper-plane/ui/session/content/chat_picker_dialog.ui")]
     pub(crate) struct ChatPickerDialog {
-        pub(super) filter: OnceCell<gtk::StringFilter>,
+        pub(super) filter: OnceCell<gtk::CustomFilter>,
+        /// What the search asks for, in lower case.
+        pub(super) search: Rc<RefCell<String>>,
+        /// The Saved Messages, which lead the list.
+        pub(super) own_chats: OnceCell<gio::ListStore>,
         pub(super) filtered: OnceCell<gtk::FilterListModel>,
         #[template_child]
         pub(super) search_entry: TemplateChild<gtk::SearchEntry>,
@@ -93,20 +101,26 @@ impl ChatPickerDialog {
     fn setup_model(&self, session: &model::ClientStateSession) {
         let imp = self.imp();
 
-        // The title of the chat of a chat list item.
-        let title_expression = gtk::PropertyExpression::new(
-            model::ChatListItem::static_type(),
-            None::<gtk::Expression>,
-            "chat",
-        )
-        .chain_property::<model::Chat>("title");
-        let filter = gtk::StringFilter::builder()
-            .match_mode(gtk::StringFilterMatchMode::Substring)
-            .ignore_case(true)
-            .expression(title_expression)
-            .build();
-        let filtered =
-            gtk::FilterListModel::new(Some(session.main_chat_list()), Some(filter.clone()));
+        // The Saved Messages come first, wherever they are in the chat list
+        // (and if they are in none: archived, or nothing saved yet). The
+        // other chats follow in the order of the main list.
+        let own_chats = gio::ListStore::new::<model::Chat>();
+        let others = gtk::FilterListModel::new(
+            Some(session.main_chat_list()),
+            Some(gtk::CustomFilter::new(|item| {
+                chat_of(item).is_some_and(|chat| !chat.is_own_chat())
+            })),
+        );
+        let parts = gio::ListStore::new::<gio::ListModel>();
+        parts.append(&own_chats);
+        parts.append(&others);
+        let chats = gtk::FlattenListModel::new(Some(parts));
+
+        let filter = gtk::CustomFilter::new({
+            let search = imp.search.clone();
+            move |item| chat_of(item).is_some_and(|chat| matches(&chat, &search.borrow()))
+        });
+        let filtered = gtk::FilterListModel::new(Some(chats), Some(filter.clone()));
 
         filtered.connect_items_changed(glib::clone!(
             #[weak(rename_to = obj)]
@@ -130,11 +144,7 @@ impl ChatPickerDialog {
         });
         factory.connect_bind(|_, list_item| {
             let list_item = list_item.downcast_ref::<gtk::ListItem>().unwrap();
-            let Some(chat) = list_item
-                .item()
-                .and_downcast::<model::ChatListItem>()
-                .map(|item| item.chat_())
-            else {
+            let Some(chat) = list_item.item().as_ref().and_then(chat_of) else {
                 return;
             };
             let row = list_item.child().and_downcast::<gtk::Box>().unwrap();
@@ -142,11 +152,7 @@ impl ChatPickerDialog {
             let label = row.last_child().and_downcast::<gtk::Label>().unwrap();
 
             avatar.set_item(Some(chat.clone().upcast()));
-            // Own chat and deleted accounts are not named by their title.
-            let name = expressions::chat_display_name(&gtk::ConstantExpression::new(&chat))
-                .evaluate_as::<String, glib::Object>(None)
-                .unwrap_or_else(|| chat.title());
-            label.set_label(&name);
+            label.set_label(&expressions::chat_display_name_of(&chat));
         });
         factory.connect_unbind(|_, list_item| {
             let list_item = list_item.downcast_ref::<gtk::ListItem>().unwrap();
@@ -165,13 +171,40 @@ impl ChatPickerDialog {
 
         imp.filter.set(filter).unwrap();
         imp.filtered.set(filtered).unwrap();
+        imp.own_chats.set(own_chats).unwrap();
         self.update_stack();
+
+        match session.own_chat() {
+            Some(chat) => self.set_own_chat(&chat),
+            None => utils::spawn(glib::clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[weak]
+                session,
+                async move {
+                    match session.saved_messages_chat().await {
+                        Ok(chat) => obj.set_own_chat(&chat),
+                        Err(e) => log::warn!("Error asking for the Saved Messages: {e:?}"),
+                    }
+                }
+            )),
+        }
     }
 
-    /// Shows only the chats whose title contains the text.
+    fn set_own_chat(&self, chat: &model::Chat) {
+        if let Some(own_chats) = self.imp().own_chats.get() {
+            if own_chats.n_items() == 0 {
+                own_chats.append(chat);
+            }
+        }
+    }
+
+    /// Shows only the chats whose name contains the text.
     fn set_search(&self, text: &str) {
-        if let Some(filter) = self.imp().filter.get() {
-            filter.set_search(Some(text));
+        let imp = self.imp();
+        imp.search.replace(text.to_lowercase());
+        if let Some(filter) = imp.filter.get() {
+            filter.changed(gtk::FilterChange::Different);
         }
     }
 
@@ -190,8 +223,8 @@ impl ChatPickerDialog {
             .filtered
             .get()
             .and_then(|model| model.item(position))
-            .and_downcast::<model::ChatListItem>()
-            .map(|item| item.chat_());
+            .as_ref()
+            .and_then(chat_of);
 
         if let Some(chat) = chat {
             self.emit_by_name::<()>("chat-picked", &[&chat]);
@@ -210,6 +243,24 @@ impl ChatPickerDialog {
             None
         })
     }
+}
+
+/// The chat of an item of the list: the Saved Messages are a chat, the others
+/// are items of the chat list.
+fn chat_of(item: &glib::Object) -> Option<model::Chat> {
+    item.downcast_ref::<model::Chat>().cloned().or_else(|| {
+        item.downcast_ref::<model::ChatListItem>()
+            .map(|item| item.chat_())
+    })
+}
+
+/// Whether the search (in lower case) finds the chat: by the name it is
+/// listed with, and the Saved Messages by the name of the user too.
+fn matches(chat: &model::Chat, search: &str) -> bool {
+    expressions::chat_display_name_of(chat)
+        .to_lowercase()
+        .contains(search)
+        || (chat.is_own_chat() && chat.title().to_lowercase().contains(search))
 }
 
 /// The chat picker (forwarding), see `ui::tests`.
@@ -303,5 +354,73 @@ pub(crate) fn gtk_check() {
             .search_entry
             .emit_by_name::<()>("activate", &[]);
         assert_eq!(*picked.borrow(), [2, 1]);
+    });
+
+    eprintln!("chat picker: the Saved Messages lead and are found by their name");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        for (id, title) in [(2, "Alice"), (3, "Bob")] {
+            add_private_chat(&session, id, 42, title);
+            add_to_main_list(&session, id);
+        }
+        // The oldest chat of the list, titled with the name of the user
+        add_private_chat(&session, ME, ME, "Me Myself");
+        session.handle_update(tdlib::enums::Update::ChatPosition(
+            tdlib::types::UpdateChatPosition {
+                chat_id: ME,
+                position: tdlib::types::ChatPosition {
+                    list: tdlib::enums::ChatList::Main,
+                    order: 1,
+                    is_pinned: false,
+                    source: None,
+                },
+            },
+        ));
+
+        let dialog = ChatPickerDialog::new(&session);
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        dialog.connect_chat_picked({
+            let picked = picked.clone();
+            move |_, chat| picked.borrow_mut().push(chat.id())
+        });
+        let activate = |position: u32| {
+            dialog
+                .imp()
+                .list_view
+                .emit_by_name::<()>("activate", &[&position]);
+        };
+
+        // Once, and first
+        assert_eq!(n_items(&dialog), 3);
+        activate(0);
+        activate(1);
+        assert_eq!(*picked.borrow(), [ME, 3]);
+
+        // By the name it is listed with, and by the name of the user
+        for text in ["saved mess", "myself"] {
+            search(&dialog, text);
+            assert_eq!(n_items(&dialog), 1, "{text}");
+            activate(0);
+        }
+        assert_eq!(*picked.borrow(), [ME, 3, ME, ME]);
+        search(&dialog, "bob");
+        assert_eq!(n_items(&dialog), 1);
+        activate(0);
+        assert_eq!(picked.borrow().last(), Some(&3));
+    });
+
+    eprintln!("chat picker: the Saved Messages are listed from no chat list too");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        add_private_chat(&session, 1, 42, "Alice");
+        add_to_main_list(&session, 1);
+        add_private_chat(&session, ME, ME, "Me Myself");
+
+        let dialog = ChatPickerDialog::new(&session);
+        assert_eq!(n_items(&dialog), 2);
+        let first = dialog.imp().list_view.model().unwrap().item(0).unwrap();
+        assert_eq!(chat_of(&first).map(|chat| chat.id()), Some(ME));
     });
 }

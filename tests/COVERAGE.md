@@ -206,6 +206,19 @@ it is selected while the chat is picked and the selection ends with the
 picker. The gtk check `forward of one message: its selection ends with the
 chat picker` and the `forward one message` mutations.
 
+The Saved Messages in the chat picker (first in the list wherever they are in
+the chat list, listed from no chat list too, found by "Saved Messages" and by
+the name of the user): the gtk checks `chat picker: the Saved Messages lead
+and are found by their name` and `chat picker: the Saved Messages are listed
+from no chat list too`, plus the `forward: the Saved Messages …` mutations.
+"Save to Saved Messages" in the menu of a message forwards it to the chat of
+the user with themselves without the picker and without a selection: the
+end-to-end test `save-to-saved-messages` (the `forwardMessages` request, and
+`createPrivateChat` asked once for the chat TDLib has not told about) and the
+`save to Saved Messages` mutations. Not covered: that the menu hides the item
+in the Saved Messages themselves and while selecting, the refusal of a message
+that can not be forwarded, and the toasts.
+
 Sending files with the attach button, a drop or a paste (any files, several
 at once, videos and audio files, albums, the caption on the first message):
 `unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,
