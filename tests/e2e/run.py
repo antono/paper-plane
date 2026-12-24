@@ -772,6 +772,42 @@ def test_sending_reveals_the_message(app):
     app.assert_all_requests_supported()
 
 
+def test_sending_a_photo_reveals_it(app):
+    """A photo sent in a long chat opened at its bottom ends up in view at
+    the bottom of the history, as a text message does, also once its upload
+    is over and the pending photo is replaced by the sent one."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    before = app.wait_for(
+        "the history of Erin's chat at the bottom",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1005"
+        and "scroll" in s and float(s["scroll"][2]) > float(s["scroll"][1])
+        and at_bottom(s) and s,
+    )
+    newest = max(id_ for id_, _ in before["messages"])
+
+    picture = png_file(app.out)
+    app.action("auto-send-file", f"('{picture}', false)")
+    time.sleep(0.3)
+    app.screenshot("photo-pending")
+    app.wait_for(
+        "the sent photo at the bottom of the view",
+        lambda: (s := app.state())
+        and any(id_ > newest and 1 << 30 <= id_ < 1 << 40 for id_, _ in s["messages"])
+        and at_bottom(s)
+        and s,
+    )
+    # The upload takes 1.5 s (`upload_ms`): the pending photo is then
+    # replaced by the sent one, and the view stays at the bottom.
+    time.sleep(2.5)
+    app.screenshot("photo-sent")
+    state = app.state()
+    assert at_bottom(state), state["scroll"]
+    expect_corner(app, "no scroll-down button at the sent photo", False, bottom=True)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_long_chat_opens_at_the_bottom(app):
     """A long chat without unread messages opens at its newest messages,
     loading a page, not the whole history; a sent message is shown once at
@@ -2681,6 +2717,7 @@ TESTS = [
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
+    ("sending-a-photo-reveals-it", "long-read-chat-upload.json", test_sending_a_photo_reveals_it),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
     ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),

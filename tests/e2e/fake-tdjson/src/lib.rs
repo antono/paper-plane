@@ -55,6 +55,9 @@ pub struct Engine {
     clients: HashMap<i32, ClientState>,
     next_client_id: i32,
     outbox: VecDeque<String>,
+    /// Objects sent only once their time has come, in that order, see
+    /// `Scenario::upload_ms`.
+    held: VecDeque<(Instant, String)>,
     /// The messages of every chat, by id.
     messages: HashMap<i64, BTreeMap<i64, types::Message>>,
     next_sent_id: i64,
@@ -192,6 +195,7 @@ impl Engine {
             clients: HashMap::new(),
             next_client_id: 1,
             outbox: VecDeque::new(),
+            held: VecDeque::new(),
             messages,
             next_sent_id: FIRST_SENT_MESSAGE_ID,
             next_created_chat_id: 5000,
@@ -242,7 +246,22 @@ impl Engine {
 
     /// Takes the next response or update, if there is one.
     pub fn pop(&mut self) -> Option<String> {
+        if self.held.front().is_some_and(|(at, _)| *at <= Instant::now()) {
+            return self.held.pop_front().map(|(_, object)| object);
+        }
         self.outbox.pop_front()
+    }
+
+    /// When the next held object is due, if any.
+    pub fn next_held(&self) -> Option<Instant> {
+        self.held.front().map(|(at, _)| *at)
+    }
+
+    /// Sends an update once `delay` has passed.
+    fn update_later(&mut self, client_id: i32, update: enums::Update, delay: Duration) {
+        let mut value = serde_json::to_value(update).expect("serializable TDLib object");
+        value["@client_id"] = json!(client_id);
+        self.held.push_back((Instant::now() + delay, value.to_string()));
     }
 
     fn emit(&mut self, client_id: i32, object: impl Serialize, extra: Option<&Value>) {
@@ -1793,13 +1812,16 @@ impl Engine {
         self.next_sent_id += 1;
         let sent = build(id, None);
         self.messages.get_mut(&chat_id).unwrap().insert(id, sent.clone());
-        self.update(
-            client_id,
-            enums::Update::MessageSendSucceeded(types::UpdateMessageSendSucceeded {
-                message: sent,
-                old_message_id: pending_id,
-            }),
-        );
+        let succeeded = enums::Update::MessageSendSucceeded(types::UpdateMessageSendSucceeded {
+            message: sent,
+            old_message_id: pending_id,
+        });
+        if message_content.is_some() && self.scenario.upload_ms > 0 {
+            let delay = Duration::from_millis(self.scenario.upload_ms);
+            self.update_later(client_id, succeeded, delay);
+        } else {
+            self.update(client_id, succeeded);
+        }
 
         let events = self.remote_events(|event| event.after_sent == text);
         self.play_remote_events(client_id, events);
@@ -1981,7 +2003,8 @@ pub extern "C" fn td_receive(timeout: c_double) -> *const c_char {
         if now >= deadline {
             return std::ptr::null();
         }
-        guard = WAKE.wait_timeout(guard, deadline - now).unwrap().0;
+        let until = engine.next_held().map_or(deadline, |at| at.min(deadline));
+        guard = WAKE.wait_timeout(guard, until.saturating_duration_since(now)).unwrap().0;
     }
 }
 

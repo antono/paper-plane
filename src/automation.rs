@@ -1097,15 +1097,16 @@ impl Application {
     /// Scrolls the chat history to `fraction` of its range: 0 is the
     /// oldest loaded message, 1 the newest, as a user dragging it would.
     fn auto_scroll(&self, fraction: f64) {
-        let Some(scrolled) = self
+        let Some(history) = self
             .auto_window()
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()))
-            .map(|history| history.scrolled_window())
         else {
             log::warn!("auto-scroll: no chat history");
             return;
         };
-        let adj = scrolled.vadjustment();
+        // As a scroll of the user, it stops the slide to a new message.
+        history.stop_slide();
+        let adj = history.scrolled_window().vadjustment();
         adj.set_value((adj.upper() - adj.page_size()) * fraction.clamp(0.0, 1.0));
     }
 

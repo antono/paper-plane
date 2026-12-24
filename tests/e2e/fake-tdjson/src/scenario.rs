@@ -46,6 +46,11 @@ pub struct Scenario {
     /// or delete their messages.
     #[serde(default)]
     pub remote: Vec<RemoteEvent>,
+    /// How long, in milliseconds, a sent photo or file takes to upload: its
+    /// `updateMessageSendSucceeded` comes that late, as from TDLib, instead
+    /// of right after the pending message.
+    #[serde(default)]
+    pub upload_ms: u64,
     /// Users whose privacy settings do not let them be added to groups:
     /// createNewBasicGroupChat creates the group without them.
     #[serde(default)]

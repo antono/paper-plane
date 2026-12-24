@@ -92,6 +92,10 @@ const BOTTOM_TOLERANCE: f64 = 2.0;
 /// How long the message that was jumped to stays tinted once it is shown.
 const HIGHLIGHT_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// How long, in milliseconds, a new message takes to slide in from the
+/// bottom, see `ChatHistory::slide_down`.
+const SLIDE_DOWN_DURATION_MS: u32 = 250;
+
 mod imp {
     use super::*;
 
@@ -121,6 +125,9 @@ mod imp {
         /// The furthest position the scroll to the bottom reached. It only
         /// goes down, so a scroll up from there is the user's, and ends it.
         pub(super) auto_scroll_value: Cell<f64>,
+        /// The scroll to the bottom that slides a new message in, while it
+        /// runs, see `ChatHistory::slide_down`.
+        pub(super) slide_animation: RefCell<Option<adw::TimedAnimation>>,
         pub(super) is_loading_messages: Cell<bool>,
         /// Whether the load in flight is one that a scroll started. The
         /// scrolls during it still update `sticky`: older messages wait for
@@ -538,6 +545,31 @@ mod imp {
             self.scrolled_window.add_controller(touch_controller);
             obj.setup_touch_scrolling();
 
+            // A scroll of the user, with the wheel, the touchpad or the
+            // scrollbar, stops the slide to a new message, which would pull
+            // the view back down on its next frame. Neither claims the event.
+            let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+            wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+            wheel.connect_scroll(clone!(
+                #[weak]
+                obj,
+                #[upgrade_or]
+                glib::Propagation::Proceed,
+                move |_, _, _| {
+                    obj.stop_slide();
+                    glib::Propagation::Proceed
+                }
+            ));
+            self.scrolled_window.add_controller(wheel);
+            let press = gtk::GestureClick::new();
+            press.set_propagation_phase(gtk::PropagationPhase::Capture);
+            press.connect_pressed(clone!(
+                #[weak]
+                obj,
+                move |_, _, _, _| obj.stop_slide()
+            ));
+            self.scrolled_window.add_controller(press);
+
             let adj = self.list_view.vadjustment().unwrap();
             adj.connect_value_changed(clone!(
                 #[weak]
@@ -547,6 +579,14 @@ mod imp {
 
                     let imp = obj.imp();
                     imp.last_scroll_time.set(glib::monotonic_time());
+
+                    // The slide to a new message moves the view on every
+                    // frame, and the list view may move it back in between
+                    // while it lays out the new row: that is no scroll of the
+                    // user away from the bottom. It ends at the bottom.
+                    if imp.slide_animation.borrow().is_some() {
+                        return;
+                    }
 
                     if imp.is_loading_messages.get() && !imp.is_scroll_loading.get() {
                         return;
@@ -651,6 +691,10 @@ mod imp {
                 #[weak]
                 obj,
                 move |_| {
+                    // The slide follows the bottom by itself.
+                    if obj.imp().slide_animation.borrow().is_some() {
+                        return;
+                    }
                     if obj.sticky() || obj.imp().is_auto_scrolling.get() {
                         log::debug!("Upper changed at the bottom, scrolling down");
                         obj.scroll_down();
@@ -1506,7 +1550,7 @@ impl ChatHistory {
                             .is_none_or(|model| model.at_newest());
                         if at_newest {
                             obj.set_sticky(true);
-                            obj.scroll_down();
+                            obj.slide_down();
                         } else {
                             // The newest messages are not loaded (the chat was
                             // opened at its unread messages or at an old one),
@@ -1514,6 +1558,9 @@ impl ChatHistory {
                             // show the newest messages instead.
                             obj.go_to_newest();
                         }
+                    } else if obj.sticky() {
+                        // At the bottom, a new message slides in as well.
+                        obj.slide_down();
                     }
                 }
             ));
@@ -2296,6 +2343,84 @@ impl ChatHistory {
         }
     }
 
+    /// Scrolls smoothly to the bottom, so that a new message slides in from
+    /// there, as in the official clients.
+    ///
+    /// The bottom is taken again on every frame: the new row is inserted and
+    /// laid out, a photo grows to its size, while the slide runs. Once it is
+    /// over, the view is scrolled to the very bottom as by `scroll_down`.
+    /// With animations turned off, it ends at once.
+    fn slide_down(&self) {
+        let imp = self.imp();
+        // Cloned out: with animations turned off, the animation is done, and
+        // forgotten, right in play().
+        let running = imp.slide_animation.borrow().clone();
+        if let Some(animation) = running {
+            // Already sliding: it starts again, to the new bottom.
+            animation.reset();
+            animation.play();
+            return;
+        }
+
+        let adj = imp.list_view.vadjustment().unwrap();
+        log::debug!(
+            "Sliding down (adj.value = {}, adj.upper = {}, adj.page_size = {})",
+            adj.value(),
+            adj.upper(),
+            adj.page_size(),
+        );
+        imp.is_auto_scrolling.set(true);
+
+        let from = Cell::new(adj.value());
+        let target = adw::CallbackAnimationTarget::new(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |progress| {
+                let adj = obj.imp().list_view.vadjustment().unwrap();
+                let bottom = adj.upper() - adj.page_size();
+                if progress == 0.0 {
+                    from.set(adj.value());
+                }
+                adj.set_value(slide_position(from.get(), bottom, progress));
+            }
+        ));
+        // Not adw::TimedAnimation::new(), which leaks the animation (see the
+        // fade animation of MediaViewer).
+        let animation = adw::TimedAnimation::builder()
+            .widget(self)
+            .value_from(0.0)
+            .value_to(1.0)
+            .duration(SLIDE_DOWN_DURATION_MS)
+            .easing(adw::Easing::EaseOutCubic)
+            .target(&target)
+            .build();
+        animation.connect_done(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                obj.imp().slide_animation.replace(None);
+                obj.set_sticky(true);
+                obj.scroll_down();
+            }
+        ));
+        imp.slide_animation.replace(Some(animation.clone()));
+        animation.play();
+    }
+
+    /// Stops the slide to a new message, if it runs, where the view is: the
+    /// user scrolls. Whether the view is at the bottom is taken from there.
+    pub(crate) fn stop_slide(&self) {
+        let imp = self.imp();
+        let Some(animation) = imp.slide_animation.take() else {
+            return;
+        };
+        log::debug!("Slide stopped by a scroll of the user");
+        animation.pause();
+        imp.is_auto_scrolling.set(false);
+        let adj = imp.list_view.vadjustment().unwrap();
+        self.set_sticky(is_at_bottom(&adj));
+    }
+
     /// Waits until the scroll settles: no finger is on the touchscreen and
     /// the position stopped changing, e.g. at the end of a kinetic scroll.
     ///
@@ -2376,6 +2501,7 @@ impl ChatHistory {
             self,
             move |_, _, _| {
                 obj.stop_fling();
+                obj.stop_slide();
                 let imp = obj.imp();
                 imp.drag_claimed.set(false);
                 imp.drag_last_y.set(0.0);
@@ -2680,6 +2806,17 @@ fn sticky_after_loading(at_bottom: bool, at_newest: bool) -> bool {
 /// The oldest incoming message of `messages`, as their ids and whether they
 /// are outgoing, that is newer than the last read message `after`; 0 if
 /// there is none or no message was unread (`after` is 0).
+/// The position of the view during the slide to the bottom, at `progress`
+/// (0 to 1, eased) from `from` to `bottom`. It never goes past the bottom.
+fn slide_position(from: f64, bottom: f64, progress: f64) -> f64 {
+    let position = from + (bottom - from) * progress;
+    if from <= bottom {
+        position.min(bottom)
+    } else {
+        bottom
+    }
+}
+
 fn first_new_message_id(after: i64, messages: impl Iterator<Item = (i64, bool)>) -> i64 {
     if after == 0 {
         return 0;
@@ -2850,6 +2987,17 @@ fn menu_has_action(menu: &gio::MenuModel, action: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The slide goes from where the view was to the bottom, and never past
+    /// it; a bottom that went up meanwhile is jumped to.
+    #[test]
+    fn slide_goes_to_the_bottom_and_not_past_it() {
+        assert_eq!(slide_position(100.0, 237.0, 0.0), 100.0);
+        assert_eq!(slide_position(100.0, 300.0, 0.5), 200.0);
+        assert_eq!(slide_position(100.0, 237.0, 1.0), 237.0);
+        assert_eq!(slide_position(100.0, 237.0, 1.2), 237.0);
+        assert_eq!(slide_position(300.0, 137.0, 0.5), 137.0);
+    }
 
     /// "For everyone" is offered only if every message allows it.
     #[test]
