@@ -1388,6 +1388,23 @@ impl ChatHistory {
     /// of a message in it.
     pub(crate) fn open_profile(&self, chat: &model::Chat) {
         let dialog = ui::ChatInfoWindow::new(chat);
+        // The Message button would open the chat that is open already.
+        dialog.set_shows_message_button(self.chat().as_ref() != Some(chat));
+        // The chat of a user opens in place of the profiles, e.g. of the
+        // user over that of their group.
+        dialog.connect_open_chat(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat| {
+                if let Some(session) = obj
+                    .ancestor(ui::Session::static_type())
+                    .and_downcast::<ui::Session>()
+                {
+                    session.open_chat(chat.id());
+                }
+                obj.close_profiles();
+            }
+        ));
         // E.g. a member of a group opens over the profile of the group.
         dialog.connect_open_profile(clone!(
             #[weak(rename_to = obj)]
@@ -1429,6 +1446,29 @@ impl ChatHistory {
             }
         ));
         dialog.present(Some(self));
+    }
+
+    /// Closes the profiles shown over the window, e.g. that of a member over
+    /// that of their group.
+    fn close_profiles(&self) {
+        let Some(root) = self.root() else {
+            return;
+        };
+        let mut widgets = vec![root.upcast::<gtk::Widget>()];
+        while let Some(widget) = widgets.pop() {
+            match widget.downcast::<ui::ChatInfoWindow>() {
+                Ok(dialog) => {
+                    dialog.close();
+                }
+                Err(widget) => {
+                    let mut child = widget.first_child();
+                    while let Some(c) = child {
+                        child = c.next_sibling();
+                        widgets.push(c);
+                    }
+                }
+            }
+        }
     }
 
     async fn show_leave_chat_dialog(&self) {

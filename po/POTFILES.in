@@ -93,6 +93,7 @@ src/ui/session/content/chat_info_window.blp
 src/ui/session/content/chat_info_window.rs
 src/ui/session/content/chat_info_window/members.rs
 src/ui/session/content/chat_info_window/shared_media.rs
+src/ui/session/content/chat_info_window/user_actions.rs
 src/ui/session/content/chat_picker_dialog.blp
 src/ui/session/content/chat_picker_dialog.rs
 src/ui/session/content/event_row.blp

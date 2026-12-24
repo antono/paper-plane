@@ -1919,6 +1919,89 @@ def test_avatar_opens_the_profile_of_the_sender(app):
     app.assert_all_requests_supported()
 
 
+def test_profile_message_block_and_report_spam(app):
+    """The profile of another user has a Message button, which opens their
+    chat, and a menu that blocks them after a confirmation, unblocks them,
+    and reports their chat as spam after a confirmation, with the reason the
+    server asks for. The button is not shown in the profile opened from
+    that chat."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the messages of the topic",
+        lambda: [m[0] for m in app.state()["messages"]] == [5, 3],
+    )
+    app.action("auto-avatar-click", "int64 5")
+    state = app.wait_for(
+        "Alice's profile",
+        lambda: (s := app.state()).get("profile") == ["1001"] and s.get("profile-actions") and s,
+    )
+    assert state["profile-actions"] == ["message", "block,report-spam"], state
+    time.sleep(1)
+    app.screenshot("profile-user-actions")
+
+    def actions():
+        return app.state().get("profile-actions")
+
+    def answer(heading, response):
+        app.wait_for(f"the dialog {heading}", lambda: app.state().get("alert") == [heading])
+        app.action("auto-dialog-response", f"'{response}'")
+
+    # Blocking asks first; the menu follows the update of the chat.
+    app.action("auto-manage", "('block', '')")
+    answer("Block Alice Example?", "block")
+    app.wait_for("Alice blocked", lambda: actions() == ["message", "unblock,report-spam"])
+    blocked = app.requests("setMessageSenderBlockList")
+    assert [r["request"]["sender_id"]["user_id"] for r in blocked] == [1001], blocked
+    assert blocked[0]["request"]["block_list"]["@type"] == "blockListMain", blocked
+    app.wait_for(
+        "the toast", lambda: "Alice Example is blocked" in "".join(app.state().get("toast", []))
+    )
+
+    # Unblocking does not ask.
+    app.action("auto-manage", "('unblock', '')")
+    app.wait_for("Alice unblocked", lambda: actions() == ["message", "block,report-spam"])
+    assert app.requests("setMessageSenderBlockList")[-1]["request"]["block_list"] is None
+
+    # A cancelled report sends nothing.
+    app.action("auto-manage", "('report-spam', '')")
+    answer("Report Spam?", "cancel")
+    time.sleep(0.5)
+    assert not app.requests("reportChat")
+
+    # The report asks the server, which wants a reason: the user picks Spam.
+    app.action("auto-manage", "('report-spam', '')")
+    answer("Report Spam?", "report")
+    answer("Report", "option-1")
+    app.wait_for(
+        "the thanks", lambda: "Thank you for your report" in "".join(app.state().get("toast", []))
+    )
+    reports = [r["request"] for r in app.requests("reportChat")]
+    assert [(r["chat_id"], r["option_id"], r["message_ids"]) for r in reports] == [
+        (1001, "", []),
+        (1001, "c3BhbQ==", []),
+    ], reports
+
+    # The Message button opens Alice's chat in place of the profile.
+    app.action("auto-manage", "('message', '')")
+    app.wait_for(
+        "Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001" and "profile" not in s,
+    )
+
+    # Her profile opened from her chat has no Message button.
+    app.action("auto-history-action", "('view-info', int64 0)")
+    state = app.wait_for(
+        "Alice's profile from her chat",
+        lambda: (s := app.state()).get("profile") == ["1001"] and s.get("profile-actions") and s,
+    )
+    assert state["profile-actions"] == ["", "block,report-spam"], state
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def members(app):
     """The members listed in the open profile: id, role, menu actions."""
     return app.state().get("members", [])
@@ -2888,6 +2971,7 @@ TESTS = [
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
+    ("profile-message-block-and-report-spam", "forum.json", test_profile_message_block_and_report_spam),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
     ("group-members-and-management", "forum-owner.json", test_group_members_and_management),
     ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),

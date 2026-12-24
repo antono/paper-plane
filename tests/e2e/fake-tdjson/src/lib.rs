@@ -1154,6 +1154,41 @@ impl Engine {
                     _ => self.error(client_id, extra, 400, "USER_NOT_PARTICIPANT"),
                 }
             }
+            // The private chat of a user has the id of the user, and follows
+            // whether they are blocked.
+            "setMessageSenderBlockList" => {
+                let Some(user_id) = request["sender_id"]["user_id"].as_i64() else {
+                    return false;
+                };
+                let block_list = (!request["block_list"].is_null())
+                    .then(|| serde_json::from_value::<enums::BlockList>(request["block_list"].clone()).ok())
+                    .flatten();
+                self.update(
+                    client_id,
+                    enums::Update::ChatBlockList(types::UpdateChatBlockList {
+                        chat_id: user_id,
+                        block_list,
+                    }),
+                );
+                self.ok(client_id, extra);
+            }
+            // As the server does for a chat without the action bar to report
+            // spam: the user chooses why, then it is reported.
+            "reportChat" => {
+                let result = if request["option_id"].as_str().unwrap_or_default().is_empty() {
+                    json!({
+                        "@type": "reportChatResultOptionRequired",
+                        "title": "Report",
+                        "options": [
+                            { "@type": "reportOption", "id": "b3RoZXI=", "text": "Other" },
+                            { "@type": "reportOption", "id": "c3BhbQ==", "text": "Spam" },
+                        ],
+                    })
+                } else {
+                    json!({ "@type": "reportChatResultOk" })
+                };
+                self.emit(client_id, result, extra);
+            }
             "banChatMember" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let user_id = request["member_id"]["user_id"].as_i64().unwrap_or_default();

@@ -137,6 +137,17 @@ directory.
   then `setSupergroupUsername`), which is opened with its profile instead of
   the basic group (the `public-link` line of `auto-state`); an empty link
   makes it private again.
+- **profile-message-block-and-report-spam**: the profile of Alice, opened
+  from her avatar in the forum, shows the Message button and the menu with
+  Block and Report Spam (the `profile-actions` line of `auto-state`);
+  `auto-manage` `block` asks first (the `alert` line of `auto-state`,
+  answered by `auto-dialog-response`) and blocks her
+  (`setMessageSenderBlockList`; the fake sends `updateChatBlockList`, and
+  the menu offers Unblock), `unblock` unblocks her, a cancelled
+  `report-spam` sends nothing, and a confirmed one asks `reportChat` twice:
+  the fake wants a reason first, and the user picks Spam; `message` opens
+  her chat and closes the profile, and her profile opened from her chat has
+  no Message button.
 - **mcp-server-with-and-without-the-window**: the MCP server (`src/mcp`)
   through `paper-plane --mcp`, with settings in a key file shared with the
   bridge and a short runtime directory of its own. Next to the open window: a

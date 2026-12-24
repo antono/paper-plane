@@ -550,6 +550,15 @@ MUTATIONS = [
      "        if imp.shared_stack.page(&*imp.members_list).is_visible() {",
      "        if false {",
      "e2e:group-members-and-management"),
+    # The Message button and the menu of the profile of a user
+    ("profile-message-button", "the Message button is hidden in the profile opened from that chat", "src/ui/session/content/chat_history.rs",
+     "dialog.set_shows_message_button(self.chat().as_ref() != Some(chat));",
+     "dialog.set_shows_message_button(true);",
+     "e2e:profile-message-block-and-report-spam"),
+    ("block-confirmed", "blocking a user asks first", "src/ui/session/content/chat_info_window/user_actions.rs",
+     "            UserAction::Block => self.confirm_block(&user),",
+     "            UserAction::Block => self.set_blocked(&user, true),",
+     "e2e:profile-message-block-and-report-spam"),
     # Creating groups and channels
     ("new-chat", "the members are sent with the new group", "src/model/client_state_session.rs",
      "tdlib::functions::create_new_basic_group_chat(user_ids, title, 0, self.client_().id())",

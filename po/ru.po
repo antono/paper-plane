@@ -1478,6 +1478,87 @@ msgstr[0] "Открепить {count} сообщение"
 msgstr[1] "Открепить все {count} сообщения"
 msgstr[2] "Открепить все {count} сообщений"
 
+#: src/ui/session/content/chat_info_window.blp
+msgctxt "profile"
+msgid "Message"
+msgstr "Написать"
+
+#: src/ui/session/content/chat_info_window.blp
+msgid "More"
+msgstr "Ещё"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Block"
+msgstr "Заблокировать"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Report Spam"
+msgstr "Пожаловаться на спам"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Block {name}?"
+msgstr "Заблокировать {name}?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Do you want to block {name} from messaging and calling you?"
+msgstr "Запретить {name} писать и звонить вам?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "_Block"
+msgstr "_Заблокировать"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "{name} is blocked"
+msgstr "Пользователь {name} заблокирован"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "{name} is unblocked"
+msgstr "Пользователь {name} разблокирован"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Couldn't block the user"
+msgstr "Не удалось заблокировать пользователя"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Couldn't unblock the user"
+msgstr "Не удалось разблокировать пользователя"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Report Spam?"
+msgstr "Пожаловаться на спам?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Do you want to report spam from {name}?"
+msgstr "Пожаловаться на спам от {name}?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "_Report"
+msgstr "_Пожаловаться"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Thank you for your report"
+msgstr "Спасибо, жалоба отправлена"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Choose the messages to report in the chat"
+msgstr "Выберите в чате сообщения, на которые хотите пожаловаться"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Couldn't report the chat"
+msgstr "Не удалось отправить жалобу"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Report Details"
+msgstr "Подробности жалобы"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Tell the moderators what is wrong."
+msgstr "Расскажите модераторам, что не так."
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "_Send"
+msgstr "_Отправить"
+
 #~ msgid "A Telegram client optimized for the GNOME desktop"
 #~ msgstr "Клиент Telegram, оптимизированный для рабочего стола GNOME"
 
