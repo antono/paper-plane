@@ -219,6 +219,20 @@ end-to-end test `save-to-saved-messages` (the `forwardMessages` request, and
 in the Saved Messages themselves and while selecting, the refusal of a message
 that can not be forwarded, and the toasts.
 
+The search of the chat picker finds chats as the chat search does, through
+one shared helper (`src/search.rs`): in any case, without diacritics (`ё` is
+`е`), and typed in the other keyboard layout ("ghbdtn" finds "привет",
+"руддщ" finds "hello"). The sidebar search, which asks TDLib (TDLib ignores
+the case and the diacritics but not the layout), also asks for the query in
+the other layout: `unit:search::tests::other_layout_swaps_latin_and_cyrillic_keys`,
+`unit:search::tests::normalize_ignores_case_and_diacritics`,
+`unit:search::tests::query_finds_names_in_any_case_and_layout`, `gtk:chat
+picker: finds chats as the chat search does (case, layout, ё)`,
+`e2e:search-finds-chats-in-the-other-layout`, and the `chat search`, `chat
+picker` and `sidebar search` mutations in tests/mutations.py. TDLib's
+phonetic transliteration ("privet" finds "привет") is only in the sidebar
+search: the picker filters its list itself and does not ask TDLib.
+
 Sending files with the attach button, a drop or a paste (any files, several
 at once, videos and audio files, albums, the caption on the first message):
 `unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,

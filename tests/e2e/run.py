@@ -1252,6 +1252,27 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     app.assert_all_requests_supported()
 
 
+def test_search_finds_chats_in_the_other_layout(app):
+    """A query typed in the other keyboard layout finds the chats too:
+    "фдшсу" is "alice" typed on the Russian layout. The sidebar search asks
+    TDLib for both queries (TDLib itself ignores the case and the diacritics
+    but not the layout), and lists a chat once."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.action("auto-search", "'ФДШСУ'")
+    state = app.wait_for(
+        "the search results",
+        lambda: (s := app.state()) and "Alice Example" in s.get("search-results", []) and s,
+    )
+    results = state["search-results"]
+    assert results.count("Alice Example") == 1, results
+    assert "Bob Example" not in results, results
+    queries = [r["request"]["query"] for r in app.requests("searchChats")]
+    assert "ФДШСУ" in queries and "alice" in queries, queries
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_search_opens_the_found_chat(app):
     """A chat found by the search opens with a click or a tap on it, and
     the chat list highlights it once the search is closed.
@@ -2793,6 +2814,7 @@ TESTS = [
     ("ghost-mode-keeps-viewed-messages-unread", "long-chat.json", test_ghost_mode_keeps_viewed_messages_unread),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("search-finds-chats-in-the-other-layout", "search.json", test_search_finds_chats_in_the_other_layout),
     ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
     ("contacts-open-the-chosen-chat", "search-open.json", test_contacts_open_the_chosen_chat),
     ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
