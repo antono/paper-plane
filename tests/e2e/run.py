@@ -477,6 +477,43 @@ def test_login_with_phone_number(app):
     app.assert_all_requests_supported()
 
 
+def test_telegram_api_credentials_of_the_user(app):
+    """The credentials in telegram-api.conf replace those of the build; a
+    broken file is reported and leaves those of the build in place."""
+
+    def credentials(start):
+        params = app.wait_for(
+            f"the tdlib parameters of start {start}",
+            lambda: (p := app.requests("setTdlibParameters")) and len(p) == start and p,
+        )
+        request = params[-1]["request"]
+        return request["api_id"], request["api_hash"]
+
+    app.wait_for("the application on the bus", app._registered)
+    builtin = credentials(1)
+    assert builtin[0] != 137, builtin
+    app.quit()
+
+    conf = app.root / "config/paper-plane-devel/telegram-api.conf"
+    conf.parent.mkdir(exist_ok=True)
+    (conf.parent / "hash").write_text("0123456789abcdef0123456789abcdef\n")
+    conf.write_text("[Telegram API]\napi_id=137\napi_hash_file=hash\n")
+    app.restart(app.env["FAKE_TDJSON_SCENARIO"])
+    app.wait_for("the application on the bus", app._registered)
+    assert credentials(2) == (137, "0123456789abcdef0123456789abcdef")
+    app.quit()
+
+    conf.write_text("[Telegram API]\napi_id=137\n")
+    app.restart(app.env["FAKE_TDJSON_SCENARIO"])
+    app.wait_for("the application on the bus", app._registered)
+    assert credentials(3) == builtin
+    app.stderr.flush()
+    assert "Using the builtin Telegram API credentials" in app.stderr_path.read_text(
+        errors="replace"
+    )
+    app.quit()
+
+
 def test_survives_failing_view_messages(app):
     """TDLib may reject viewMessages; opening an unread chat must not crash."""
     app.wait_until_logged_in()
@@ -2955,6 +2992,7 @@ TESTS = [
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
     ("composer-menu-on-long-press", "two-chats.json", test_composer_menu_on_long_press),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
+    ("telegram-api-credentials-of-the-user", "login.json", test_telegram_api_credentials_of_the_user),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
     ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),
     ("survives-failing-get-me", "get-me-fails.json", test_survives_failing_get_me),

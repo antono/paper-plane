@@ -883,6 +883,12 @@ MUTATIONS = [
     ("resizable sidebar", "resizable sidebar: at most half of the window", "src/ui/session/sidebar_resize.rs",
      "const CHOSEN_FRACTION: f64 = 0.5;", "const CHOSEN_FRACTION: f64 = 1.0;",
      "gtk"),
+    ("telegram api", "telegram api: the credentials of the user are used", "src/main.rs",
+     "application_opts.client_id = credentials.id;", "",
+     "e2e:telegram-api-credentials-of-the-user"),
+    ("telegram api", "telegram api: values kept in other files", "src/telegram_api.rs",
+     "dir.join(file.as_str())", "std::path::PathBuf::from(file.as_str())",
+     "unit:telegram_api::tests::values_are_read_from_the_files_it_names"),
 ]
 
 

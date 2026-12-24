@@ -805,7 +805,7 @@ fn flatten<'a>(table: &'a toml::Table, prefix: &str, entries: &mut Vec<(String, 
 /// The path of `hotkeys.toml`.
 pub(crate) fn config_path() -> PathBuf {
     glib::user_config_dir()
-        .join(crate::data_dir_name(crate::config::PROFILE))
+        .join(crate::app_dir_name(crate::config::PROFILE))
         .join("hotkeys.toml")
 }
 

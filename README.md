@@ -99,7 +99,7 @@ To install it on NixOS, add the flake to the inputs of the system flake and the 
   };
 }
 ```
-The package uses Telegram's test API credentials (see below); set your own with `paper-plane.packages.<system>.default.overrideAttrs (old: { mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dtg_api_id=…" "-Dtg_api_hash=…" ]; })`.
+The package uses Telegram's test API credentials; set your own at run time (see [below](#telegram-api-credentials-at-run-time)), or in the build with `paper-plane.packages.<system>.default.overrideAttrs (old: { mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dtg_api_id=…" "-Dtg_api_hash=…" ]; })`.
 
 Building on the phone itself, or on an x86_64 machine that emulates aarch64 (`boot.binfmt.emulatedSystems = [ "aarch64-linux" ];`), takes long with the release profile (link-time optimization on a single core). `paper-plane-quick` is the same application built without link-time optimization and without running the tests, for trying changes on a device:
 ```shell
@@ -201,6 +201,18 @@ sudo ninja -C _build install
 ```
 
 The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json` for the Devel build, `build-aux/app.drey.PaperPlane.json` for the releases) bundles its own TDLib, built from source as a module of the manifest, and links it with `-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app`; tlottie is built into the binary (`-Dsticker-renderer=bundled`).
+
+#### Telegram API credentials at run time
+
+Without a rebuild, your own [credentials](https://my.telegram.org/) can be set in `~/.config/paper-plane/telegram-api.conf` (`paper-plane-devel` for the Devel build). When the file is there, it replaces the credentials of the build:
+
+```ini
+[Telegram API]
+api_id=ID
+api_hash=HASH
+```
+
+`api_id_file` and `api_hash_file` name files that hold the values instead, for example those of a secret manager; relative paths start at the directory of `telegram-api.conf`. The file is read at start. If it is invalid, the error is logged and the credentials of the build are used. The options `--client-id` and `--client-secret` win over the file.
 
 #### Meson options
 
