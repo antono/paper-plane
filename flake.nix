@@ -129,7 +129,7 @@
           profile
           // {
             pname = "paper-plane";
-            inherit version src;
+            inherit version;
             cargoVendorDir = cargoVendorDirFor pkgs;
             # The crates of the workspace are replaced by empty ones, except for
             # the vendored tdlib-rs (crates/): generating and compiling the TDLib API is
