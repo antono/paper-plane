@@ -27,21 +27,6 @@ chatfoldericon .unread-mask {
   padding: 1px;
 }
 
-headerbar .two-line-window-title {
-  padding: 0 9px;
-  margin: -1px 0;
-}
-
-headerbar .unread-label {
-  border-radius: 9999px;
-  background-color: @dark_2;
-  color: @accent_fg_color;
-  padding: 0 4px;
-  font-size: x-small;
-  font-weight: bold;
-  font-feature-settings: "tnum";
-}
-
 chatfoldericon .unread-label {
   border-radius: 9999px;
   background-color: @accent_bg_color;

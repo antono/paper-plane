@@ -220,6 +220,11 @@ with GStreamer and the round trip of `sendMessageAlbum` are not covered.
 and the gtk check `media viewer: save the displayed item`. The download and
 the clipboard of the display are not covered.
 
+The archive in the primary menu instead of the title of the chat list, with
+the number of its unread chats and only while it has chats:
+`gtk:archive in the primary menu while it has chats`. Opening the archive
+from the menu is not covered.
+
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
 members) and the selection bar with Reply (only for one message), Copy
