@@ -1151,6 +1151,13 @@ impl Application {
                 }
             });
         }
+        // The alert dialog waiting for an answer, see `auto_dialog_response`.
+        if let Some(alert) = self
+            .auto_window()
+            .and_then(|window| descendant::<adw::AlertDialog>(window.upcast_ref()))
+        {
+            out.push_str(&format!("alert\t{}\n", alert.heading().unwrap_or_default()));
+        }
         if let Some(dialog) = self.info_dialog() {
             if let Some(chat) = dialog.chat() {
                 out.push_str(&format!("profile\t{}\n", chat.id()));

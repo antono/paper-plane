@@ -57,6 +57,32 @@ template $PaplChatInfoWindow : Adw.Dialog {
                 xalign: 0.5;
               }
 
+              // In the profile of another user, as in Telegram Desktop: the
+              // Message button opens their chat, the menu blocks them or
+              // reports spam. The button is hidden in the profile opened
+              // from that chat.
+              Box user_actions_box {
+                halign: center;
+                spacing: 6;
+                margin-top: 6;
+                visible: false;
+
+                Button message_button {
+                  styles ["pill", "suggested-action"]
+
+                  label: C_("profile", "Message");
+                  clicked => $on_message_clicked() swapped;
+                }
+
+                MenuButton user_menu_button {
+                  styles ["circular"]
+
+                  icon-name: "view-more-symbolic";
+                  tooltip-text: _("More");
+                  valign: center;
+                }
+              }
+
               ListBox info_list {
                 styles ["boxed-list"]
 

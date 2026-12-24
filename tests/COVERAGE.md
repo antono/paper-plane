@@ -186,6 +186,16 @@ changes, a basic group becomes a supergroup, opened in its place:
 `e2e:group-made-public-and-private`, and the `username-checked-first` and
 `upgraded-group-opens` mutations in tests/mutations.py.
 
+The profile of another user has a Message button and a menu, as in Telegram
+Desktop (feature/profile-message-block-spam): the button opens their chat in
+place of the profiles and is hidden in the profile opened from that chat;
+the menu blocks them after a confirmation and unblocks them
+(`setMessageSenderBlockList`, its items following `updateChatBlockList`),
+and reports their chat as spam after a confirmation, with the reason the
+server asks for (`reportChat`): `e2e:profile-message-block-and-report-spam`,
+and the `profile-message-button` and `block-confirmed` mutations in
+tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
