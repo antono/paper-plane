@@ -858,6 +858,13 @@ MUTATIONS = [
      "        self.is_enabled() || self.keeps_history(chat_id)\n",
      "        self.is_enabled()\n",
      "e2e:keep-history-keeps-auto-deleted-messages"),
+    ("resizable sidebar", "resizable sidebar: the width is kept", "src/ui/session/sidebar_resize.rs",
+     "if let Err(e) = self.settings.set_int(SETTING, width) {",
+     "if let Err(e) = self.settings.set_int(SETTING, start) {",
+     "gtk"),
+    ("resizable sidebar", "resizable sidebar: at most half of the window", "src/ui/session/sidebar_resize.rs",
+     "const CHOSEN_FRACTION: f64 = 0.5;", "const CHOSEN_FRACTION: f64 = 1.0;",
+     "gtk"),
 ]
 
 

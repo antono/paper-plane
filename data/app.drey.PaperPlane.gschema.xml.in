@@ -91,6 +91,12 @@
       <summary>Chat Folders Position</summary>
       <description>Where the chat folders are shown in the list of chats: "top" shows them in a row above the chats, "left" in a column beside them.</description>
     </key>
+    <key name="sidebar-width" type="i">
+      <range min="0" max="10000"/>
+      <default>0</default>
+      <summary>Chat List Width</summary>
+      <description>The width in pixels the list of chats was resized to by dragging its edge, at most half of the window. 0 gives the automatic width.</description>
+    </key>
     <key name="forum-topics-position" type="s">
       <choices>
         <choice value="auto"/>

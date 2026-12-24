@@ -7,9 +7,11 @@ mod player_stream;
 mod preferences_dialog;
 mod row;
 mod sidebar;
+mod sidebar_resize;
 mod switcher;
 
 use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use adw::prelude::*;
@@ -106,6 +108,9 @@ mod imp {
         pub(super) split_view: TemplateChild<adw::NavigationSplitView>,
         #[template_child]
         pub(super) sidebar: TemplateChild<ui::Sidebar>,
+        #[template_child]
+        pub(super) sidebar_handle: TemplateChild<gtk::Box>,
+        pub(super) sidebar_resizer: OnceCell<Rc<sidebar_resize::SidebarResizer>>,
         #[template_child]
         pub(super) content: TemplateChild<ui::Content>,
         #[template_child]
@@ -224,6 +229,13 @@ mod imp {
                     ),
                 );
             }
+
+            let resizer = sidebar_resize::SidebarResizer::attach(
+                &self.split_view,
+                &*self.sidebar_handle,
+                &utils::PaperPlaneSettings::default(),
+            );
+            let _ = self.sidebar_resizer.set(resizer);
 
             // Going back (the edge swipe on a phone, where Escape does not
             // exist) leaves the selection mode, which would otherwise outlive
@@ -388,5 +400,6 @@ pub(crate) fn gtk_checks() {
     audio_player_bar::gtk_check();
     new_chat_dialog::gtk_check();
     sidebar::gtk_checks();
+    sidebar_resize::gtk_check();
     content::gtk_checks();
 }

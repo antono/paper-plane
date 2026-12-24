@@ -86,6 +86,15 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+The chat list is resized by dragging the edge of the chat (a handle at the
+left of the content, hidden on a phone), no narrower than before and no wider
+than half of the window; the width is kept in the `sidebar-width` setting for
+all accounts and restored on the next start, 0 keeping the automatic width:
+`gtk:resizable chat list`,
+`unit:ui::session::sidebar_resize::tests::widths_stay_between_the_minimum_and_half_of_the_window`,
+and the `resizable sidebar` mutations in tests/mutations.py. The drag itself
+by a real pointer is not covered.
+
 Ghost mode (a toggle with a ghost in the header of the chat list, kept in
 the `ghost-mode` setting for all accounts): viewed messages are not reported
 with `viewMessages`, so they stay unread and their senders get no read
