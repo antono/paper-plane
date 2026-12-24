@@ -459,6 +459,10 @@ def test_login_with_phone_number(app):
         "the login screen",
         lambda: app.state().get("client-state", [""])[0] == "ClientStateAuth",
     )
+    # Telegram names the session after the device model in the list of
+    # active sessions of the account.
+    params = app.requests("setTdlibParameters")
+    assert params and params[0]["request"]["device_model"] == "Paper Plane", params
     app.action("auto-submit-phone", "'9996612345'")
     app.wait_for("the code request", lambda: app.requests("setAuthenticationPhoneNumber"))
     app.action("auto-submit-code", "'00000'")
