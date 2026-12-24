@@ -411,6 +411,18 @@ fn content_text(content: &enums::MessageContent) -> Option<String> {
             .trim()
             .to_owned(),
         C::MessageLocation(c) => format!("{}, {}", c.location.latitude, c.location.longitude),
+        C::MessageChatSetMessageAutoDeleteTime(c) => match c.message_auto_delete_time {
+            0 => "Disabled the auto-delete timer".to_owned(),
+            seconds => format!("Set messages to be deleted automatically after {seconds} seconds"),
+        },
+        C::MessageCustomServiceAction(c) => c.text.clone(),
+        C::MessageForumTopicCreated(c) => c.name.clone(),
+        C::MessageForumTopicEdited(c) => c.name.clone(),
+        C::MessagePollOptionAdded(c) => c.text.text.clone(),
+        C::MessagePollOptionDeleted(c) => c.text.text.clone(),
+        C::MessageChatUpgradeFrom(c) => c.title.clone(),
+        C::MessageWebAppDataSent(c) => c.button_text.clone(),
+        C::MessageVideoChatEnded(c) => format!("Ended after {} seconds", c.duration),
         _ => String::new(),
     };
     (!text.is_empty()).then_some(text)
@@ -621,6 +633,12 @@ impl Ctx {
         } else {
             Value::String(WITHHELD.to_owned())
         };
+        if let enums::MessageContent::MessageChatSetMessageAutoDeleteTime(c) = &message.content {
+            value["auto_delete_time"] = c.message_auto_delete_time.into();
+            if c.from_user_id != 0 {
+                value["auto_delete_default_of_user_id"] = c.from_user_id.into();
+            }
+        }
         if message.edit_date != 0 {
             value["edited"] = iso_date(message.edit_date);
         }
@@ -1275,6 +1293,25 @@ async fn press_button(ctx: &Ctx, args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_delete_timer_events_have_a_text() {
+        use enums::MessageContent as C;
+        let event = |seconds| {
+            C::MessageChatSetMessageAutoDeleteTime(types::MessageChatSetMessageAutoDeleteTime {
+                message_auto_delete_time: seconds,
+                from_user_id: 0,
+            })
+        };
+        assert_eq!(
+            content_text(&event(0)).as_deref(),
+            Some("Disabled the auto-delete timer")
+        );
+        assert_eq!(
+            content_text(&event(137)).as_deref(),
+            Some("Set messages to be deleted automatically after 137 seconds")
+        );
+    }
 
     #[test]
     fn content_types_are_snake_case() {
