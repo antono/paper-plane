@@ -316,7 +316,10 @@ pub(crate) fn bar_title(index: usize) -> String {
 /// The one-line preview of a pinned message.
 pub(crate) fn preview(message: &model::Message) -> String {
     let text = strings::message_content(message);
-    let line = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("");
     line.trim().to_owned()
 }
 
@@ -329,7 +332,10 @@ mod tests {
         let private = PinTarget::Private("Ann".to_owned());
         assert_eq!(pin_option(&private, false), Some(PinOption::AlsoForPeer));
         assert_eq!(pin_option(&private, true), Some(PinOption::AlsoForPeer));
-        assert_eq!(pin_option(&PinTarget::Group, false), Some(PinOption::NotifyMembers));
+        assert_eq!(
+            pin_option(&PinTarget::Group, false),
+            Some(PinOption::NotifyMembers)
+        );
         assert_eq!(pin_option(&PinTarget::Group, true), None);
         assert_eq!(pin_option(&PinTarget::Channel, false), None);
         assert_eq!(pin_option(&PinTarget::Own, false), None);

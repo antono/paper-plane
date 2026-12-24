@@ -115,10 +115,7 @@ mod imp {
             content.append(&line);
             content.append(&labels);
 
-            let main_button = gtk::Button::builder()
-                .child(&content)
-                .hexpand(true)
-                .build();
+            let main_button = gtk::Button::builder().child(&content).hexpand(true).build();
             main_button.add_css_class("flat");
             main_button.add_css_class("pinned-message");
             main_button.connect_clicked(clone!(

@@ -243,7 +243,9 @@ impl PinnedMessages {
 
 /// Where a message with the id `id` goes among the ids `ids`, newest first.
 fn insertion_position(ids: &[MessageId], id: MessageId) -> usize {
-    ids.iter().position(|other| *other < id).unwrap_or(ids.len())
+    ids.iter()
+        .position(|other| *other < id)
+        .unwrap_or(ids.len())
 }
 
 #[cfg(test)]

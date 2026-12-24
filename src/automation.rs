@@ -291,26 +291,25 @@ impl Application {
             Some(glib::VariantTy::new("(xbb)").unwrap()),
             |app, p| match p.and_then(|p| p.get::<(i64, bool, bool)>()) {
                 // What the pin dialog does once confirmed
-                Some((id, disable_notification, only_for_self)) => match app.open_chat_message(id)
-                {
-                    Some(message) => utils::spawn(async move {
-                        if let Err(e) = message.pin(disable_notification, only_for_self).await {
-                            log::warn!("auto-pin: {e:?}");
-                        }
-                    }),
-                    None => log::warn!("auto-pin: message {id} is not loaded"),
-                },
+                Some((id, disable_notification, only_for_self)) => {
+                    match app.open_chat_message(id) {
+                        Some(message) => utils::spawn(async move {
+                            if let Err(e) = message.pin(disable_notification, only_for_self).await {
+                                log::warn!("auto-pin: {e:?}");
+                            }
+                        }),
+                        None => log::warn!("auto-pin: message {id} is not loaded"),
+                    }
+                }
                 None => log::warn!("auto-pin: missing parameters"),
             },
         );
-        self.add_auto_action(
-            "auto-pinned-bar-click",
-            None,
-            |app, _| match app.chat_history() {
+        self.add_auto_action("auto-pinned-bar-click", None, |app, _| {
+            match app.chat_history() {
                 Some(history) => history.pinned_bar().click(),
                 None => log::warn!("auto-pinned-bar-click: no chat history"),
-            },
-        );
+            }
+        });
         self.add_auto_action(
             "auto-scroll",
             Some(glib::VariantTy::DOUBLE),
