@@ -9,8 +9,8 @@ mod selection;
 use std::cell::Cell;
 use std::cell::OnceCell;
 
+use gettextrs::gettext;
 use glib::clone;
-use glib::closure;
 use glib::Properties;
 use gtk::gio;
 use gtk::glib;
@@ -20,6 +20,7 @@ use gtk::CompositeTemplate;
 
 pub(crate) use self::avatar::Avatar;
 pub(crate) use self::chat_folder::Bar as ChatFolderBar;
+pub(crate) use self::chat_folder::EditDialog as ChatFolderEditDialog;
 pub(crate) use self::chat_folder::Icon as ChatFolderIcon;
 pub(crate) use self::chat_folder::Row as ChatFolderRow;
 pub(crate) use self::chat_folder::Selection as ChatFolderSelection;
@@ -33,6 +34,7 @@ pub(crate) use self::search::Section as SearchSection;
 pub(crate) use self::search::SectionRow as SearchSectionRow;
 pub(crate) use self::search::SectionType as SearchSectionType;
 pub(crate) use self::selection::Selection;
+use crate::i18n::gettext_f;
 use crate::model;
 use crate::ui;
 use crate::utils;
@@ -51,6 +53,9 @@ mod imp {
         #[property(get, set = Self::set_session, explicit_notify)]
         pub(super) session: glib::WeakRef<model::ClientStateSession>,
         pub(super) row_menu: OnceCell<gtk::PopoverMenu>,
+        /// The section of the menu of a chat with the folders it can be
+        /// added to.
+        pub(super) row_folder_section: gio::Menu,
         #[template_child]
         pub(super) navigation_view: TemplateChild<adw::NavigationView>,
         #[template_child]
@@ -58,9 +63,10 @@ mod imp {
         #[template_child]
         pub(super) search: TemplateChild<Search>,
         #[template_child]
-        pub(super) title_stack: TemplateChild<gtk::Stack>,
-        #[template_child]
-        pub(super) archive_unread_label: TemplateChild<gtk::Label>,
+        pub(super) primary_menu_button: TemplateChild<gtk::MenuButton>,
+        /// The section of the primary menu with the archive, empty while
+        /// the archive is.
+        pub(super) archive_menu_section: gio::Menu,
         #[template_child]
         pub(super) snow: TemplateChild<ui::Snow>,
         #[template_child]
@@ -100,6 +106,15 @@ mod imp {
 
             klass.install_action("sidebar.start-search", None, move |widget, _, _| {
                 widget.begin_chats_search();
+            });
+
+            klass.install_action("sidebar.new-folder", None, move |widget, _, _| {
+                if let Some(session) = widget.session() {
+                    adw::prelude::AdwDialogExt::present(
+                        &ChatFolderEditDialog::new(&session, None),
+                        Some(widget),
+                    );
+                }
             });
 
             klass.install_action("sidebar.show-archived-chats", None, move |widget, _, _| {
@@ -232,6 +247,34 @@ mod imp {
             self.main_header.set_show_start_title_buttons(!shown);
         }
 
+        /// Shows the archive in the primary menu while it has chats, with
+        /// the number of its unread chats, and enables opening it.
+        fn update_archive_menu(&self) {
+            let obj = &*self.obj();
+            let (len, unread) = obj
+                .session()
+                .map(|session| {
+                    let list = session.archive_chat_list();
+                    (list.len(), list.unread_chat_count())
+                })
+                .unwrap_or_default();
+
+            self.archive_menu_section.remove_all();
+            if len > 0 {
+                let label = if unread > 0 {
+                    gettext_f(
+                        "_Archived Chats ({count})",
+                        &[("count", &unread.to_string())],
+                    )
+                } else {
+                    gettext("_Archived Chats")
+                };
+                self.archive_menu_section
+                    .append(Some(&label), Some("sidebar.show-archived-chats"));
+            }
+            obj.action_set_enabled("sidebar.show-archived-chats", len > 0);
+        }
+
         #[template_callback]
         fn close_search(&self) {
             self.navigation_view.pop_to_tag("chats");
@@ -286,33 +329,31 @@ mod imp {
             }
             self.update_folder_bar_position();
 
+            // The archive opens from the primary menu, which has it only
+            // while it has chats, as in Telegram Desktop.
+            if let Some(menu) = self
+                .primary_menu_button
+                .menu_model()
+                .and_downcast::<gio::Menu>()
+            {
+                menu.prepend_section(None, &self.archive_menu_section);
+            }
+
             let archive_chat_list_expr =
                 session_expr.chain_property::<model::ClientStateSession>("archive-chat-list");
-
-            let archive_chat_list_unread_count_expr =
-                archive_chat_list_expr.chain_property::<model::ChatList>("unread-chat-count");
-
-            archive_chat_list_expr
-                .chain_property::<model::ChatList>("len")
-                .chain_closure::<String>(closure!(|_: Self::Type, len: u32| {
-                    if len > 0 {
-                        "archive-button"
-                    } else {
-                        "chats-label"
-                    }
-                }))
-                .bind(&self.title_stack.get(), "visible-child-name", Some(obj));
-
-            archive_chat_list_unread_count_expr.bind(
-                &self.archive_unread_label.get(),
-                "label",
-                Some(obj),
-            );
-            archive_chat_list_unread_count_expr.bind(
-                &self.archive_unread_label.get(),
-                "visible",
-                Some(obj),
-            );
+            for property in ["len", "unread-chat-count"] {
+                archive_chat_list_expr
+                    .chain_property::<model::ChatList>(property)
+                    .watch(
+                        Some(obj),
+                        clone!(
+                            #[weak]
+                            obj,
+                            move || obj.imp().update_archive_menu()
+                        ),
+                    );
+            }
+            self.update_archive_menu();
         }
 
         fn dispose(&self) {
@@ -359,8 +400,88 @@ impl Sidebar {
                 gtk::Align::Start
             });
 
+            if let Some(model) = menu.menu_model().and_downcast::<gio::Menu>() {
+                model.append_section(None, &self.imp().row_folder_section);
+            }
+
             menu
         })
+    }
+
+    /// Fills the "Add to Folder" submenu of the menu of a chat: every
+    /// folder, checked when the chat is in it; choosing one adds the chat
+    /// to the folder or removes it from there. Returns the actions of the
+    /// folders.
+    pub(crate) fn update_row_folder_menu(
+        &self,
+        menu: &gtk::PopoverMenu,
+        chat: &model::Chat,
+    ) -> Option<gio::SimpleActionGroup> {
+        let section = &self.imp().row_folder_section;
+        section.remove_all();
+
+        let folders = self
+            .session()
+            .map(|session| session.chat_folder_list().folders())
+            .unwrap_or_default();
+        if folders.is_empty() {
+            menu.insert_action_group("chat-folders", None::<&gio::ActionGroup>);
+            return None;
+        }
+
+        let group = gio::SimpleActionGroup::new();
+        let submenu = gio::Menu::new();
+        let chat_id = chat.id();
+
+        for folder in folders {
+            let Some(folder_id) = folder.list_type().chat_folder_id() else {
+                continue;
+            };
+            let name = format!("folder-{folder_id}");
+            let action = gio::SimpleAction::new_stateful(
+                &name,
+                None,
+                &folder.contains_chat(chat_id).to_variant(),
+            );
+            action.connect_activate(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[weak]
+                folder,
+                move |action, _| {
+                    let included = !action
+                        .state()
+                        .and_then(|state| state.get::<bool>())
+                        .unwrap_or_default();
+                    utils::spawn(clone!(
+                        #[weak]
+                        obj,
+                        #[weak]
+                        folder,
+                        async move {
+                            if let Err(e) = folder.set_chat_included(chat_id, included).await {
+                                utils::show_toast(
+                                    &obj,
+                                    gettext_f(
+                                        "Failed to change folder: {error}",
+                                        &[("error", &e.to_string())],
+                                    ),
+                                );
+                            }
+                        }
+                    ));
+                }
+            ));
+            group.add_action(&action);
+
+            // An underscore in the name is not a mnemonic.
+            let label = folder.title().replace('_', "__");
+            submenu.append(Some(&label), Some(&format!("chat-folders.{name}")));
+        }
+
+        section.append_submenu(Some(&gettext("Add to _Folder")), &submenu);
+        menu.insert_action_group("chat-folders", Some(&group));
+        Some(group)
     }
 
     pub(crate) fn show_sessions(&self) {
@@ -414,6 +535,9 @@ pub(crate) fn gtk_checks() {
     row::gtk_check();
     selection::gtk_check();
     gtk_check_folder_bar_position();
+    gtk_check_archive_in_primary_menu();
+    gtk_check_row_folder_menu();
+    chat_folder::gtk_check_edit_dialog();
     chat_list::gtk_check();
     chat_list::gtk_check_row_pool();
 }
@@ -462,4 +586,143 @@ fn gtk_check_folder_bar_position() {
         assert!(!bar.has_css_class("vertical"));
         shows_column(false);
     }
+}
+
+/// The archive is in the primary menu, with the number of its unread chats,
+/// and only while it has chats.
+#[cfg(test)]
+fn gtk_check_archive_in_primary_menu() {
+    use crate::model::test_support::*;
+
+    eprintln!("archive in the primary menu while it has chats");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        add_private_chat(&session, 1, 42, "Alice");
+
+        let sidebar: Sidebar = glib::Object::new();
+        sidebar.set_session(&session);
+        let imp = sidebar.imp();
+        let section = &imp.archive_menu_section;
+        let label = || {
+            section
+                .item_attribute_value(0, "label", Some(glib::VariantTy::STRING))
+                .and_then(|v| v.get::<String>())
+        };
+
+        // The section of the archive comes first in the menu.
+        let menu = imp.primary_menu_button.menu_model().unwrap();
+        let first = menu
+            .item_link(0, gio::MENU_LINK_SECTION)
+            .and_downcast::<gio::Menu>();
+        assert_eq!(first.as_ref(), Some(section));
+
+        assert_eq!(section.n_items(), 0);
+
+        let position = |order: i64| {
+            session.handle_update(tdlib::enums::Update::ChatPosition(
+                tdlib::types::UpdateChatPosition {
+                    chat_id: 1,
+                    position: tdlib::types::ChatPosition {
+                        list: tdlib::enums::ChatList::Archive,
+                        order,
+                        is_pinned: false,
+                        source: None,
+                    },
+                },
+            ));
+        };
+        position(1);
+        assert_eq!(section.n_items(), 1);
+        assert_eq!(label().as_deref(), Some("_Archived Chats"));
+
+        session.handle_update(tdlib::enums::Update::UnreadChatCount(
+            tdlib::types::UpdateUnreadChatCount {
+                chat_list: tdlib::enums::ChatList::Archive,
+                total_count: 1,
+                unread_count: 2,
+                unread_unmuted_count: 2,
+                marked_as_unread_count: 0,
+                marked_as_unread_unmuted_count: 0,
+            },
+        ));
+        assert_eq!(label().as_deref(), Some("_Archived Chats (2)"));
+
+        // Order 0 takes the chat out of the archive.
+        position(0);
+        assert_eq!(section.n_items(), 0);
+    });
+}
+
+/// The menu of a chat has the folders, checked when the chat is in them.
+#[cfg(test)]
+fn gtk_check_row_folder_menu() {
+    use crate::model::test_support::*;
+
+    eprintln!("add to folder in the menu of a chat");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        add_private_chat(&session, 1, 42, "Alice");
+        let chat = session.try_chat(1).unwrap();
+
+        let sidebar: Sidebar = glib::Object::new();
+        sidebar.set_session(&session);
+        let menu = sidebar.row_menu().clone();
+        let section = &sidebar.imp().row_folder_section;
+
+        // Without folders there is no submenu.
+        assert!(sidebar.update_row_folder_menu(&menu, &chat).is_none());
+        assert_eq!(section.n_items(), 0);
+
+        let folder = |id: i32, name: &str| tdlib::types::ChatFolderInfo {
+            id,
+            name: tdlib::types::ChatFolderName {
+                text: formatted_text(name),
+                animate_custom_emoji: false,
+            },
+            ..Default::default()
+        };
+        session.handle_update(tdlib::enums::Update::ChatFolders(
+            tdlib::types::UpdateChatFolders {
+                chat_folders: vec![folder(5, "Work"), folder(6, "My_Friends")],
+                ..Default::default()
+            },
+        ));
+        session.handle_update(tdlib::enums::Update::ChatPosition(
+            tdlib::types::UpdateChatPosition {
+                chat_id: 1,
+                position: tdlib::types::ChatPosition {
+                    list: tdlib::enums::ChatList::Folder(tdlib::types::ChatListFolder {
+                        chat_folder_id: 6,
+                    }),
+                    order: 1,
+                    is_pinned: false,
+                    source: None,
+                },
+            },
+        ));
+
+        let group = sidebar.update_row_folder_menu(&menu, &chat);
+        assert_eq!(section.n_items(), 1);
+        let submenu = section.item_link(0, gio::MENU_LINK_SUBMENU).unwrap();
+        let label = |i: i32| {
+            submenu
+                .item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
+                .and_then(|v| v.get::<String>())
+                .unwrap()
+        };
+        assert_eq!(submenu.n_items(), 2);
+        assert_eq!(label(0), "Work");
+        assert_eq!(label(1), "My__Friends");
+
+        let checked = |name: &str| {
+            group
+                .as_ref()
+                .and_then(|group| group.action_state(name))
+                .and_then(|state| state.get::<bool>())
+        };
+        assert_eq!(checked("folder-5"), Some(false));
+        assert_eq!(checked("folder-6"), Some(true));
+    });
 }

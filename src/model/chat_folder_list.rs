@@ -126,6 +126,24 @@ impl ChatFolderList {
         self.n_items() > 1
     }
 
+    /// Creates a chat folder.
+    pub(crate) async fn create(&self, folder: tdlib::types::ChatFolder) -> anyhow::Result<()> {
+        let client_id = self
+            .session()
+            .and_then(|session| session.client())
+            .map(|client| client.id())
+            .ok_or_else(|| anyhow::Error::msg("The session is closed"))?;
+        tdlib::functions::create_chat_folder(folder, client_id)
+            .await
+            .map(|_| ())
+            .map_err(|e| anyhow::Error::msg(e.message))
+    }
+
+    /// The chat folders, without the main chat list.
+    pub(crate) fn folders(&self) -> Vec<model::ChatList> {
+        self.imp().list.borrow().clone()
+    }
+
     pub(crate) fn session_(&self) -> model::ClientStateSession {
         self.session().unwrap()
     }

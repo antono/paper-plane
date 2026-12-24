@@ -74,6 +74,7 @@ pub(crate) use self::preferences_dialog::PreferencesDialog;
 pub(crate) use self::row::Row;
 pub(crate) use self::sidebar::Avatar as SidebarAvatar;
 pub(crate) use self::sidebar::ChatFolderBar as SidebarChatFolderBar;
+pub(crate) use self::sidebar::ChatFolderEditDialog;
 pub(crate) use self::sidebar::ChatFolderIcon as SidebarChatFolderIcon;
 pub(crate) use self::sidebar::ChatFolderRow as SidebarChatFolderRow;
 pub(crate) use self::sidebar::ChatFolderSelection as SidebarChatFolderSelection;

@@ -41,6 +41,7 @@ pub(crate) use self::session::telegram_link;
 pub(crate) use self::session::AudioPlayerBar;
 pub(crate) use self::session::Background;
 pub(crate) use self::session::ChatActionBar;
+pub(crate) use self::session::ChatFolderEditDialog;
 pub(crate) use self::session::ChatHistory;
 pub(crate) use self::session::ChatHistoryRow;
 pub(crate) use self::session::ChatInfoWindow;
@@ -119,6 +120,7 @@ pub(crate) fn init() {
     ChatHistory::static_type();
     ChatHistoryRow::static_type();
     ChatInfoWindow::static_type();
+    ChatFolderEditDialog::static_type();
     ChatPickerDialog::static_type();
     CircularProgressBar::static_type();
     ClientManagerView::static_type();
