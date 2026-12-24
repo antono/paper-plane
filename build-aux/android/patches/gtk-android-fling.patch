@@ -1,0 +1,73 @@
+diff --git a/gtk/gtkgestureswipe.c b/gtk/gtkgestureswipe.c
+index 4174d96..46e9ec8 100644
+--- a/gtk/gtkgestureswipe.c
++++ b/gtk/gtkgestureswipe.c
+@@ -42,7 +42,9 @@
+ #include "gtkmarshalers.h"
+ #include "gtkprivate.h"
+ 
+-#define CAPTURE_THRESHOLD_MS 150
++/* Paper Plane: 100 ms, the horizon of the VelocityTracker of Android, so
++ * that the velocity is the one at the end of a flick, as on Android. */
++#define CAPTURE_THRESHOLD_MS 100
+ 
+ typedef struct _GtkGestureSwipePrivate GtkGestureSwipePrivate;
+ typedef struct _EventData EventData;
+diff --git a/gtk/gtkscrolledwindow.c b/gtk/gtkscrolledwindow.c
+index 369a600..73609b7 100644
+--- a/gtk/gtkscrolledwindow.c
++++ b/gtk/gtkscrolledwindow.c
+@@ -180,6 +180,35 @@
+ /* Kinetic scrolling */
+ #define MAX_OVERSHOOT_DISTANCE 100
+ #define DECELERATION_FRICTION 4
++
++/* Paper Plane: flings travel as far as on Android. Its OverScroller
++ * flies a distance that grows faster than the velocity, while GTK's
++ * exponential deceleration with DECELERATION_FRICTION goes v / 4: two to
++ * three times shorter for fast flicks. The friction of each fling is the
++ * one whose exponential deceleration ends at the distance of Android.
++ * The constants are those of android.widget.OverScroller and
++ * android.view.ViewConfiguration, in dp (pixels of a density of 160 dpi),
++ * which are the logical pixels of GTK on Android. */
++#define ANDROID_INFLEXION 0.35
++#define ANDROID_DECELERATION_RATE 2.358201815 /* log (0.78) / log (0.9) */
++#define ANDROID_FLING_COEFFICIENT (0.015 /* scroll friction */ * 9.80665 /* g */ \
++                                   * 39.37 /* inches per meter */ * 160 * 0.84)
++
++static double
++android_fling_friction (double velocity)
++{
++  double speed = fabs (velocity);
++  double distance;
++
++  if (speed < 1)
++    return DECELERATION_FRICTION;
++
++  distance = ANDROID_FLING_COEFFICIENT
++             * exp (ANDROID_DECELERATION_RATE / (ANDROID_DECELERATION_RATE - 1)
++                    * log (ANDROID_INFLEXION * speed / ANDROID_FLING_COEFFICIENT));
++
++  return CLAMP (speed / distance, 0.5, 20);
++}
+ #define OVERSHOOT_FRICTION 20
+ #define VELOCITY_ACCUMULATION_FLOOR 0.33
+ #define VELOCITY_ACCUMULATION_CEIL 1.0
+@@ -3467,7 +3496,7 @@ gtk_scrolled_window_start_deceleration (GtkScrolledWindow *scrolled_window)
+                                        lower,
+                                        upper,
+                                        MAX_OVERSHOOT_DISTANCE,
+-                                       DECELERATION_FRICTION,
++                                       android_fling_friction (priv->x_velocity),
+                                        OVERSHOOT_FRICTION,
+                                        priv->unclamped_hadj_value,
+                                        priv->x_velocity);
+@@ -3495,7 +3524,7 @@ gtk_scrolled_window_start_deceleration (GtkScrolledWindow *scrolled_window)
+                                        lower,
+                                        upper,
+                                        MAX_OVERSHOOT_DISTANCE,
+-                                       DECELERATION_FRICTION,
++                                       android_fling_friction (priv->y_velocity),
+                                        OVERSHOOT_FRICTION,
+                                        priv->unclamped_vadj_value,
+                                        priv->y_velocity);

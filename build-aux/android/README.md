@@ -65,6 +65,7 @@ build-aux/android/build-tdlib.sh
 build-aux/android/build-vpx.sh
 
 _android/pixiewood/pixiewood prepare -s "$ANDROID_HOME" build-aux/android/pixiewood.xml
+build-aux/android/patch-subprojects.sh
 _android/pixiewood/pixiewood generate
 _android/pixiewood/pixiewood build
 ```
@@ -84,6 +85,12 @@ done
 ```
 
 `build-aux/android/check-alignment.sh` checks the APKs that were built.
+
+`patch-subprojects.sh` applies `patches/` to the subprojects pixiewood
+downloaded, as pixiewood takes patches only from its own directory:
+`gtk-android-fling.patch` makes flings travel as far as on Android (GTK's
+exponential deceleration goes two to three times shorter for fast flicks)
+and measures their velocity over the last 100 ms, as Android does.
 
 The launcher icon is the icon of the desktop (`data/icons`), on the blue of
 GNOME, and the symbolic icon for the themed icons of Android 13 and later.
