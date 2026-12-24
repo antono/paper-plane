@@ -107,6 +107,10 @@ nix build .#packages.aarch64-linux.paper-plane-quick
 ```
 `nix develop` opens a shell with everything the Meson build needs.
 
+### Android (Experimental)
+
+Paper Plane runs on Android through the experimental Android backend of GTK (4.17.4 and later). Support is at an early prototype stage and is not yet in `main`: there are no released APKs, and the media player, Mini Apps, maps and translations are turned off in the Android build, because their libraries have no Android port yet. Expect crashes and missing features.
+
 ## Keyboard Shortcuts
 
 The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning), the open chat (replying to older or newer messages with Ctrl+Up/Down, editing the last message with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
