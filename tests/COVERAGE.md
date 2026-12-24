@@ -334,6 +334,13 @@ in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
 and its mutation. The drag, the fling and the top divider need a touchscreen
 and were checked on a phone (mobix) with a trace of the scroll position.
 
+Pinned messages: "Pin" and "Unpin" in the menu of a message (for both sides
+of a private chat or with a notification in a group, as chosen), the bar above
+the history with the pinned message above the screen, its click that shows
+that message and then the next older one, and the list of all pinned ones to
+jump to one or unpin them: `e2e:pinned-messages`. Forums, whose topics have
+their own pinned messages, have no bar yet.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
