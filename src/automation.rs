@@ -377,6 +377,51 @@ impl Application {
             app.auto_click_animations()
         });
         self.add_auto_action(
+            "auto-poll-click",
+            Some(glib::VariantTy::new("(xi)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, i32)>()) {
+                Some((id, position)) => match app.message_poll(id) {
+                    Some(poll) => poll.click_option(position.max(0) as usize),
+                    None => log::warn!("auto-poll-click: message {id} is not a shown poll"),
+                },
+                None => log::warn!("auto-poll-click: missing parameters"),
+            },
+        );
+        self.add_auto_action(
+            "auto-poll-vote",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => match app.message_poll(id) {
+                    Some(poll) => poll.click_vote(),
+                    None => log::warn!("auto-poll-vote: message {id} is not a shown poll"),
+                },
+                None => log::warn!("auto-poll-vote: missing message id"),
+            },
+        );
+        self.add_auto_action(
+            "auto-dialog-response",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(response) => app.auto_dialog_response(&response),
+                None => log::warn!("auto-dialog-response: missing response"),
+            },
+        );
+        self.add_auto_action(
+            "auto-row-action",
+            Some(glib::VariantTy::new("(sx)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(String, i64)>()) {
+                Some((name, id)) => match app.message_row(id) {
+                    Some(row) => {
+                        if let Err(e) = row.activate_action(&format!("message-row.{name}"), None) {
+                            log::warn!("auto-row-action: {e}");
+                        }
+                    }
+                    None => log::warn!("auto-row-action: message {id} is not shown"),
+                },
+                None => log::warn!("auto-row-action: missing parameters"),
+            },
+        );
+        self.add_auto_action(
             "auto-new-chat",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()).as_deref() {
@@ -675,6 +720,27 @@ impl Application {
         });
     }
 
+    /// Answers the shown alert dialog with `response`, as a click on its
+    /// button does.
+    fn auto_dialog_response(&self, response: &str) {
+        let dialog = self
+            .auto_window()
+            .and_then(|window| descendant::<adw::AlertDialog>(window.upcast_ref()));
+        match dialog {
+            Some(dialog) if dialog.has_response(response) => {
+                dialog.emit_by_name::<()>("response", &[&response]);
+                dialog.close();
+            }
+            Some(_) => log::warn!("auto-dialog-response: the dialog has no response {response}"),
+            None => log::warn!("auto-dialog-response: no dialog is shown"),
+        }
+    }
+
+    /// The poll widget of a shown message of the open chat.
+    fn message_poll(&self, id: i64) -> Option<ui::MessagePoll> {
+        descendant::<ui::MessagePoll>(self.message_row(id)?.upcast_ref())
+    }
+
     /// The row of a shown message of the open chat.
     fn message_row(&self, id: i64) -> Option<ui::MessageRow> {
         descendants::<ui::MessageRow>(self.chat_history()?.upcast_ref())
@@ -938,6 +1004,14 @@ impl Application {
                         .skin_tone()
                         .map_or_else(|| "none".to_owned(), |tone| format!("{tone:?}"));
                     out.push_str(&format!("animation\t{}\t{skin_tone}\n", message.id()));
+                }
+                // The shown polls, as `MessagePoll::automation_state`.
+                for poll in descendants::<ui::MessagePoll>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "poll\t{}\t{}\n",
+                        message.id(),
+                        poll.automation_state()
+                    ));
                 }
                 // The inline playback of the shown GIFs.
                 for tile in descendants::<ui::MediaVideoTile>(row.upcast_ref()) {

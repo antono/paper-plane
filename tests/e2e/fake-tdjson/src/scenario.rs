@@ -242,6 +242,103 @@ pub struct MessageSpec {
     /// Whether the message was edited (a minute after it was sent).
     #[serde(default)]
     pub edited: bool,
+    /// A poll whose question is `text`.
+    #[serde(default)]
+    pub poll: Option<PollSpec>,
+}
+
+/// A poll of a scenario, and its state as the votes change it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PollSpec {
+    pub options: Vec<String>,
+    /// The votes of the other users, by option.
+    #[serde(default)]
+    pub votes: Vec<i32>,
+    /// The options the user of the session chose.
+    #[serde(default)]
+    pub chosen: Vec<i32>,
+    /// The correct option of a quiz.
+    #[serde(default)]
+    pub correct: Option<i32>,
+    #[serde(default)]
+    pub explanation: String,
+    #[serde(default)]
+    pub multiple: bool,
+    #[serde(default)]
+    pub public: bool,
+    #[serde(default)]
+    pub closed: bool,
+}
+
+/// The content of a poll as TDLib sends it: the results only once the user
+/// voted or the poll is closed, the correct answer of a quiz likewise.
+pub fn poll_content(question: &str, poll: &PollSpec) -> enums::MessageContent {
+    let text = |text: &str| types::FormattedText {
+        text: text.to_owned(),
+        entities: vec![],
+    };
+    let answered = !poll.chosen.is_empty();
+    let results = answered || poll.closed;
+    let votes = |id: usize| {
+        poll.votes.get(id).copied().unwrap_or(0) + i32::from(poll.chosen.contains(&(id as i32)))
+    };
+    let total: i32 = (0..poll.options.len()).map(votes).sum();
+    let options = poll
+        .options
+        .iter()
+        .enumerate()
+        .map(|(id, option)| types::PollOption {
+            id: id.to_string(),
+            text: text(option),
+            media: None,
+            voter_count: if results { votes(id) } else { 0 },
+            vote_percentage: if results && total > 0 {
+                votes(id) * 100 / total
+            } else {
+                0
+            },
+            recent_voter_ids: vec![],
+            is_chosen: poll.chosen.contains(&(id as i32)),
+            is_being_chosen: false,
+            author: None,
+            addition_date: 0,
+        })
+        .collect();
+    let r#type = match poll.correct {
+        Some(correct) => enums::PollType::Quiz(types::PollTypeQuiz {
+            correct_option_ids: if results { vec![correct] } else { vec![] },
+            explanation: text(if results { &poll.explanation } else { "" }),
+            explanation_media: None,
+        }),
+        None => enums::PollType::Regular,
+    };
+    enums::MessageContent::MessagePoll(types::MessagePoll {
+        poll: types::Poll {
+            id: 1,
+            question: text(question),
+            options,
+            total_voter_count: total,
+            recent_voter_ids: vec![],
+            can_get_voters: false,
+            can_see_results: true,
+            is_anonymous: !poll.public,
+            allows_multiple_answers: poll.multiple,
+            allows_revoting: poll.correct.is_none(),
+            members_only: false,
+            country_codes: vec![],
+            option_order: vec![],
+            r#type,
+            open_period: 0,
+            close_date: 0,
+            is_closed: poll.closed,
+            vote_restriction_reason: poll
+                .closed
+                .then_some(enums::PollVoteRestrictionReason::Closed),
+        },
+        description: text(""),
+        media: None,
+        can_add_option: false,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]

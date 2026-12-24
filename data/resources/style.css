@@ -389,6 +389,72 @@ quickreactions > button.expand {
   min-height: 40px;
 }
 
+/* A poll: the question, its kind, the options and their results. */
+messagebubble.poll {
+  min-width: 260px;
+}
+
+messagebubble.poll .poll-body {
+  margin-bottom: 3px;
+}
+
+messagebubble.poll .poll-explanation {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
+
+messagebubble.poll .poll-option {
+  padding: 3px 0;
+}
+
+messagebubble.poll .poll-result {
+  padding: 3px 0;
+}
+
+messagebubble.poll .poll-percentage {
+  font-weight: bold;
+}
+
+messagebubble.poll progressbar.poll-bar > trough,
+messagebubble.poll progressbar.poll-bar > trough > progress {
+  min-height: 3px;
+}
+
+messagebubble.poll progressbar.poll-bar > trough {
+  background: transparent;
+}
+
+messagebubble.poll progressbar.poll-bar.correct > trough > progress,
+messagebubble.poll .poll-mark.correct {
+  color: @success_color;
+  background-color: @success_color;
+}
+
+messagebubble.poll progressbar.poll-bar.wrong > trough > progress,
+messagebubble.poll .poll-mark.wrong {
+  color: @error_color;
+  background-color: @error_color;
+}
+
+messagebubble.poll .poll-mark {
+  border-radius: 999px;
+  padding: 2px;
+  color: white;
+  background-color: @accent_bg_color;
+  -gtk-icon-size: 12px;
+}
+
+messagebubble.poll .poll-mark.correct,
+messagebubble.poll .poll-mark.wrong {
+  color: white;
+}
+
+messagebubble.poll button.poll-vote {
+  margin-top: 3px;
+  font-weight: bold;
+}
+
 messagebubble.location map {
   border-radius: 14px;
 }

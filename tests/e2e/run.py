@@ -158,7 +158,7 @@ class App:
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
         state = {
             "messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {},
-            "archive": {}, "gifs": {},
+            "archive": {}, "gifs": {}, "polls": {},
         }
         for line in text.splitlines():
             fields = line.split("\t")
@@ -173,6 +173,9 @@ class App:
                 state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
                 state.setdefault("gif-shown", {})[int(fields[1])] = fields[4]
                 state.setdefault("gif-preview-width", {})[int(fields[1])] = int(fields[5])
+            elif fields[0] == "poll":
+                # kind, footer, mode and the options as <text>:<percentage>:<marks>
+                state["polls"][int(fields[1])] = tuple(fields[2:6])
             elif fields[0] == "archive":
                 state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
@@ -668,6 +671,66 @@ def test_gifs_play_and_pause_on_click(app):
     app.action("auto-click-animations")
     app.wait_for("the GIF playing again after the third click", lambda: gif() == "playing")
     assert shown() == "stream", "the blurred preview hides the playing GIF"
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_polls_vote_retract_and_stop(app):
+    """Polls show as the official clients do: before a vote their options
+    are buttons, after it (or once closed) their results. A click on an
+    option of a single answer poll votes (setPollAnswer); a poll with
+    multiple answers votes with its Vote button; a wrong answer of a quiz
+    shows the correct one; "Retract Vote" takes the vote back and "Stop
+    Poll" closes the own poll after the confirmation."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for("the five polls", lambda: len(app.state()["polls"]) == 5)
+
+    def poll(id_):
+        return app.state()["polls"][id_]
+
+    assert poll(1) == ("Anonymous Poll", "4 votes", "vote", "Pizza:0:;Sushi:0:;Soup:0:"), poll(1)
+    assert poll(2)[:3] == ("Public Poll", "5 votes", "vote"), poll(2)
+    assert poll(3)[:3] == ("Anonymous Quiz", "7 answers", "vote"), poll(3)
+    assert poll(4) == ("Final Results", "7 votes", "results", "Yes:71:;No:28:"), poll(4)
+    app.screenshot("polls-before-voting")
+
+    # A single answer poll votes on the click.
+    app.action("auto-poll-click", "(int64 1, 0)")
+    app.wait_for("the results of the first poll", lambda: poll(1)[2] == "results")
+    assert poll(1) == ("Anonymous Poll", "5 votes", "results", "Pizza:80:c;Sushi:20:;Soup:0:"), poll(1)
+    assert app.requests("setPollAnswer")[-1]["request"]["option_ids"] == [0]
+
+    # A poll with multiple answers votes with the Vote button.
+    app.action("auto-poll-click", "(int64 2, 0)")
+    app.action("auto-poll-click", "(int64 2, 2)")
+    app.action("auto-poll-vote", "int64 2")
+    app.wait_for("the results of the second poll", lambda: poll(2)[2] == "results")
+    assert app.requests("setPollAnswer")[-1]["request"]["option_ids"] == [0, 2]
+    assert poll(2)[3] == "Monday:42:c;Tuesday:28:;Wednesday:28:c", poll(2)
+
+    # A wrong answer of a quiz shows the correct one.
+    app.action("auto-poll-click", "(int64 3, 1)")
+    app.wait_for("the results of the quiz", lambda: poll(3)[2] == "results")
+    assert poll(3)[3] == "10001001:50:r;10010001:37:c;11001000:12:", poll(3)
+    app.screenshot("polls-after-voting")
+
+    # The vote of the first poll is taken back.
+    app.action("auto-row-action", "('retract-vote', int64 1)")
+    app.wait_for("the first poll open again", lambda: poll(1)[2] == "vote")
+    assert app.requests("setPollAnswer")[-1]["request"]["option_ids"] == []
+    assert poll(1)[1] == "4 votes", poll(1)
+
+    # The own poll is stopped after the confirmation.
+    app.action("auto-fetch-properties", "int64 5")
+    time.sleep(0.5)  # The properties of the message reach the row.
+    app.action("auto-row-action", "('stop-poll', int64 5)")
+    time.sleep(0.5)  # The dialog is presented.
+    app.action("auto-dialog-response", "'stop'")
+    app.wait_for("the own poll closed", lambda: poll(5)[0] == "Final Results")
+    assert len(app.requests("stopPoll")) == 1
+    assert poll(5)[2] == "results", poll(5)
 
     app.quit()
     app.assert_all_requests_supported()
@@ -2678,6 +2741,7 @@ TESTS = [
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
+    ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),

@@ -64,6 +64,8 @@ pub struct Engine {
     log: Option<std::fs::File>,
     /// The reactions of every message, by chat and message id.
     reactions: HashMap<(i64, i64), Vec<scenario::ReactionSpec>>,
+    /// The polls, by chat and message id, with the votes so far.
+    polls: HashMap<(i64, i64), scenario::PollSpec>,
     /// Where downloaded files are written.
     files_dir: std::path::PathBuf,
     /// The last read incoming message of every chat, which `viewMessages`
@@ -113,14 +115,19 @@ impl Engine {
                 reply_to: None,
                 reactions: vec![],
                 edited: false,
+                poll: None,
             });
             let mut all: Vec<_> = filler.collect();
             all.append(&mut chat.messages);
             chat.messages = all;
         }
+        let mut polls = HashMap::new();
         for chat in &scenario.chats {
             for m in &chat.messages {
                 reactions.insert((chat.with.id, m.id), m.reactions.clone());
+                if let Some(poll) = &m.poll {
+                    polls.insert((chat.with.id, m.id), poll.clone());
+                }
             }
             let mut chat_messages: BTreeMap<i64, types::Message> = chat
                 .messages
@@ -160,6 +167,8 @@ impl Engine {
                     } else if m.animation {
                         message.content =
                             scenario::animation_content(file_id, ANIMATION.len() as i64, &m.text);
+                    } else if let Some(poll) = &m.poll {
+                        message.content = scenario::poll_content(&m.text, poll);
                     } else if m.animated_emoji {
                         message.content =
                             scenario::animated_emoji_content(file_id, EMOJI.len() as i64, &m.text);
@@ -198,6 +207,7 @@ impl Engine {
             next_pending_id: FIRST_PENDING_MESSAGE_ID,
             log,
             reactions,
+            polls,
             last_read: HashMap::new(),
             topic_last_read: HashMap::new(),
             members: HashMap::new(),
@@ -1054,6 +1064,48 @@ impl Engine {
                         chat_id,
                         message_id,
                         interaction_info,
+                    }),
+                );
+            }
+            "setPollAnswer" | "stopPoll" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let message_id = request["message_id"].as_i64().unwrap_or_default();
+                let Some(poll) = self.polls.get_mut(&(chat_id, message_id)) else {
+                    self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+                    return true;
+                };
+                if poll.closed {
+                    self.error(client_id, extra, 400, "POLL_CLOSED");
+                    return true;
+                }
+                if type_ == "stopPoll" {
+                    poll.closed = true;
+                } else {
+                    poll.chosen = request["option_ids"]
+                        .as_array()
+                        .map(|ids| ids.iter().filter_map(Value::as_i64).map(|id| id as i32).collect())
+                        .unwrap_or_default();
+                }
+                let poll = poll.clone();
+                let Some(message) =
+                    self.messages.get_mut(&chat_id).and_then(|m| m.get_mut(&message_id))
+                else {
+                    self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+                    return true;
+                };
+                let question = match &message.content {
+                    enums::MessageContent::MessagePoll(data) => data.poll.question.text.clone(),
+                    _ => String::new(),
+                };
+                message.content = scenario::poll_content(&question, &poll);
+                let new_content = message.content.clone();
+                self.ok(client_id, extra);
+                self.update(
+                    client_id,
+                    enums::Update::MessageContent(types::UpdateMessageContent {
+                        chat_id,
+                        message_id,
+                        new_content,
                     }),
                 );
             }

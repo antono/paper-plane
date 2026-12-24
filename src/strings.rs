@@ -504,6 +504,11 @@ pub(crate) fn message_content(message: &model::Message) -> String {
         MessageGameScore(data) => message_game_score(&data, &chat, &sender),
         MessageContactRegistered => message_contact_registered(&sender),
         MessageVenue(data) => gettext_f("Location, {venue}", &[("venue", &data.venue.title)]),
+        MessagePoll(data) => gettext_f(
+            // Translators: {question} is the question of a poll
+            "📊 {question}",
+            &[("question", &data.poll.question.text)],
+        ),
         content => message_service_event(content, &chat, &sender)
             .unwrap_or_else(|| gettext("Unsupported Message")),
     }
