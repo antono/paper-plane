@@ -58,6 +58,19 @@ pub struct Scenario {
     /// Usernames of public chats of others, which a group cannot take.
     #[serde(default)]
     pub taken_usernames: Vec<String>,
+    /// The chat folders, with the chats in each of them.
+    #[serde(default)]
+    pub folders: Vec<FolderSpec>,
+}
+
+/// A chat folder. As TDLib, the fake counts its unread chats by the unread
+/// count of each chat (`updateUnreadChatCount`), which for a forum is not
+/// the one of its topics.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FolderSpec {
+    pub id: i32,
+    pub name: String,
+    pub chats: Vec<i64>,
 }
 
 /// Edits, deletions and new messages by somebody else, played once the
@@ -365,6 +378,10 @@ pub struct Failure {
     #[serde(default = "default_error_code")]
     pub code: i32,
     pub message: String,
+    /// Only that many requests fail, the later ones are answered: an error
+    /// that passes, as "Too Many Requests: retry after" of a flood wait.
+    #[serde(default)]
+    pub times: Option<u32>,
 }
 
 fn default_error_code() -> i32 {
@@ -456,6 +473,45 @@ pub fn main_position(order: i64) -> types::ChatPosition {
         order,
         is_pinned: false,
         source: None,
+    }
+}
+
+/// The position of a chat in the chat folder `folder_id`.
+pub fn folder_position(folder_id: i32, order: i64) -> types::ChatPosition {
+    types::ChatPosition {
+        list: enums::ChatList::Folder(types::ChatListFolder {
+            chat_folder_id: folder_id,
+        }),
+        order,
+        is_pinned: false,
+        source: None,
+    }
+}
+
+/// The chat folders as `updateChatFolders` lists them.
+pub fn chat_folders(folders: &[FolderSpec]) -> types::UpdateChatFolders {
+    types::UpdateChatFolders {
+        chat_folders: folders
+            .iter()
+            .map(|folder| types::ChatFolderInfo {
+                id: folder.id,
+                name: types::ChatFolderName {
+                    text: types::FormattedText {
+                        text: folder.name.clone(),
+                        entities: vec![],
+                    },
+                    animate_custom_emoji: false,
+                },
+                icon: types::ChatFolderIcon {
+                    name: "Custom".to_owned(),
+                },
+                color_id: -1,
+                is_shareable: false,
+                has_my_invite_links: false,
+            })
+            .collect(),
+        main_chat_list_position: 0,
+        are_tags_enabled: false,
     }
 }
 

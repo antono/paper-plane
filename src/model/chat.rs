@@ -142,6 +142,14 @@ mod imp {
         pub(super) unread_count: Cell<i32>,
         /// The unread count reported by TDLib.
         pub(super) reported_unread_count: Cell<i32>,
+        /// Whether the chat shows a badge in the chat list: it has unread
+        /// messages or mentions, or is marked as unread. The counter of a
+        /// chat list is the number of its chats with a badge, see
+        /// [`model::ChatList`].
+        #[property(get)]
+        pub(super) has_unread_badge: Cell<bool>,
+        /// The newest message that an update told of as a new one.
+        pub(super) newest_announced_message_id: Cell<MessageId>,
         /// The time in seconds after which the new messages of the chat are
         /// deleted, or 0 if they aren't deleted automatically.
         #[property(get)]
@@ -257,6 +265,7 @@ impl Chat {
         imp.unread_mention_count.set(td_chat.unread_mention_count);
         imp.unread_count.set(td_chat.unread_count);
         imp.reported_unread_count.set(td_chat.unread_count);
+        imp.has_unread_badge.set(obj.shows_unread_badge());
         imp.message_auto_delete_time
             .set(td_chat.message_auto_delete_time);
         imp.draft_message
@@ -299,7 +308,22 @@ impl Chat {
             }
             ChatIsMarkedAsUnread(update) => self.set_marked_as_unread(update.is_marked_as_unread),
             ChatLastMessage(update) => {
+                let skipped_messages = update.last_message.as_ref().is_some_and(|message| {
+                    message.id > imp.newest_announced_message_id.get()
+                        && self
+                            .last_message()
+                            .is_some_and(|last_message| message.id > last_message.id())
+                });
                 self.set_last_message(update.last_message.map(|m| self.insert_message(m)));
+                // A newer last message that no `updateNewMessage` brought:
+                // TDLib skipped messages (after a long time offline it only
+                // fetches the newest ones of a supergroup), and nothing
+                // tells which topics they are in.
+                if skipped_messages {
+                    if let Some(topics) = imp.forum_topics.get() {
+                        topics.reload();
+                    }
+                }
             }
             ChatNotificationSettings(update) => {
                 self.set_notification_settings(model::BoxedChatNotificationSettings(
@@ -388,6 +412,7 @@ impl Chat {
                 imp.messages.borrow_mut().remove(&data.old_message_id);
 
                 let message = self.insert_message(data.message);
+                self.announce_message(&message);
 
                 if let Some(old_message) = old_message {
                     self.emit_by_name::<()>("deleted-message", &[&old_message]);
@@ -399,6 +424,7 @@ impl Chat {
             }
             NewMessage(data) => {
                 let message = self.insert_message(data.message);
+                self.announce_message(&message);
 
                 self.emit_by_name::<()>("new-message", &[&message]);
                 if let Some(topics) = imp.forum_topics.get() {
@@ -528,6 +554,26 @@ impl Chat {
         }
         self.imp().is_marked_as_unread.set(is_marked_as_unread);
         self.notify_is_marked_as_unread();
+        self.update_unread_badge();
+    }
+
+    /// Remembers that an update told of `message` as a new one.
+    fn announce_message(&self, message: &model::Message) {
+        let newest = &self.imp().newest_announced_message_id;
+        newest.set(newest.get().max(message.id()));
+    }
+
+    /// What `has-unread-badge` is to be.
+    fn shows_unread_badge(&self) -> bool {
+        self.unread_mention_count() > 0 || self.unread_count() > 0 || self.is_marked_as_unread()
+    }
+
+    fn update_unread_badge(&self) {
+        let has_unread_badge = self.shows_unread_badge();
+        if self.has_unread_badge() != has_unread_badge {
+            self.imp().has_unread_badge.set(has_unread_badge);
+            self.notify_has_unread_badge();
+        }
     }
 
     fn set_last_message(&self, last_message: Option<model::Message>) {
@@ -544,6 +590,7 @@ impl Chat {
         }
         self.imp().unread_mention_count.set(unread_mention_count);
         self.notify_unread_mention_count();
+        self.update_unread_badge();
     }
 
     /// Updates the unread count of the chat.
@@ -551,7 +598,9 @@ impl Chat {
     /// A forum is read topic by topic, and TDLib doesn't follow these reads
     /// in the unread count of the chat: it stays as the server last sent it,
     /// also once every topic was read. So once all its topics are loaded,
-    /// the unread count of a forum is the sum of theirs.
+    /// the unread count of a forum is the sum of theirs. Until then it is
+    /// the count of TDLib, and a topic list that has any topic is always
+    /// loaded to its end (see [`model::ForumTopicList::load_all`]).
     pub(crate) fn update_unread_count(&self) {
         let imp = self.imp();
         let count = imp
@@ -578,7 +627,8 @@ impl Chat {
             return;
         }
         self.imp().unread_count.set(unread_count);
-        self.notify_unread_count()
+        self.notify_unread_count();
+        self.update_unread_badge();
     }
 
     fn set_draft_message(&self, draft_message: Option<model::BoxedDraftMessage>) {

@@ -85,6 +85,11 @@ pub struct Engine {
     basic_group_titles: HashMap<i64, String>,
     /// The number of invite links made so far, which numbers the next one.
     invite_links: u32,
+    /// How often the requests of `Scenario::fail` have failed, by `@type`.
+    failures: HashMap<String, u32>,
+    /// The forum topics that `updateForumTopicInfo` told of, by chat and
+    /// topic id.
+    announced_topics: std::collections::HashSet<(i64, i32)>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -220,6 +225,8 @@ impl Engine {
             supergroups: HashMap::new(),
             basic_group_titles: HashMap::new(),
             invite_links: 0,
+            failures: HashMap::new(),
+            announced_topics: Default::default(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -326,9 +333,13 @@ impl Engine {
         }
 
         if let Some(failure) = self.scenario.fail.get(&type_).cloned() {
-            self.log_request(client_id, &request, true);
-            self.error(client_id, extra.as_ref(), failure.code, &failure.message);
-            return;
+            let failed = self.failures.entry(type_.clone()).or_default();
+            if failure.times.is_none_or(|times| *failed < times) {
+                *failed += 1;
+                self.log_request(client_id, &request, true);
+                self.error(client_id, extra.as_ref(), failure.code, &failure.message);
+                return;
+            }
         }
 
         let supported = self.handle(client_id, &type_, &request, extra.as_ref());
@@ -457,6 +468,7 @@ impl Engine {
                     unread_count,
                 }),
             );
+            self.send_unread_chat_counts(client_id);
         }
         let unread_mention_count = self.unread_mention_count(chat_id);
         for message_id in read_mentions {
@@ -499,6 +511,36 @@ impl Engine {
                 last_read_inbox_message_id: newest_viewed,
                 last_read_outbox_message_id: 0,
                 unread_mention_count: self.topic_unread_mention_count(chat_id, spec.id),
+                unread_reaction_count: 0,
+                unread_poll_vote_count: 0,
+                notification_settings: scenario::notification_settings(),
+                draft_message: None,
+            }),
+        );
+    }
+
+    /// As TDLib, which replaces a topic with the one the server sends and
+    /// tells so with `updateForumTopic`, before it answers the request that
+    /// fetched the topic.
+    fn send_forum_topic_update(&mut self, client_id: i32, chat_id: i64, topic: &types::ForumTopic) {
+        // The name and the icon of a topic are told when TDLib learns them.
+        if self.announced_topics.insert((chat_id, topic.info.forum_topic_id)) {
+            self.update(
+                client_id,
+                enums::Update::ForumTopicInfo(types::UpdateForumTopicInfo {
+                    info: topic.info.clone(),
+                }),
+            );
+        }
+        self.update(
+            client_id,
+            enums::Update::ForumTopic(types::UpdateForumTopic {
+                chat_id,
+                forum_topic_id: topic.info.forum_topic_id,
+                is_pinned: topic.is_pinned,
+                last_read_inbox_message_id: topic.last_read_inbox_message_id,
+                last_read_outbox_message_id: topic.last_read_outbox_message_id,
+                unread_mention_count: topic.unread_mention_count,
                 unread_reaction_count: 0,
                 unread_poll_vote_count: 0,
                 notification_settings: scenario::notification_settings(),
@@ -1317,23 +1359,38 @@ impl Engine {
             }
             "getForumTopics" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
-                // All the topics are on the first page.
-                let topics = if request["offset_forum_topic_id"].as_i64().unwrap_or_default() == 0 {
-                    self.forum_topics(chat_id)
-                } else {
-                    vec![]
+                let limit = request["limit"].as_i64().unwrap_or(100).max(0) as usize;
+                let offset_topic = request["offset_forum_topic_id"].as_i64().unwrap_or_default();
+                let all = self.forum_topics(chat_id);
+                // The page after the topic of the offset. As TDLib, the
+                // offsets of the next page are the ones of the last topic of
+                // this page, also on the last page: only an empty page tells
+                // that there are no more topics.
+                let start = match offset_topic {
+                    0 => 0,
+                    id => all
+                        .iter()
+                        .position(|t| i64::from(t.info.forum_topic_id) == id)
+                        .map_or(all.len(), |position| position + 1),
                 };
-                self.emit(
-                    client_id,
-                    enums::ForumTopics::ForumTopics(types::ForumTopics {
-                        total_count: topics.len() as i32,
-                        topics,
-                        next_offset_date: 0,
-                        next_offset_message_id: 0,
-                        next_offset_forum_topic_id: 0,
-                    }),
-                    extra,
-                );
+                let topics: Vec<types::ForumTopic> =
+                    all.iter().skip(start).take(limit).cloned().collect();
+                let last = topics.last();
+                let page = types::ForumTopics {
+                    total_count: all.len() as i32,
+                    next_offset_date: last
+                        .and_then(|t| t.last_message.as_ref())
+                        .map_or(0, |m| m.date),
+                    next_offset_message_id: last
+                        .and_then(|t| t.last_message.as_ref())
+                        .map_or(0, |m| m.id),
+                    next_offset_forum_topic_id: last.map_or(0, |t| t.info.forum_topic_id),
+                    topics,
+                };
+                for topic in &page.topics {
+                    self.send_forum_topic_update(client_id, chat_id, topic);
+                }
+                self.emit(client_id, enums::ForumTopics::ForumTopics(page), extra);
             }
             // Only the icons of the topics have stickers; the app keeps the
             // place of any other custom emoji empty.
@@ -1363,7 +1420,10 @@ impl Engine {
                     .into_iter()
                     .find(|t| t.info.forum_topic_id == id)
                 {
-                    Some(topic) => self.emit(client_id, enums::ForumTopic::ForumTopic(topic), extra),
+                    Some(topic) => {
+                        self.send_forum_topic_update(client_id, chat_id, &topic);
+                        self.emit(client_id, enums::ForumTopic::ForumTopic(topic), extra)
+                    }
                     None => self.error(client_id, extra, 400, "Topic not found"),
                 }
             }
@@ -1564,9 +1624,63 @@ impl Engine {
         self.emit(client_id, members, extra);
     }
 
+    /// The unread count of a chat as TDLib keeps it. The one of a forum
+    /// does not follow the reads of its topics: it stays as the server
+    /// sent it with the chat.
+    fn chat_unread_count(&self, spec: &scenario::ChatSpec) -> i32 {
+        if spec.forum.is_some() {
+            return spec.unread;
+        }
+        let last_read = self.last_read.get(&spec.with.id).copied().unwrap_or_default();
+        self.messages.get(&spec.with.id).map_or(0, |messages| {
+            messages
+                .range(last_read + 1..)
+                .filter(|(_, m)| !m.is_outgoing)
+                .count() as i32
+        })
+    }
+
+    /// `updateUnreadChatCount` of the main chat list and of every folder:
+    /// as in TDLib, the chats of the list whose own unread count is not 0.
+    fn send_unread_chat_counts(&mut self, client_id: i32) {
+        let chats = self.scenario.chats.clone();
+        let unread: Vec<i64> = chats
+            .iter()
+            .filter(|spec| self.chat_unread_count(spec) > 0)
+            .map(|spec| spec.with.id)
+            .collect();
+        let mut lists = vec![(enums::ChatList::Main, chats.len(), unread.len())];
+        for folder in &self.scenario.folders {
+            lists.push((
+                enums::ChatList::Folder(types::ChatListFolder {
+                    chat_folder_id: folder.id,
+                }),
+                folder.chats.len(),
+                unread.iter().filter(|id| folder.chats.contains(id)).count(),
+            ));
+        }
+        for (chat_list, total_count, unread_count) in lists {
+            self.update(
+                client_id,
+                enums::Update::UnreadChatCount(types::UpdateUnreadChatCount {
+                    chat_list,
+                    total_count: total_count as i32,
+                    unread_count: unread_count as i32,
+                    unread_unmuted_count: unread_count as i32,
+                    marked_as_unread_count: 0,
+                    marked_as_unread_unmuted_count: 0,
+                }),
+            );
+        }
+    }
+
     fn send_chats(&mut self, client_id: i32) {
         let chats = self.scenario.chats.clone();
         let count = chats.len() as i64;
+        if !self.scenario.folders.is_empty() {
+            let folders = scenario::chat_folders(&self.scenario.folders);
+            self.update(client_id, enums::Update::ChatFolders(folders));
+        }
         for (i, spec) in chats.iter().enumerate() {
             if let Some(forum) = &spec.forum {
                 let user = scenario::user(&forum.author);
@@ -1605,16 +1719,23 @@ impl Engine {
             self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
 
             // The first chat of the scenario is on top.
-            let position = scenario::main_position(count - i as i64);
+            let order = count - i as i64;
+            let mut positions = vec![scenario::main_position(order)];
+            for folder in &self.scenario.folders {
+                if folder.chats.contains(&spec.with.id) {
+                    positions.push(scenario::folder_position(folder.id, order));
+                }
+            }
             self.update(
                 client_id,
                 enums::Update::ChatLastMessage(types::UpdateChatLastMessage {
                     chat_id: spec.with.id,
                     last_message: last,
-                    positions: vec![position],
+                    positions,
                 }),
             );
         }
+        self.send_unread_chat_counts(client_id);
     }
 
     /// The messages of a chat like `getChatHistory`: from `from` (the newest
@@ -2073,6 +2194,7 @@ impl Engine {
                 }),
             );
         }
+        self.send_unread_chat_counts(client_id);
     }
 }
 
@@ -2241,6 +2363,7 @@ mod tests {
         scenario.fail.insert(
             "viewMessages".into(),
             scenario::Failure {
+                times: None,
                 code: 500,
                 message: "injected".into(),
             },

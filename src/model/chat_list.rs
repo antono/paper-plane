@@ -2,6 +2,8 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::cell::RefMut;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use gettextrs::gettext;
@@ -53,10 +55,22 @@ mod imp {
         pub(super) icon: RefCell<String>,
         #[property(get, set)]
         pub(super) title: RefCell<String>,
-        #[property(get, set)]
+        /// The number of chats of the list that show a badge
+        /// ([`model::Chat::has_unread_badge`]), which is what the list
+        /// shows as its counter.
+        ///
+        /// It is counted here and not taken from `updateUnreadChatCount`:
+        /// TDLib counts a chat by its own unread count, which for a forum
+        /// is not the one of its topics that the row of the forum shows,
+        /// and does not count a chat that only has an unread mention. A
+        /// counter and the rows beneath it that come from two sources
+        /// disagree sooner or later.
+        #[property(get)]
         pub(super) unread_chat_count: Cell<i32>,
-        #[property(get, set)]
-        pub(super) unread_message_count: Cell<i32>,
+        /// The chats of the list that show a badge.
+        pub(super) unread_chats: RefCell<HashSet<ChatId>>,
+        /// The handlers that follow the badges of the chats of the list.
+        pub(super) badge_handlers: RefCell<HashMap<ChatId, glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -186,14 +200,79 @@ impl ChatList {
                     item.update(position);
 
                     self.insert_item(imp.list.borrow_mut(), item, position.order);
+                } else {
+                    self.unfollow_badge(chat);
                 }
             }
-            None => self.insert_item(
-                list,
-                model::ChatListItem::new(chat, position),
-                position.order,
-            ),
+            // A chat that is not in the list is told to leave it.
+            None if position.order == 0 => {}
+            None => {
+                self.insert_item(
+                    list,
+                    model::ChatListItem::new(chat, position),
+                    position.order,
+                );
+                self.follow_badge(chat);
+            }
         }
+    }
+
+    /// Counts the chat, which joined the list, while it shows a badge.
+    fn follow_badge(&self, chat: &model::Chat) {
+        let handler = chat.connect_has_unread_badge_notify(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |chat| obj.count_badge(chat, true)
+        ));
+        self.imp()
+            .badge_handlers
+            .borrow_mut()
+            .insert(chat.id(), handler);
+        self.count_badge(chat, true);
+    }
+
+    /// Stops counting the chat, which left the list.
+    fn unfollow_badge(&self, chat: &model::Chat) {
+        if let Some(handler) = self.imp().badge_handlers.borrow_mut().remove(&chat.id()) {
+            chat.disconnect(handler);
+        }
+        self.count_badge(chat, false);
+    }
+
+    /// Counts the chat among the ones with a badge, or not: `in_list` tells
+    /// whether it is in the list.
+    fn count_badge(&self, chat: &model::Chat, in_list: bool) {
+        let imp = self.imp();
+        let count = {
+            let mut unread_chats = imp.unread_chats.borrow_mut();
+            if in_list && chat.has_unread_badge() {
+                unread_chats.insert(chat.id());
+            } else {
+                unread_chats.remove(&chat.id());
+            }
+            unread_chats.len() as i32
+        };
+        debug_assert_eq!(
+            count as usize,
+            self.chats_with_badge().len(),
+            "the counter of a chat list is the number of its rows with a badge"
+        );
+        if self.unread_chat_count() != count {
+            imp.unread_chat_count.set(count);
+            self.notify_unread_chat_count();
+        }
+    }
+
+    /// The chats of the list whose rows show a badge, in the order of the
+    /// list.
+    pub(crate) fn chats_with_badge(&self) -> Vec<model::Chat> {
+        self.imp()
+            .list
+            .borrow()
+            .values()
+            .filter_map(|item| item.chat())
+            .filter(model::Chat::has_unread_badge)
+            .collect()
     }
 
     fn insert_item(
@@ -343,5 +422,146 @@ mod folder_tests {
         assert!(folder.pinned_chat_ids.is_empty());
         assert_eq!(folder.included_chat_ids, [3]);
         assert_eq!(folder.excluded_chat_ids, [1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tdlib::enums;
+    use tdlib::types;
+
+    use super::*;
+    use crate::model::test_support::*;
+
+    const FOLDER: ChatFolderId = 7;
+
+    fn folder() -> enums::ChatList {
+        enums::ChatList::Folder(types::ChatListFolder {
+            chat_folder_id: FOLDER,
+        })
+    }
+
+    fn set_position(session: &model::ClientStateSession, chat_id: ChatId, order: i64) {
+        session.handle_update(enums::Update::ChatPosition(types::UpdateChatPosition {
+            chat_id,
+            position: types::ChatPosition {
+                list: folder(),
+                order,
+                is_pinned: false,
+                source: None,
+            },
+        }));
+    }
+
+    fn set_unread_count(session: &model::ClientStateSession, chat_id: ChatId, unread_count: i32) {
+        session.handle_update(enums::Update::ChatReadInbox(types::UpdateChatReadInbox {
+            chat_id,
+            last_read_inbox_message_id: 0,
+            unread_count,
+        }));
+    }
+
+    fn badges(list: &ChatList) -> Vec<ChatId> {
+        list.chats_with_badge()
+            .iter()
+            .map(model::Chat::id)
+            .collect()
+    }
+
+    /// The counter of a chat list is the number of its chats that show a
+    /// badge, whatever TDLib counts: unread messages, a mark as unread, an
+    /// unread mention, and for a forum the unread messages of its topics.
+    #[test]
+    fn the_counter_is_the_number_of_chats_with_a_badge() {
+        isolated(|| {
+            let session = session();
+            for (chat_id, user_id) in [(1, 41), (2, 42), (3, 43)] {
+                add_user(&session, user_id);
+                add_private_chat(&session, chat_id, user_id, "Somebody");
+                set_position(&session, chat_id, 10 + chat_id);
+            }
+            let forum = add_forum_chat(&session, -100);
+            set_position(&session, -100, 20);
+            let list = session.chat_folder_list().get_or_create(FOLDER);
+            assert_eq!(list.len(), 4);
+            assert_eq!(list.unread_chat_count(), 0);
+
+            // The count of TDLib is not the counter.
+            session.handle_update(enums::Update::UnreadChatCount(
+                types::UpdateUnreadChatCount {
+                    chat_list: folder(),
+                    total_count: 4,
+                    unread_count: 3,
+                    unread_unmuted_count: 3,
+                    marked_as_unread_count: 0,
+                    marked_as_unread_unmuted_count: 0,
+                },
+            ));
+            assert_eq!(list.unread_chat_count(), 0);
+
+            set_unread_count(&session, 1, 5);
+            session.handle_update(enums::Update::ChatIsMarkedAsUnread(
+                types::UpdateChatIsMarkedAsUnread {
+                    chat_id: 2,
+                    is_marked_as_unread: true,
+                },
+            ));
+            session.handle_update(enums::Update::ChatUnreadMentionCount(
+                types::UpdateChatUnreadMentionCount {
+                    chat_id: 3,
+                    unread_mention_count: 1,
+                },
+            ));
+            assert_eq!(list.unread_chat_count(), 3);
+            assert_eq!(badges(&list), [3, 2, 1]);
+
+            // TDLib counts unread messages in the forum: until its topics
+            // are loaded, the forum shows them and is counted.
+            set_unread_count(&session, -100, 7);
+            assert_eq!(list.unread_chat_count(), 4);
+            // All its topics are read: no badge, and not counted.
+            let topics = forum.forum_topics().unwrap();
+            topics.set_has_more(false);
+            topics.upsert(forum_topic(-100, 1, "General", 10, true));
+            assert!(!forum.has_unread_badge());
+            assert_eq!(list.unread_chat_count(), 3);
+            // An unread topic brings the badge back.
+            let mut news = forum_topic(-100, 2, "News", 30, false);
+            news.unread_count = 2;
+            topics.upsert(news);
+            assert_eq!(list.unread_chat_count(), 4);
+            assert_eq!(badges(&list), [-100, 3, 2, 1]);
+
+            // A chat that moves in the list is counted once, and one that
+            // is read or leaves the list is not counted.
+            set_position(&session, 1, 30);
+            assert_eq!(list.unread_chat_count(), 4);
+            set_unread_count(&session, 1, 0);
+            assert_eq!(list.unread_chat_count(), 3);
+            set_position(&session, 2, 0);
+            assert_eq!(list.unread_chat_count(), 2);
+            assert_eq!(badges(&list), [-100, 3]);
+            // Its badge is not followed any more.
+            set_unread_count(&session, 2, 4);
+            assert_eq!(list.unread_chat_count(), 2);
+
+            // The other lists count their own chats.
+            assert_eq!(session.main_chat_list().unread_chat_count(), 0);
+        });
+    }
+
+    /// A chat told to leave a list it is not in does not join it.
+    #[test]
+    fn a_chat_that_leaves_a_list_it_is_not_in_is_not_added() {
+        isolated(|| {
+            let session = session();
+            add_user(&session, 41);
+            add_private_chat(&session, 1, 41, "Somebody");
+            set_unread_count(&session, 1, 5);
+            set_position(&session, 1, 0);
+            let list = session.chat_folder_list().get_or_create(FOLDER);
+            assert_eq!(list.len(), 0);
+            assert_eq!(list.unread_chat_count(), 0);
+        });
     }
 }

@@ -25,6 +25,11 @@ use crate::types::MessageId;
 /// The number of topics requested at once.
 const PAGE_SIZE: i32 = 100;
 
+/// The first and the longest wait before the topics are asked for again
+/// after an error.
+const RETRY_MIN: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(300);
+
 mod imp {
     use super::*;
 
@@ -274,6 +279,12 @@ mod list_imp {
         pub(super) needs_mention_sync: Cell<bool>,
         /// Whether `load_all` is loading the pages of topics.
         pub(super) is_loading_all: Cell<bool>,
+        /// The topics that the pages loaded so far brought.
+        pub(super) paged: RefCell<HashSet<i32>>,
+        /// Whether `reload` is fetching the pages of topics again.
+        pub(super) is_reloading: Cell<bool>,
+        /// Another `reload` was asked for while one was running.
+        pub(super) needs_reload: Cell<bool>,
         /// The topics being fetched again by `refresh`.
         pub(super) refreshing: RefCell<HashSet<i32>>,
         /// The topics to fetch again once their running refresh is over, as
@@ -380,16 +391,30 @@ impl ForumTopicList {
         }
     }
 
-    /// Loads all the pages of topics in the background, e.g. to count the
-    /// unread messages of the chat.
+    /// Loads all the pages of topics in the background.
+    ///
+    /// The unread count of a forum is the one of its topics, so a list that
+    /// has some topics is always completed: an error (e.g. "Too Many
+    /// Requests" of a flood wait) is tried again, later and later, instead
+    /// of leaving the forum with the unread count of TDLib for good.
     pub(crate) fn load_all(&self) {
+        self.load_all_after(Duration::ZERO);
+    }
+
+    fn load_all_after(&self, delay: Duration) {
         let imp = self.imp();
         if !self.has_more() || imp.is_loading_all.replace(true) {
             return;
         }
         let obj = self.downgrade();
         crate::utils::spawn(async move {
+            let mut delay = delay;
+            let mut retry = RETRY_MIN;
             loop {
+                if !delay.is_zero() {
+                    glib::timeout_future(delay).await;
+                    delay = Duration::ZERO;
+                }
                 let Some(list) = obj.upgrade() else {
                     return;
                 };
@@ -402,9 +427,13 @@ impl ForumTopicList {
                     glib::timeout_future(Duration::from_millis(100)).await;
                     continue;
                 }
-                if let Err(e) = list.load_more().await {
-                    log::warn!("Couldn't load the forum topics: {e:?}");
-                    break;
+                match list.load_more().await {
+                    Ok(_) => retry = RETRY_MIN,
+                    Err(e) => {
+                        log::warn!("Couldn't load the forum topics, trying again: {e:?}");
+                        delay = retry_delay(&e, retry);
+                        retry = (retry * 2).min(RETRY_MAX);
+                    }
                 }
             }
             if let Some(list) = obj.upgrade() {
@@ -413,22 +442,23 @@ impl ForumTopicList {
         });
     }
 
-    /// Loads the next page of topics. Returns whether more topics can be
-    /// loaded.
-    pub(crate) async fn load_more(&self) -> Result<bool, tdlib::types::Error> {
-        let imp = self.imp();
-
-        if !imp.has_more.get() || imp.is_loading.get() {
-            return Ok(imp.has_more.get());
-        }
-        let Some(chat) = imp.chat.upgrade() else {
-            return Ok(false);
-        };
+    /// Requests the page of topics after `offset`.
+    async fn request_page(
+        &self,
+        offset: (i32, MessageId, i32),
+    ) -> Result<tdlib::types::ForumTopics, tdlib::types::Error> {
+        let chat = self
+            .imp()
+            .chat
+            .upgrade()
+            .ok_or_else(|| tdlib::types::Error {
+                code: 500,
+                message: "The chat of the forum topics is gone".to_owned(),
+            })?;
         let client_id = chat.client_id()?;
-        let (offset_date, offset_message_id, offset_topic_id) = imp.next_offset.get();
+        let (offset_date, offset_message_id, offset_topic_id) = offset;
 
-        imp.is_loading.set(true);
-        let result = tdlib::functions::get_forum_topics(
+        let tdlib::enums::ForumTopics::ForumTopics(page) = tdlib::functions::get_forum_topics(
             chat.id(),
             String::new(),
             // All topics, whatever their icon, open or closed.
@@ -444,20 +474,111 @@ impl ForumTopicList {
             PAGE_SIZE,
             client_id,
         )
-        .await;
+        .await?;
+        Ok(page)
+    }
+
+    /// Fetches all the topics again, when their unread counts may have
+    /// changed without an update that tells which topic changed, e.g. after
+    /// messages that TDLib skipped (see [`model::Chat::handle_update`]).
+    ///
+    /// The topics are fetched once at a time: a reload asked for meanwhile
+    /// makes one more.
+    pub(crate) fn reload(&self) {
+        let imp = self.imp();
+        if self.has_more() {
+            // The pages that are still to load bring the news.
+            self.load_all();
+            return;
+        }
+        if imp.is_reloading.replace(true) {
+            imp.needs_reload.set(true);
+            return;
+        }
+        let obj = self.downgrade();
+        crate::utils::spawn(async move {
+            let mut offset = (0, 0, 0);
+            let mut seen = HashSet::new();
+            loop {
+                let Some(list) = obj.upgrade() else {
+                    return;
+                };
+                let page = match list.request_page(offset).await {
+                    Ok(page) => page,
+                    Err(e) => {
+                        log::warn!("Couldn't reload the forum topics: {e:?}");
+                        break;
+                    }
+                };
+                offset = (
+                    page.next_offset_date,
+                    page.next_offset_message_id,
+                    page.next_offset_forum_topic_id,
+                );
+                let new_topics = page
+                    .topics
+                    .iter()
+                    .filter(|topic| seen.insert(topic.info.forum_topic_id))
+                    .count();
+                let has_more =
+                    has_more_after(page.topics.len(), new_topics, seen.len(), page.total_count);
+                for td_topic in page.topics {
+                    list.upsert(td_topic);
+                }
+                if !has_more {
+                    break;
+                }
+            }
+            if let Some(list) = obj.upgrade() {
+                let imp = list.imp();
+                imp.is_reloading.set(false);
+                if imp.needs_reload.replace(false) {
+                    list.reload();
+                }
+            }
+        });
+    }
+
+    /// Loads the next page of topics. Returns whether more topics can be
+    /// loaded.
+    pub(crate) async fn load_more(&self) -> Result<bool, tdlib::types::Error> {
+        let imp = self.imp();
+
+        if !imp.has_more.get() || imp.is_loading.get() {
+            return Ok(imp.has_more.get());
+        }
+        if imp.chat.upgrade().is_none() {
+            return Ok(false);
+        }
+
+        imp.is_loading.set(true);
+        let result = self.request_page(imp.next_offset.get()).await;
         imp.is_loading.set(false);
 
-        let tdlib::enums::ForumTopics::ForumTopics(page) = result?;
+        let page = match result {
+            Ok(page) => page,
+            Err(e) => {
+                // Whoever asked for the page, the topics are completed.
+                self.load_all_after(retry_delay(&e, RETRY_MIN));
+                return Err(e);
+            }
+        };
 
         imp.next_offset.set((
             page.next_offset_date,
             page.next_offset_message_id,
             page.next_offset_forum_topic_id,
         ));
-        let has_more = !page.topics.is_empty()
-            && (page.next_offset_date != 0
-                || page.next_offset_message_id != 0
-                || page.next_offset_forum_topic_id != 0);
+        let (new_topics, loaded) = {
+            let mut paged = imp.paged.borrow_mut();
+            let new_topics = page
+                .topics
+                .iter()
+                .filter(|topic| paged.insert(topic.info.forum_topic_id))
+                .count();
+            (new_topics, paged.len())
+        };
+        let has_more = has_more_after(page.topics.len(), new_topics, loaded, page.total_count);
         imp.has_more.set(has_more);
 
         let is_first_page = imp.list.borrow().is_empty();
@@ -468,6 +589,11 @@ impl ForumTopicList {
             self.sync_mentions();
         }
         self.update_chat_unread_count();
+        if has_more {
+            // Whoever asked for the page, the topics are completed: the
+            // unread count of the forum is theirs.
+            self.load_all();
+        }
 
         Ok(has_more)
     }
@@ -700,6 +826,7 @@ impl ForumTopicList {
                 match self.topic(id) {
                     Some(topic) => topic.update_info(update.info),
                     // A new topic was created.
+                    None if self.is_fetched_by_request(id) => {}
                     None => self.refresh(id),
                 }
             }
@@ -718,6 +845,7 @@ impl ForumTopicList {
                             self.refresh(id);
                         }
                     }
+                    None if self.is_fetched_by_request(id) => {}
                     None => self.refresh(id),
                 }
             }
@@ -725,10 +853,46 @@ impl ForumTopicList {
         }
     }
 
+    /// Whether the topic `id`, which is not in the list, comes with the
+    /// answer to a request that is running or is still to make.
+    ///
+    /// TDLib announces every topic it fetches with `updateForumTopicInfo`
+    /// and `updateForumTopic` before it answers the request that fetched
+    /// it. Fetching each announced topic once more made a request per topic
+    /// of every page, which Telegram answers with flood waits.
+    fn is_fetched_by_request(&self, id: i32) -> bool {
+        self.has_more() || self.imp().refreshing.borrow().contains(&id)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_has_more(&self, has_more: bool) {
         self.imp().has_more.set(has_more);
     }
+}
+
+/// Whether the topics go on after a page of `page_len` topics, `new_topics`
+/// of which no earlier page had, with `loaded` topics in all the pages so
+/// far and `total_count` topics in the forum.
+///
+/// TDLib gives every page that has topics the offsets of a next one, and
+/// tells the end only with an empty page. The topics also end once all of
+/// the forum are loaded, and with a page that only repeats topics.
+fn has_more_after(page_len: usize, new_topics: usize, loaded: usize, total_count: i32) -> bool {
+    let all_loaded = usize::try_from(total_count).is_ok_and(|total| total > 0 && loaded >= total);
+    page_len > 0 && new_topics > 0 && !all_loaded
+}
+
+/// How long to wait before a failed request is made again: as long as the
+/// error asks for ("Too Many Requests: retry after 5") and a second more,
+/// else `fallback`.
+fn retry_delay(error: &tdlib::types::Error, fallback: Duration) -> Duration {
+    error
+        .message
+        .rsplit_once("retry after ")
+        .and_then(|(_, seconds)| seconds.trim().parse::<u64>().ok())
+        .map_or(fallback, |seconds| {
+            Duration::from_secs(seconds + 1).min(RETRY_MAX)
+        })
 }
 
 #[cfg(test)]
@@ -882,6 +1046,79 @@ mod tests {
             list.upsert(forum_topic(-100, 3, "Off-topic", 20, false));
             assert_eq!(chat.unread_count(), 0);
         });
+    }
+
+    /// TDLib announces the topics it fetches before it answers: they are not
+    /// fetched once more, unlike a topic that is new to a complete list.
+    #[test]
+    fn announced_topics_of_a_running_request_are_not_fetched_again() {
+        isolated(|| {
+            let session = session();
+            let chat = add_forum_chat(&session, -100);
+            let list = chat.forum_topics().unwrap();
+            let announce = |id: i32| {
+                let topic = forum_topic(-100, id, "News", 30, false);
+                session.handle_update(tdlib::enums::Update::ForumTopicInfo(
+                    types::UpdateForumTopicInfo { info: topic.info },
+                ));
+                session.handle_update(tdlib::enums::Update::ForumTopic(types::UpdateForumTopic {
+                    chat_id: -100,
+                    forum_topic_id: id,
+                    is_pinned: false,
+                    last_read_inbox_message_id: 0,
+                    last_read_outbox_message_id: 0,
+                    unread_mention_count: 0,
+                    unread_reaction_count: 0,
+                    unread_poll_vote_count: 0,
+                    notification_settings: notification_settings(),
+                    draft_message: None,
+                }));
+            };
+
+            // The pages of the topics are still to load.
+            assert!(list.has_more());
+            announce(2);
+            assert!(list.imp().refreshing.borrow().is_empty());
+
+            // A topic created in a forum whose topics are all loaded.
+            list.set_has_more(false);
+            announce(3);
+            assert_eq!(*list.imp().refreshing.borrow(), HashSet::from([3]));
+            // And its announcement while it is fetched.
+            announce(3);
+            assert!(list.imp().needs_refresh.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn the_topics_end_without_an_empty_page() {
+        // A full page of a larger forum.
+        assert!(has_more_after(100, 100, 100, 137));
+        // All the topics of the forum are loaded.
+        assert!(!has_more_after(37, 37, 137, 137));
+        assert!(!has_more_after(4, 4, 4, 4));
+        // An empty page, and one that only repeats topics.
+        assert!(!has_more_after(0, 0, 100, 137));
+        assert!(!has_more_after(1, 0, 100, 137));
+        // Without a total count only these two end the topics.
+        assert!(has_more_after(4, 4, 4, 0));
+    }
+
+    #[test]
+    fn a_flood_wait_tells_when_to_try_again() {
+        let error = |message: &str| types::Error {
+            code: 429,
+            message: message.to_owned(),
+        };
+        assert_eq!(
+            retry_delay(&error("Too Many Requests: retry after 5"), RETRY_MIN),
+            Duration::from_secs(6)
+        );
+        assert_eq!(retry_delay(&error("Timeout"), RETRY_MIN), RETRY_MIN);
+        assert_eq!(
+            retry_delay(&error("Too Many Requests: retry after 99999"), RETRY_MIN),
+            RETRY_MAX
+        );
     }
 
     #[test]
