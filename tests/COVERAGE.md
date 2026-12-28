@@ -430,6 +430,24 @@ again when TDLib skipped messages:
 in tests/mutations.py. The fake TDLib pages the topics, announces them and
 counts the unread chats of the folders as TDLib does.
 
+A history that does not fill the view (fix/chat-history-vanishes): TDLib
+answers getChatHistory with as many messages as it likes, with the few it has
+in memory of a chat that was closed for a while. A chat opened at its unread
+messages, or at a message jumped to, made one request around that message and
+loaded more only on a scroll, so a short answer left it with the three or so
+messages of that answer for good: they fill no view, nothing can be scrolled.
+Now the state of the view decides (`wanted_load`), on every change of the
+scroll position, of the height of the list and of the view and after every
+load, until TDLib answers that there is nothing more; and the tasks that load
+a history leave the view alone once another history is shown:
+`e2e:history-is-filled-whatever-the-way-back` (the fake answers the first
+request of an opened chat with three messages and every request late:
+`history_first_page`, `history_delay_ms`),
+`unit:ui::session::content::chat_history::tests::a_history_that_does_not_fill_the_view_loads_more`,
+`unit:ui::session::content::chat_history::tests::a_long_history_loads_more_near_its_ends`.
+What TDLib itself answers in each state of its database is not covered: the
+fake only shortens the first answer.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

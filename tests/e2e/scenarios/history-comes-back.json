@@ -1,0 +1,39 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "history_first_page": 3,
+  "history_delay_ms": 150,
+  "chats": [
+    {
+      "with": { "id": 1005, "name": "Erin Example" },
+      "filler": 299,
+      "messages": [
+        { "id": 300, "text": "The newest message from Erin", "ago": 30 }
+      ]
+    },
+    {
+      "with": { "id": 1003, "name": "Carol Example" },
+      "filler": 199,
+      "messages": [
+        { "id": 200, "text": "The newest message from Carol", "ago": 60 }
+      ]
+    },
+    {
+      "with": { "id": 1004, "name": "Dave Example" },
+      "filler": 99,
+      "messages": [
+        { "id": 100, "text": "The newest message from Dave", "ago": 90 }
+      ]
+    },
+    {
+      "with": { "id": 1002, "name": "Bob Example" },
+      "messages": [
+        { "id": 1, "text": "Bob says hello", "ago": 86400 }
+      ]
+    }
+  ],
+  "remote": [
+    { "after_search": "zzerin", "chat": 1005, "incoming": [
+      { "id": 301, "text": "Erin while away" }, { "id": 302, "text": "Erin once more" }] }
+  ]
+}

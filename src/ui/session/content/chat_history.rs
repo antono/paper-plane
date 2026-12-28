@@ -35,6 +35,48 @@ fn topics_bar_placement(position: &str, narrow: bool) -> (bool, bool) {
     }
 }
 
+/// The messages to load next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Load {
+    Older,
+    Newer,
+}
+
+/// Which messages are to be loaded for a view at `value`, `page_size` high,
+/// of a list `upper` high, when the history has older (`has_older`) or
+/// newer (`has_newer`) messages than the loaded ones. `None` when nothing
+/// is to be loaded.
+///
+/// The list is reversed: a small value means that the oldest loaded message
+/// is close, a value close to the upper limit that the newest one is. Older
+/// messages are loaded well before the view reaches them, see
+/// `PRELOAD_OLDER_PAGES`. A list that is not two views high has both ends
+/// close, also when it cannot be scrolled at all: then the newer messages,
+/// which the chat was opened for, come first.
+fn wanted_load(
+    value: f64,
+    page_size: f64,
+    upper: f64,
+    has_older: bool,
+    has_newer: bool,
+) -> Option<Load> {
+    // Not laid out yet.
+    if page_size <= 0.0 {
+        return None;
+    }
+    let short = upper <= page_size * 2.0;
+    let near_oldest = short || value < page_size * PRELOAD_OLDER_PAGES;
+    let near_newest = short || value + page_size * 2.0 >= upper;
+
+    if has_newer && near_newest && (short || !(has_older && near_oldest)) {
+        Some(Load::Newer)
+    } else if has_older && near_oldest {
+        Some(Load::Older)
+    } else {
+        None
+    }
+}
+
 /// What the scroll-down button does.
 #[derive(Debug, PartialEq, Eq)]
 enum ScrollDownMove {
@@ -601,110 +643,8 @@ mod imp {
                     let imp = obj.imp();
                     imp.last_scroll_time.set(glib::monotonic_time());
 
-                    // The slide to a new message moves the view on every
-                    // frame, and the list view may move it back in between
-                    // while it lays out the new row: that is no scroll of the
-                    // user away from the bottom. It ends at the bottom.
-                    if imp.slide_animation.borrow().is_some() {
-                        return;
-                    }
-
-                    if imp.is_loading_messages.get() && !imp.is_scroll_loading.get() {
-                        return;
-                    }
-
-                    if imp.is_auto_scrolling.get() {
-                        if is_at_bottom(adj) {
-                            imp.is_auto_scrolling.set(false);
-                            obj.set_sticky(true);
-                            return;
-                        }
-                        if !scrolled_away_from_auto_scroll(
-                            imp.auto_scroll_value.get(),
-                            adj.value(),
-                            adj.page_size(),
-                        ) {
-                            imp.auto_scroll_value
-                                .set(imp.auto_scroll_value.get().max(adj.value()));
-                            return;
-                        }
-                        // The user scrolled up: GTK cut the scroll to the
-                        // bottom short, or the user did, and the flag stayed
-                        // up, so that the view stayed sticky and the
-                        // scroll-down button hidden.
-                        log::debug!("Scroll to the bottom ended by a scroll up");
-                        imp.is_auto_scrolling.set(false);
-                    }
-                    obj.set_sticky(is_at_bottom(adj));
-
-                    // A load that a scroll started is in flight.
-                    if imp.is_loading_messages.get() {
-                        return;
-                    }
-
-                    // The list is reversed: a small value means that the oldest
-                    // loaded message is visible, while a value close to the upper
-                    // limit means that the newest loaded message is visible.
-                    let near_oldest = adj.value() < adj.page_size() * PRELOAD_OLDER_PAGES
-                        || adj.upper() <= adj.page_size() * 2.0;
-                    let near_newest = adj.upper() > adj.page_size() * 2.0
-                        && adj.value() + adj.page_size() * 2.0 >= adj.upper();
-
-                    log::debug!(
-                        "Scrolled (near_oldest = {near_oldest}, near_newest = {near_newest}, adj.value = {}, adj.upper = {}, adj.page_size = {})",
-                        adj.value(),
-                        adj.upper(),
-                        adj.page_size(),
-                    );
-
-                    if !near_oldest && !near_newest {
-                        return;
-                    }
-
-                    if let Some(model) = imp.model.borrow().as_ref() {
-                        imp.is_loading_messages.set(true);
-                        imp.is_scroll_loading.set(true);
-
-                        utils::spawn(clone!(
-                            #[weak]
-                            obj,
-                            #[weak]
-                            model,
-                            async move {
-                                let result = if near_oldest {
-                                    log::debug!("Loading older messages on scroll (limit = 30)");
-                                    model
-                                        .load_older_messages_when(
-                                            30,
-                                            obj.wait_for_scroll_to_settle(),
-                                        )
-                                        .await
-                                } else {
-                                    log::debug!("Loading newer messages on scroll (limit = 50)");
-                                    model.load_newer_messages(50).await
-                                };
-
-                                if obj.imp().is_scroll_loading.replace(false) {
-                                    obj.imp().is_loading_messages.set(false);
-                                }
-                                let adj = obj.imp().list_view.vadjustment().unwrap();
-                                log::debug!(
-                                    "Scroll-triggered load done (adj.value = {}, adj.upper = {}, adj.page_size = {})",
-                                    adj.value(),
-                                    adj.upper(),
-                                    adj.page_size(),
-                                );
-                                obj.update_sticky_after_loading();
-
-                                if let Err(model::ChatHistoryError::AlreadyLoading) = result {
-                                    log::debug!("Scroll-triggered load already in flight");
-                                }
-                                if let Err(model::ChatHistoryError::Tdlib(e)) = result {
-                                    log::warn!("Couldn't load more chat messages: {:?}", e);
-                                }
-                            }
-                        ));
-                    }
+                    obj.follow_scroll(adj);
+                    obj.load_more_if_needed();
                 }
             ));
 
@@ -713,6 +653,8 @@ mod imp {
                 obj,
                 move |_| {
                     obj.schedule_pinned_bar_update();
+                    // The messages may no longer fill the view.
+                    obj.load_more_if_needed();
                     // The slide follows the bottom by itself.
                     if obj.imp().slide_animation.borrow().is_some() {
                         return;
@@ -723,6 +665,16 @@ mod imp {
                     }
                 }
             ));
+
+            // The view grew (a larger window) or was laid out for the first
+            // time, or the window is shown again: the messages may not fill
+            // it, and without a scroll nothing else would load more.
+            adj.connect_page_size_notify(clone!(
+                #[weak]
+                obj,
+                move |_| obj.load_more_if_needed()
+            ));
+            obj.connect_map(|obj| obj.load_more_if_needed());
         }
 
         fn dispose(&self) {
@@ -1934,6 +1886,160 @@ impl ChatHistory {
         )
     }
 
+    /// Whether `model` is the history that is shown. The tasks that load a
+    /// history outlive it when another chat is opened meanwhile: from then
+    /// on the view, its scroll position and its loading state belong to the
+    /// other history, and they must leave them alone.
+    fn is_current(&self, model: &model::ChatHistoryModel) -> bool {
+        self.imp().model.borrow().as_ref() == Some(model)
+    }
+
+    /// Follows a change of the scroll position: whether the view sticks to
+    /// the bottom, and the end of a scroll to the bottom.
+    fn follow_scroll(&self, adj: &gtk::Adjustment) {
+        let imp = self.imp();
+
+        // The slide to a new message moves the view on every frame, and the
+        // list view may move it back in between while it lays out the new
+        // row: that is no scroll of the user away from the bottom. It ends
+        // at the bottom.
+        if imp.slide_animation.borrow().is_some() {
+            return;
+        }
+
+        if imp.is_loading_messages.get() && !imp.is_scroll_loading.get() {
+            return;
+        }
+
+        if imp.is_auto_scrolling.get() {
+            if is_at_bottom(adj) {
+                imp.is_auto_scrolling.set(false);
+                self.set_sticky(true);
+                return;
+            }
+            if !scrolled_away_from_auto_scroll(
+                imp.auto_scroll_value.get(),
+                adj.value(),
+                adj.page_size(),
+            ) {
+                imp.auto_scroll_value
+                    .set(imp.auto_scroll_value.get().max(adj.value()));
+                return;
+            }
+            // The user scrolled up: GTK cut the scroll to the bottom short,
+            // or the user did, and the flag stayed up, so that the view
+            // stayed sticky and the scroll-down button hidden.
+            log::debug!("Scroll to the bottom ended by a scroll up");
+            imp.is_auto_scrolling.set(false);
+        }
+        self.set_sticky(is_at_bottom(adj));
+    }
+
+    /// Loads more messages of the shown history when the loaded ones do not
+    /// reach far enough beyond the view, see `wanted_load`.
+    ///
+    /// This is the only way messages are loaded once a history is opened,
+    /// and it goes by the state of the view, not by a scroll: it is called
+    /// on every change of the scroll position, of the height of the list
+    /// and of the view, and after every load. So a history that is shown
+    /// keeps loading until its messages fill the view or TDLib answers that
+    /// there are no more, however few messages its answers had. (It used to
+    /// be the handler of the scrolls alone: a history left with fewer
+    /// messages than fill the view, which cannot be scrolled, never loaded
+    /// more.)
+    fn load_more_if_needed(&self) {
+        let imp = self.imp();
+
+        // The history is being opened, or a load is in flight: it ends here
+        // again.
+        if imp.is_loading_messages.get() {
+            return;
+        }
+        // A hidden view is not laid out: its size tells nothing.
+        if !self.is_mapped() {
+            return;
+        }
+        let Some(model) = imp.model.borrow().clone() else {
+            return;
+        };
+
+        let adj = imp.list_view.vadjustment().unwrap();
+        let Some(load) = wanted_load(
+            adj.value(),
+            adj.page_size(),
+            adj.upper(),
+            model.has_older(),
+            !model.at_newest(),
+        ) else {
+            return;
+        };
+
+        log::debug!(
+            "Loading {load:?} messages (adj.value = {}, adj.upper = {}, adj.page_size = {})",
+            adj.value(),
+            adj.upper(),
+            adj.page_size(),
+        );
+
+        imp.is_loading_messages.set(true);
+        imp.is_scroll_loading.set(true);
+
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let rows = model.n_items();
+                let result = match load {
+                    Load::Older => {
+                        model
+                            .load_older_messages_when(30, obj.wait_for_scroll_to_settle())
+                            .await
+                    }
+                    Load::Newer => model.load_newer_messages(50).await,
+                };
+
+                // Another history was opened meanwhile: the loading state is
+                // its own.
+                if !obj.is_current(&model) {
+                    return;
+                }
+                let imp = obj.imp();
+                imp.is_scroll_loading.set(false);
+                imp.is_loading_messages.set(false);
+                // Newer messages went below the view, which the list view
+                // has not laid out yet: by its old height the view would
+                // still be at the bottom, now of the newest messages, and
+                // be kept there, scrolled down past all of them.
+                let grew_below = load == Load::Newer && model.n_items() != rows;
+                if !grew_below {
+                    obj.update_sticky_after_loading();
+                }
+
+                match result {
+                    // The list view lays the new messages out, and the
+                    // change of its height brings the next load, if needed.
+                    // Should it not change (the messages joined an album
+                    // that is shown), look again in a moment.
+                    Ok(true) => {
+                        glib::timeout_future(std::time::Duration::from_millis(100)).await;
+                        if obj.is_current(&model) {
+                            obj.load_more_if_needed();
+                        }
+                    }
+                    // That end is reached. The other one may be wanted.
+                    Ok(false) => obj.load_more_if_needed(),
+                    Err(model::ChatHistoryError::AlreadyLoading) => {
+                        log::debug!("A load of the history is already in flight");
+                    }
+                    // The next change of the view tries again.
+                    Err(model::ChatHistoryError::Tdlib(e)) => {
+                        log::warn!("Couldn't load more chat messages: {:?}", e);
+                    }
+                }
+            }
+        ));
+    }
+
     /// Opens the history of the chat, or of its topic, at the first unread
     /// message.
     fn open_history(&self, chat: &model::Chat) {
@@ -2097,6 +2203,14 @@ impl ChatHistory {
         // would otherwise keep scrolling it to the bottom, away from the
         // message it is opened at.
         imp.is_auto_scrolling.set(false);
+        // Neither is the view at the bottom of this history before it is
+        // filled: still sticky from the previous one, it was scrolled down
+        // at every row laid out, away from the message it is opened at,
+        // and that scroll to the bottom outlived the fill. (A history
+        // opened at its newest messages is being filled from here on, so
+        // that the scroll-down button does not flash up.)
+        imp.is_filling.set(model.at_newest());
+        self.set_sticky(false);
 
         // Claim the loading flag synchronously, so that the scroll handler
         // can't start a concurrent load before the initial fill below had
@@ -2121,111 +2235,66 @@ impl ChatHistory {
         }
         self.replace_model(Some(model));
 
-        let widget = self.clone();
-        let model_weak = model.downgrade();
-
         utils::spawn(clone!(
             #[strong(rename_to = obj)]
-            widget,
+            self,
             #[strong]
-            model_weak,
+            model,
             async move {
+                // Another history was opened before this one got its turn.
+                if !obj.is_current(&model) {
+                    return;
+                }
                 let imp = obj.imp();
 
                 log::debug!(
                     "Filling chat history (at_newest = {}, is_unread_anchor = {})",
-                    model_weak.upgrade().map(|m| m.at_newest()).unwrap_or(false),
-                    model_weak
-                        .upgrade()
-                        .map(|m| m.is_unread_anchor())
-                        .unwrap_or(false),
+                    model.at_newest(),
+                    model.is_unread_anchor(),
                 );
 
                 let scrollbar = imp.scrolled_window.vscrollbar();
                 scrollbar.set_visible(false);
                 // A history opened at its newest messages is filled from the
                 // top, away from the bottom it ends up at.
-                imp.is_filling
-                    .set(model_weak.upgrade().is_some_and(|m| m.at_newest()));
+                imp.is_filling.set(model.at_newest());
                 obj.update_scroll_down_button();
 
                 let adj = imp.list_view.vadjustment().unwrap();
                 adj.set_value(0.0);
 
                 if obj.chat().is_some() {
-                    if let Some(model) = model_weak.upgrade() {
-                        if model.at_newest() {
-                            // Fill the viewport with messages, using
-                            // progressively smaller chunks, so that the first
-                            // paint happens after a single TDLib request
-                            let mut limit = INITIAL_LOAD_LIMIT;
-
-                            // Load until the messages fill the view. (This
-                            // used to wait for the value to leave 0, which only
-                            // happened with the reversed list view of the
-                            // patched GTK; with a plain list view 0 is the top
-                            // and stays so, and the whole history was loaded.)
-                            loop {
-                                // Let the list lay out what is loaded.
-                                glib::timeout_future(std::time::Duration::from_millis(20)).await;
-                                if adj.upper() > adj.page_size() * 1.5 {
-                                    break;
-                                }
-                                let adj_value = adj.value();
-                                let adj_upper = adj.upper();
-                                let adj_page_size = adj.page_size();
-                                match model.load_older_messages(limit).await {
-                                    Ok(true) => {
-                                        log::debug!(
-                                            "Loaded older messages (limit = {limit}, remaining = true, adj.value = {adj_value}, adj.upper = {adj_upper}, adj.page_size = {adj_page_size})"
-                                        );
-                                        limit = (limit / 2).max(2);
-                                    }
-                                    Ok(false) => {
-                                        log::debug!(
-                                            "No more older messages (limit = {limit}, adj.value = {adj_value}, adj.upper = {adj_upper}, adj.page_size = {adj_page_size})"
-                                        );
-                                        break;
-                                    }
-                                    Err(model::ChatHistoryError::AlreadyLoading) => {
-                                        // Another load is in flight. Try again
-                                        // after giving it a chance to finish.
-                                        log::debug!(
-                                            "load_older_messages already in flight (limit = {limit}), retrying"
-                                        );
-                                        glib::timeout_future(std::time::Duration::from_millis(20))
-                                            .await;
-                                    }
-                                    Err(model::ChatHistoryError::Tdlib(e)) => {
-                                        log::warn!("Couldn't load initial history messages: {e:?}");
-                                        break;
-                                    }
-                                }
-                            }
-
-                            log::debug!(
-                                "Setting sticky (adj.value = {}, adj.upper = {}, adj.page_size = {}, n_items = {})",
-                                adj.value(),
-                                adj.upper(),
-                                adj.page_size(),
-                                model.n_items(),
-                            );
-                            obj.set_sticky(true);
-                            obj.scroll_down();
-                        } else {
-                            log::debug!("Loading messages around the anchor");
-                            obj.load_around_anchor(&model).await;
-
-                            log::debug!("Anchor window loaded (n_items = {})", model.n_items(),);
-
-                            obj.set_sticky(false);
+                    if model.at_newest() {
+                        obj.fill_from_newest(&model).await;
+                        if !obj.is_current(&model) {
+                            return;
                         }
+
+                        log::debug!(
+                            "Setting sticky (adj.value = {}, adj.upper = {}, adj.page_size = {}, n_items = {})",
+                            adj.value(),
+                            adj.upper(),
+                            adj.page_size(),
+                            model.n_items(),
+                        );
+                        obj.set_sticky(true);
+                        obj.scroll_down();
+                    } else {
+                        log::debug!("Loading messages around the anchor");
+                        obj.load_around_anchor(&model).await;
+                        if !obj.is_current(&model) {
+                            return;
+                        }
+
+                        log::debug!("Anchor window loaded (n_items = {})", model.n_items());
+
+                        obj.set_sticky(false);
                     }
                 }
 
                 log::debug!(
                     "Chat history fill done (n_items = {}), showing scrollbar",
-                    model_weak.upgrade().map(|m| m.n_items()).unwrap_or(0),
+                    model.n_items(),
                 );
                 scrollbar.set_visible(true);
 
@@ -2237,8 +2306,73 @@ impl ChatHistory {
                 if obj.chat().is_some() {
                     obj.view_messages();
                 }
+
+                // TDLib answers with as many messages as it likes, with few
+                // of a chat it has not in memory: what is loaded so far may
+                // not fill the view, or not on both sides of the anchor.
+                obj.load_more_if_needed();
             }
         ));
+    }
+
+    /// Loads the newest messages of `model` until they fill the view, in
+    /// progressively smaller chunks, so that the first paint happens after
+    /// a single TDLib request. It ends early when another history is opened
+    /// meanwhile, see `is_current`.
+    async fn fill_from_newest(&self, model: &model::ChatHistoryModel) {
+        let adj = self.imp().list_view.vadjustment().unwrap();
+        let mut limit = INITIAL_LOAD_LIMIT;
+        let mut loaded = false;
+
+        // Load until the messages fill the view. (This used to wait for the
+        // value to leave 0, which only happened with the reversed list view
+        // of the patched GTK; with a plain list view 0 is the top and stays
+        // so, and the whole history was loaded.)
+        loop {
+            // Let the list lay out what is loaded.
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+            if !self.is_current(model) {
+                return;
+            }
+            if adj.upper() > adj.page_size() * 1.5 {
+                return;
+            }
+            // A hidden view is not laid out, and nothing tells how much
+            // fills it: `load_more_if_needed` goes on once it is shown.
+            if loaded && !self.is_mapped() {
+                return;
+            }
+            let adj_value = adj.value();
+            let adj_upper = adj.upper();
+            let adj_page_size = adj.page_size();
+            match model.load_older_messages(limit).await {
+                Ok(true) => {
+                    log::debug!(
+                        "Loaded older messages (limit = {limit}, remaining = true, adj.value = {adj_value}, adj.upper = {adj_upper}, adj.page_size = {adj_page_size})"
+                    );
+                    loaded = true;
+                    limit = (limit / 2).max(2);
+                }
+                Ok(false) => {
+                    log::debug!(
+                        "No more older messages (limit = {limit}, adj.value = {adj_value}, adj.upper = {adj_upper}, adj.page_size = {adj_page_size})"
+                    );
+                    return;
+                }
+                Err(model::ChatHistoryError::AlreadyLoading) => {
+                    // Another load is in flight. Try again after giving it
+                    // a chance to finish.
+                    log::debug!(
+                        "load_older_messages already in flight (limit = {limit}), retrying"
+                    );
+                    glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                }
+                Err(model::ChatHistoryError::Tdlib(e)) => {
+                    log::warn!("Couldn't load initial history messages: {e:?}");
+                    return;
+                }
+            }
+        }
     }
 
     /// Shows the message with the specified id in the chat history, loading
@@ -3161,6 +3295,63 @@ mod tests {
     /// when it is loaded, loading the history there otherwise, also when
     /// the chat was opened at its unread messages (it used to re-open the
     /// history at them, where the view already was).
+    /// A list that does not fill the view cannot be scrolled, so it loads
+    /// more by its size alone, until TDLib has nothing more: a short answer
+    /// of TDLib used to leave it with the few messages it had.
+    #[test]
+    fn a_history_that_does_not_fill_the_view_loads_more() {
+        // Three messages in a view of 500: nothing to scroll.
+        assert_eq!(
+            wanted_load(0.0, 500.0, 166.0, true, false),
+            Some(Load::Older)
+        );
+        assert_eq!(
+            wanted_load(0.0, 500.0, 500.0, true, false),
+            Some(Load::Older)
+        );
+        // The newer messages first, then the older ones.
+        assert_eq!(
+            wanted_load(0.0, 500.0, 166.0, true, true),
+            Some(Load::Newer)
+        );
+        // Only what TDLib has not ended.
+        assert_eq!(
+            wanted_load(0.0, 500.0, 166.0, false, true),
+            Some(Load::Newer)
+        );
+        assert_eq!(wanted_load(0.0, 500.0, 166.0, false, false), None);
+        // Before the first layout nothing is known about the view.
+        assert_eq!(wanted_load(0.0, 0.0, 0.0, true, true), None);
+    }
+
+    #[test]
+    fn a_long_history_loads_more_near_its_ends() {
+        let (page, upper) = (500.0, 10_000.0);
+        // In the middle, far from both ends.
+        assert_eq!(wanted_load(5_000.0, page, upper, true, true), None);
+        // Older messages well before the top is reached.
+        assert_eq!(
+            wanted_load(1_900.0, page, upper, true, true),
+            Some(Load::Older)
+        );
+        assert_eq!(wanted_load(1_900.0, page, upper, false, true), None);
+        // Newer messages two views above the bottom.
+        assert_eq!(
+            wanted_load(9_100.0, page, upper, true, true),
+            Some(Load::Newer)
+        );
+        assert_eq!(wanted_load(9_100.0, page, upper, true, false), None);
+        // Close to both ends, the older ones first, as long as there are any.
+        assert_eq!(
+            wanted_load(300.0, page, 1_200.0, true, true),
+            Some(Load::Older)
+        );
+        assert_eq!(
+            wanted_load(300.0, page, 1_200.0, false, true),
+            Some(Load::Newer)
+        );
+    }
+
     #[test]
     fn scroll_down_always_ends_at_the_newest_message() {
         assert_eq!(scroll_down_move(true), ScrollDownMove::ScrollToBottom);
