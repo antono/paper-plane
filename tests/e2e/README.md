@@ -172,6 +172,9 @@ directory.
   while the session goes on, closing the window keeps it for a connected
   client, and it quits after the last client leaves; turned off, the bridge
   starts nothing and says why.
+- **voice-notes-are-transcribed**: the button of a voice note asks for its
+  transcript (`recognizeSpeech`), which shows as it arrives, is hidden and
+  shown again without another request; a voice note that is too long says so.
 - **mcp-tools**: the tools of the MCP server on a forum, a chat with a photo,
   a voice message, a file and a poll, and two folders (`mcp-tools.json`): the
   chats of a folder and page by page, the history of a topic and by date,

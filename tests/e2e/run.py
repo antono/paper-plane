@@ -159,7 +159,7 @@ class App:
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
         state = {
             "messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {},
-            "archive": {}, "gifs": {}, "polls": {},
+            "archive": {}, "gifs": {}, "polls": {}, "voices": {},
         }
         for line in text.splitlines():
             fields = line.split("\t")
@@ -174,6 +174,9 @@ class App:
                 state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
                 state.setdefault("gif-shown", {})[int(fields[1])] = fields[4]
                 state.setdefault("gif-preview-width", {})[int(fields[1])] = int(fields[5])
+            elif fields[0] == "voice":
+                # the transcript button and the text below the voice note
+                state["voices"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "poll":
                 # kind, footer, mode and the options as <text>:<percentage>:<marks>
                 state["polls"][int(fields[1])] = tuple(fields[2:6])
@@ -811,6 +814,35 @@ def test_links_and_tables(app):
     app.action("auto-window-size", "(360, 720)")
     time.sleep(0.5)  # The layout of the phone settles.
     app.screenshot("links-and-tables-phone")
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_voice_notes_are_transcribed(app):
+    """The button of a voice note asks Telegram for its transcript, which
+    shows below it as it arrives, can be hidden and shown again without
+    another request; a refusal is told."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def voice(id_):
+        return app.state()["voices"].get(id_)
+
+    app.wait_for("the transcript button", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the partial transcript", lambda: voice(2) == ("busy", "Call me…"))
+    app.wait_for("the transcript", lambda: voice(2) == ("hide", "Call me at 137"))
+    app.screenshot("voice-transcript")
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the hidden transcript", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the transcript again", lambda: voice(2) == ("hide", "Call me at 137"))
+    assert len(app.requests("recognizeSpeech")) == 1
+
+    app.action("auto-transcribe", "int64 3")
+    app.wait_for("the refusal", lambda: any("too long" in t for t in app.state().get("toast", [])))
+    assert voice(3) == ("show", "Too long"), voice(3)
 
     app.quit()
     app.assert_all_requests_supported()
@@ -3510,6 +3542,7 @@ TESTS = [
     ("keep-history-keeps-auto-deleted-messages", "auto-delete.json", test_keep_history_keeps_auto_deleted_messages),
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
     ("mcp-tools", "mcp-tools.json", test_mcp_tools),
+    ("voice-notes-are-transcribed", "voice-transcripts.json", test_voice_notes_are_transcribed),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
 ]
 

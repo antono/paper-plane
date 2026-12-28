@@ -39,6 +39,7 @@ However, the following things are already working:
 - Viewing text messages, images, stickers and files.
 - Sending text messages and images.
 - Replying to messages.
+- Playing voice messages and reading their transcripts, which Telegram makes for Premium accounts.
 - Searching for groups and persons.
 
 ## Installation Instructions

@@ -248,8 +248,7 @@ impl MessageBubble {
         self.imp().prefix_bin.set_child(prefix);
     }
 
-    /// The text of the message label, for tests.
-    #[cfg(test)]
+    /// The markup of the message label, for tests.
     pub(crate) fn label_text(&self) -> String {
         self.imp().message_label.label()
     }
@@ -274,6 +273,10 @@ impl MessageBubble {
 
     pub(crate) fn add_message_label_class(&self, class: &str) {
         self.imp().message_label.add_label_class(class);
+    }
+
+    pub(crate) fn remove_message_label_class(&self, class: &str) {
+        self.imp().message_label.remove_label_class(class);
     }
 
     pub(crate) fn set_suffix(&self, prefix: Option<&gtk::Widget>) {
