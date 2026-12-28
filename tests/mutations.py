@@ -530,6 +530,10 @@ MUTATIONS = [
      "                        retry = (retry * 2).min(RETRY_MAX);\n",
      "                        break;\n",
      "e2e:forum-badge-survives-a-failed-topic-load"),
+    ("unread-counters", "the badge of a row goes away with the unread messages",
+     "src/ui/session/sidebar/row.rs",
+     'Some("has-unread-badge"),', 'Some("unread-count"),',
+     "gtk"),
     # Mentions in forum topics
     ("topic-mentions", "the found mentions count", "src/model/forum_topic.rs",
      "            .max(imp.found_mention_count.get());",

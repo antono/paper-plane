@@ -467,8 +467,9 @@ again when TDLib skipped messages:
 `unit:model::forum_topic::tests::announced_topics_of_a_running_request_are_not_fetched_again`,
 `unit:model::forum_topic::tests::the_topics_end_without_an_empty_page`,
 `unit:model::forum_topic::tests::a_flood_wait_tells_when_to_try_again`,
-`gtk` (the archive in the primary menu), and the `unread-counters` mutations
-in tests/mutations.py. The fake TDLib pages the topics, announces them and
+`gtk` (the archive in the primary menu, and the badge of a row, which goes
+away when the chat is read on another device), and the `unread-counters`
+mutations in tests/mutations.py. The fake TDLib pages the topics, announces them and
 counts the unread chats of the folders as TDLib does.
 
 A history that does not fill the view (fix/chat-history-vanishes): TDLib
