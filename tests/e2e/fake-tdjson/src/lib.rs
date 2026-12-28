@@ -673,7 +673,9 @@ impl Engine {
                                     },
                                     min_user_age: 0,
                                     show_popup: false,
-                                },
+                                }
+                                // An Option with a newer TDLib
+                                .into(),
                             },
                         ),
                     ),
@@ -1679,11 +1681,31 @@ impl Engine {
                     self.error(client_id, extra, 400, "Message can't be recognized");
                     return true;
                 };
+                if content.caption.text == "Too long" {
+                    self.error(client_id, extra, 400, "MSG_VOICE_TOO_LONG");
+                    return true;
+                }
+                content.voice_note.speech_recognition_result = Some(
+                    enums::SpeechRecognitionResult::Pending(types::SpeechRecognitionResultPending {
+                        partial_text: "Call me".to_owned(),
+                    }),
+                );
+                let partial = content.clone();
                 content.voice_note.speech_recognition_result =
                     Some(enums::SpeechRecognitionResult::Text(types::SpeechRecognitionResultText {
                         text: "Call me at 137".to_owned(),
                     }));
+                let done = content.clone();
                 self.ok(client_id, extra);
+                let update = |content| {
+                    enums::Update::MessageContent(types::UpdateMessageContent {
+                        chat_id,
+                        message_id: id,
+                        new_content: enums::MessageContent::MessageVoiceNote(content),
+                    })
+                };
+                self.update(client_id, update(partial));
+                self.update_later(client_id, update(done), Duration::from_millis(1500));
             }
             "sendMessageAlbum" => self.send_album(client_id, request, extra),
             _ => return false,

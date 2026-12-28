@@ -84,6 +84,16 @@ mod imp {
         /// rights of the user in the chat included).
         #[property(get, set)]
         pub(super) can_be_pinned: Cell<bool>,
+        /// Whether Telegram can transcribe the voice note of the message for
+        /// the user, which mostly needs Premium.
+        #[property(get, set)]
+        pub(super) can_recognize_speech: Cell<bool>,
+        /// Whether a transcript was requested and is not there yet.
+        #[property(get)]
+        pub(super) is_recognizing_speech: Cell<bool>,
+        /// Whether the user hid the transcript of the voice note.
+        #[property(get, set)]
+        pub(super) is_transcript_hidden: Cell<bool>,
         /// Whether the message is pinned in its chat.
         #[property(get, set)]
         pub(super) is_pinned: Cell<bool>,
@@ -279,9 +289,49 @@ impl Message {
                 self.set_can_be_deleted_for_all_users(properties.can_be_deleted_for_all_users);
                 self.set_can_be_forwarded(properties.can_be_forwarded);
                 self.set_can_be_pinned(properties.can_be_pinned);
+                self.set_can_recognize_speech(properties.can_recognize_speech);
                 self.imp().properties_fetched.set(true);
             }
             Err(e) => log::warn!("Error getting message properties: {e:?}"),
+        }
+    }
+
+    /// What Telegram recognized in the voice note of the message, if it was
+    /// asked to.
+    pub(crate) fn speech_recognition_result(
+        &self,
+    ) -> Option<tdlib::enums::SpeechRecognitionResult> {
+        match self.content().0 {
+            tdlib::enums::MessageContent::MessageVoiceNote(data) => {
+                data.voice_note.speech_recognition_result
+            }
+            _ => None,
+        }
+    }
+
+    /// Asks Telegram for the transcript of the voice note. It arrives as an
+    /// update of the content, in parts if it is long.
+    pub(crate) async fn recognize_speech(&self) -> Result<(), tdlib::types::Error> {
+        if self.is_recognizing_speech() {
+            return Ok(());
+        }
+        let chat = self.chat_();
+        let client_id = chat.client_id()?;
+
+        self.set_recognizing_speech(true);
+        let result = tdlib::functions::recognize_speech(chat.id(), self.id(), client_id).await;
+        self.set_recognizing_speech(false);
+        result?;
+
+        match self.speech_recognition_result() {
+            Some(tdlib::enums::SpeechRecognitionResult::Error(result)) => Err(result.error),
+            _ => Ok(()),
+        }
+    }
+
+    fn set_recognizing_speech(&self, is_recognizing: bool) {
+        if self.imp().is_recognizing_speech.replace(is_recognizing) != is_recognizing {
+            self.notify_is_recognizing_speech();
         }
     }
 

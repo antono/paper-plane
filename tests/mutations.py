@@ -478,6 +478,11 @@ MUTATIONS = [
      "    unsafe { libc::_exit(exit_code.value()) }",
      "    std::process::exit(exit_code.value())",
      "e2e:quits-although-tdlib-hangs-at-exit"),
+    # Transcripts of voice notes (feature/voice-transcripts)
+    ("voice-transcripts", "a transcript does not end the download of a voice note",
+     "src/ui/session/content/message_row/voice.rs",
+     "imp.voice_file_id.replace(Some(voice_note.voice.id)) == Some(voice_note.voice.id)",
+     "imp.voice_file_id.replace(Some(voice_note.voice.id)).is_none() && false", "gtk"),
     # The tools of the MCP server (feature/mcp-tools)
     ("mcp-tools", "files in hidden directories are not sent", "src/mcp/media.rs",
      "name.to_string_lossy().starts_with('.')", "name.to_string_lossy().starts_with(\"..\")",

@@ -420,6 +420,15 @@ impl Application {
                 None => log::warn!("auto-poll-click: missing parameters"),
             },
         );
+        self.add_auto_action("auto-transcribe", Some(glib::VariantTy::INT64), |app, p| {
+            let row = p
+                .and_then(|p| p.get::<i64>())
+                .and_then(|id| app.message_row(id));
+            match row.and_then(|row| descendant::<ui::MessageVoiceNote>(row.upcast_ref())) {
+                Some(voice_note) => voice_note.click_transcribe(),
+                None => log::warn!("auto-transcribe: not a shown voice note"),
+            }
+        });
         self.add_auto_action(
             "auto-poll-vote",
             Some(glib::VariantTy::INT64),
@@ -1049,6 +1058,14 @@ impl Application {
                         "poll\t{}\t{}\n",
                         message.id(),
                         poll.automation_state()
+                    ));
+                }
+                // The shown voice notes: the transcript button and the text.
+                for voice_note in descendants::<ui::MessageVoiceNote>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "voice\t{}\t{}\n",
+                        message.id(),
+                        voice_note.automation_state()
                     ));
                 }
                 // The inline playback of the shown GIFs.

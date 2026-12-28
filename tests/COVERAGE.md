@@ -480,6 +480,13 @@ messages, times and pages: `unit:mcp::tools::tests::who_can_send_messages`,
 mutations in tests/mutations.py. Not covered: a download or an upload that
 takes longer than the answer, and videos and audio files sent.
 
+Transcripts of voice notes (feature/voice-transcripts): a button on the voice
+notes that Telegram can transcribe for the user:
+`e2e:voice-notes-are-transcribed`,
+`unit:ui::session::content::message_row::voice::tests::transcripts_are_partial_until_they_are_done`,
+`gtk:voice notes play from their row` (a transcript does not end a download),
+and the `voice-transcripts` mutation in tests/mutations.py.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

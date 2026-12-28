@@ -28,6 +28,8 @@ mod imp {
         pub(super) first_name_entry_row: TemplateChild<adw::EntryRow>,
         #[template_child]
         pub(super) last_name_entry_row: TemplateChild<adw::EntryRow>,
+        #[template_child]
+        pub(super) tos_label: TemplateChild<gtk::Label>,
     }
 
     #[glib::object_subclass]
@@ -117,8 +119,22 @@ glib::wrapper! {
 
 impl From<&model::ClientStateAuthRegistration> for Registration {
     fn from(model: &model::ClientStateAuthRegistration) -> Self {
-        glib::Object::builder().property("model", model).build()
+        let obj: Self = glib::Object::builder().property("model", model).build();
+        // There is nothing to agree to without terms.
+        obj.imp()
+            .tos_label
+            .set_visible(terms_of_service(model.data().0).is_some());
+        obj
     }
+}
+
+/// The terms of service of a registration, if TDLib gives any: newer versions
+/// of TDLib may leave them out, in older ones they are always there.
+#[allow(clippy::useless_conversion)]
+fn terms_of_service(
+    state: tdlib::types::AuthorizationStateWaitRegistration,
+) -> Option<tdlib::types::TermsOfService> {
+    state.terms_of_service.into()
 }
 
 impl Registration {
@@ -154,13 +170,13 @@ impl Registration {
     }
 
     fn show_tos_dialog(&self, user_needs_to_accept: bool) {
-        let model = self.model_();
+        let Some(terms) = terms_of_service(self.model_().data().0) else {
+            return;
+        };
 
         let dialog = adw::AlertDialog::builder()
             .body_use_markup(true)
-            .body(utils::parse_formatted_text(
-                model.data().0.terms_of_service.text,
-            ))
+            .body(utils::parse_formatted_text(terms.text))
             .build();
 
         if user_needs_to_accept {
