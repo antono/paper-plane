@@ -1350,6 +1350,58 @@ msgstr "_Комбинации клавиш"
 msgid "_About Paper Plane"
 msgstr "_О приложении"
 
+#: src/ui/session/content/chat_history.ui
+msgid "Search in the Chat"
+msgstr "Поиск по чату"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Back to the Results"
+msgstr "Назад к результатам"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Close the Search"
+msgstr "Закрыть поиск"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Older Result"
+msgstr "Более старый результат"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Newer Result"
+msgstr "Более новый результат"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search in the topic “{topic}”"
+msgstr "Поиск в теме «{topic}»"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search for Messages"
+msgstr "Поиск сообщений"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search Failed"
+msgstr "Не удалось выполнить поиск"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search Results"
+msgstr "Результаты поиска"
+
+#: src/ui/session/content/chat_search.rs
+msgid "{position} of {count}"
+msgstr "{position} из {count}"
+
+#: src/ui/session/content/chat_search.rs
+msgid "{n} message"
+msgid_plural "{n} messages"
+msgstr[0] "{n} сообщение"
+msgstr[1] "{n} сообщения"
+msgstr[2] "{n} сообщений"
+
+#: src/hotkeys.rs
+msgctxt "shortcut window"
+msgid "Search in the Chat"
+msgstr "Поиск по чату"
+
 #: src/ui/session/sidebar/mod.ui:148 src/ui/session/sidebar/search/mod.ui:16
 msgid "Search"
 msgstr "Поиск"

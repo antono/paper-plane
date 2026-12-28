@@ -313,6 +313,31 @@ impl Application {
                 None => log::warn!("auto-pin: missing parameters"),
             },
         );
+        self.add_auto_action(
+            "auto-chat-search",
+            Some(glib::VariantTy::STRING),
+            |app, p| match (app.chat_history(), p.and_then(|p| p.get::<String>())) {
+                (Some(history), Some(query)) => history.auto_search(&query),
+                _ => log::warn!("auto-chat-search: no chat history or query"),
+            },
+        );
+        self.add_auto_action(
+            "auto-chat-search-key",
+            Some(glib::VariantTy::STRING),
+            |app, p| {
+                let key = p
+                    .and_then(|p| p.get::<String>())
+                    .and_then(gtk::gdk::Key::from_name);
+                match (app.chat_history(), key) {
+                    (Some(history), Some(key)) => {
+                        if !history.auto_search_key(key) {
+                            log::warn!("auto-chat-search-key: {key:?} is not handled");
+                        }
+                    }
+                    _ => log::warn!("auto-chat-search-key: no chat history or key"),
+                }
+            },
+        );
         self.add_auto_action("auto-pinned-bar-click", None, |app, _| {
             match app.chat_history() {
                 Some(history) => history.pinned_bar().click(),
@@ -1163,6 +1188,12 @@ impl Application {
             // The pinned message bar: shown, its message, its title.
             let (shown, pinned_id, title) = history.pinned_bar().state();
             out.push_str(&format!("pinned\t{shown}\t{pinned_id}\t{title}\n"));
+            // The search in the chat, and its results.
+            let (search, results) = history.auto_search_state();
+            out.push_str(&format!("chat-search\t{search}\n"));
+            for (id, sender, text) in results {
+                out.push_str(&format!("chat-search-result\t{id}\t{sender}\t{text}\n"));
+            }
             for reply in replies {
                 out.push_str(&format!("reply\t{reply}\n"));
             }

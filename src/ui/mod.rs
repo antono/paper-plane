@@ -47,6 +47,7 @@ pub(crate) use self::session::ChatHistory;
 pub(crate) use self::session::ChatHistoryRow;
 pub(crate) use self::session::ChatInfoWindow;
 pub(crate) use self::session::ChatPickerDialog;
+pub(crate) use self::session::ChatSearch;
 pub(crate) use self::session::ContactRow;
 pub(crate) use self::session::ContactsWindow;
 pub(crate) use self::session::Content;
@@ -134,6 +135,7 @@ pub(crate) fn init() {
     ForumTopicsBar::static_type();
     ForumTopicsView::static_type();
     PinnedBar::static_type();
+    ChatSearch::static_type();
     IconMapMarker::static_type();
     LoadingIndicator::static_type();
     Login::static_type();

@@ -35,6 +35,38 @@ pub(crate) struct FilteredSearchPage {
     pub(crate) next_from_message_id: MessageId,
 }
 
+/// Where the next page of a search of a chat starts, see
+/// `Chat::search_messages`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChatSearchOffset {
+    /// The message to start from, or 0 for the newest one.
+    Message(MessageId),
+    /// Secret chats have a search of their own, with offsets that only TDLib
+    /// understands; empty for the first page.
+    Secret(String),
+}
+
+impl ChatSearchOffset {
+    /// The offset of the first page of a search of `chat`.
+    pub(crate) fn start(chat: &Chat) -> Self {
+        match chat.chat_type() {
+            ChatType::Secret(_) => Self::Secret(String::new()),
+            _ => Self::Message(0),
+        }
+    }
+}
+
+/// A page of the messages of a chat found by a text, as returned by
+/// `Chat::search_messages`.
+pub(crate) struct ChatSearchPage {
+    /// The found messages, in reverse chronological order.
+    pub(crate) messages: Vec<model::Message>,
+    /// About how many messages there are in all pages, if TDLib knows.
+    pub(crate) total_count: Option<u32>,
+    /// Where the next page starts, or `None` if there are no more messages.
+    pub(crate) next: Option<ChatSearchOffset>,
+}
+
 #[derive(Clone, Debug, glib::Boxed)]
 #[boxed_type(name = "ChatType")]
 pub(crate) enum ChatType {
@@ -1236,6 +1268,71 @@ impl Chat {
                 .into_iter()
                 .map(|m| self.insert_message(m))
                 .collect(),
+        })
+    }
+
+    /// Searches for the messages of this chat, or of its forum topic `topic`,
+    /// that match `query`, in reverse chronological order. A page may have
+    /// fewer messages than `limit`, or none, and still be followed by another.
+    pub(crate) async fn search_messages(
+        &self,
+        topic: Option<&model::ForumTopic>,
+        query: &str,
+        offset: &ChatSearchOffset,
+        limit: i32,
+    ) -> Result<ChatSearchPage, tdlib::types::Error> {
+        let client_id = self.client_id()?;
+        let (messages, total_count, next) = match offset {
+            ChatSearchOffset::Message(from_id) => {
+                let result = tdlib::functions::search_chat_messages(
+                    self.id(),
+                    topic.map(|topic| topic.message_topic()),
+                    query.to_owned(),
+                    None,
+                    *from_id,
+                    0,
+                    limit,
+                    None,
+                    client_id,
+                )
+                .await;
+                let tdlib::enums::FoundChatMessages::FoundChatMessages(data) = result?;
+                let next = data.next_from_message_id;
+                (
+                    data.messages,
+                    data.total_count,
+                    (next != 0).then_some(ChatSearchOffset::Message(next)),
+                )
+            }
+            ChatSearchOffset::Secret(offset) => {
+                let result = tdlib::functions::search_secret_messages(
+                    self.id(),
+                    query.to_owned(),
+                    offset.clone(),
+                    limit,
+                    None,
+                    client_id,
+                )
+                .await;
+                let tdlib::enums::FoundMessages::FoundMessages(data) = result?;
+                let next = data.next_offset;
+                (
+                    data.messages,
+                    data.total_count,
+                    (!next.is_empty()).then_some(ChatSearchOffset::Secret(next)),
+                )
+            }
+        };
+        // The session may have gone while waiting for the answer.
+        self.client_id()?;
+
+        Ok(ChatSearchPage {
+            messages: messages
+                .into_iter()
+                .map(|m| self.insert_message(m))
+                .collect(),
+            total_count: u32::try_from(total_count).ok(),
+            next,
         })
     }
 

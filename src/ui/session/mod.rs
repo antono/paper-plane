@@ -31,6 +31,7 @@ pub(crate) use self::content::ChatHistory;
 pub(crate) use self::content::ChatHistoryRow;
 pub(crate) use self::content::ChatInfoWindow;
 pub(crate) use self::content::ChatPickerDialog;
+pub(crate) use self::content::ChatSearch;
 pub(crate) use self::content::Content;
 pub(crate) use self::content::EventRow;
 pub(crate) use self::content::ForumTopicsBar;
@@ -250,6 +251,7 @@ mod imp {
                     if let (false, Some(content)) = (split_view.shows_content(), content.upgrade())
                     {
                         content.clear_selection();
+                        content.end_chat_search();
                     }
                 });
         }
@@ -390,6 +392,11 @@ impl Session {
         }
         if action.starts_with("sidebar.") {
             hotkeys::activate(&*imp.sidebar, action, arg)
+        } else if action == "chat-history.search" {
+            // Also with the focus in the chat list, but not when the chat is
+            // hidden behind it (on a phone).
+            (!imp.split_view.is_collapsed() || imp.split_view.shows_content())
+                && imp.content.begin_chat_search()
         } else {
             hotkeys::activate(self, action, arg)
         }
