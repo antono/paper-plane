@@ -72,6 +72,10 @@ pub struct Scenario {
     /// TDLib when it asks the server.
     #[serde(default)]
     pub history_delay_ms: u64,
+    /// Texts that Telegram refuses: the message is pending first, then
+    /// `updateMessageSendFailed` comes.
+    #[serde(default)]
+    pub refused_texts: Vec<String>,
 }
 
 /// A chat folder. As TDLib, the fake counts its unread chats by the unread
@@ -929,7 +933,7 @@ pub fn message_properties(
         can_get_video_advertisements: false,
         can_get_viewers: false,
         can_mark_tasks_as_done: false,
-        can_recognize_speech: false,
+        can_recognize_speech: matches!(message.content, enums::MessageContent::MessageVoiceNote(_)),
         can_report_chat: false,
         can_report_reactions: false,
         can_report_supergroup_spam: false,

@@ -93,6 +93,8 @@ pub struct Engine {
     /// The forum topics that `updateForumTopicInfo` told of, by chat and
     /// topic id.
     announced_topics: std::collections::HashSet<(i64, i32)>,
+    /// The drafts of the chats, by chat id.
+    drafts: HashMap<i64, types::DraftMessage>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -235,6 +237,7 @@ impl Engine {
             invite_links: 0,
             failures: HashMap::new(),
             announced_topics: Default::default(),
+            drafts: HashMap::new(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -639,7 +642,7 @@ impl Engine {
                 self.ok(client_id, extra);
             }
             "setLogVerbosityLevel" | "setOption" | "closeChat"
-            | "sendChatAction" | "setChatDraftMessage" | "toggleChatIsMarkedAsUnread"
+            | "sendChatAction" | "toggleChatIsMarkedAsUnread"
             | "toggleChatIsPinned" | "setChatNotificationSettings" | "addRecentlyFoundChat"
             | "optimizeStorage" => self.ok(client_id, extra),
 
@@ -1014,6 +1017,9 @@ impl Engine {
                 // Only the messages of one sender, if given.
                 let sender = &request["sender_id"];
                 let sender_id = sender["user_id"].as_i64().or(sender["chat_id"].as_i64());
+                let topic = request["topic_id"]["forum_topic_id"]
+                    .as_i64()
+                    .and_then(|id| scenario::message_topic(id as i32));
                 let matching: Vec<types::Message> = self
                     .messages
                     .get(&chat_id)
@@ -1023,6 +1029,7 @@ impl Engine {
                             .rev()
                             .filter(|m| from == 0 || m.id <= from)
                             .filter(|m| scenario::matches_search_filter(m, filter))
+                            .filter(|m| topic.is_none() || m.topic_id == topic)
                             .filter(|m| {
                                 sender_id.is_none_or(|id| match &m.sender_id {
                                     enums::MessageSender::User(u) => u.user_id == id,
@@ -1497,6 +1504,16 @@ impl Engine {
                         } else {
                             scenario::private_chat(&spec, last_read)
                         };
+                        chat.unread_count = self.chat_unread_count(&spec);
+                        chat.draft_message = self.drafts.get(&chat_id).cloned();
+                        chat.chat_lists = vec![enums::ChatList::Main];
+                        chat.chat_lists.extend(
+                            self.scenario
+                                .folders
+                                .iter()
+                                .filter(|folder| folder.chats.contains(&chat_id))
+                                .map(|folder| scenario::folder_position(folder.id, 1).list),
+                        );
                         chat.last_message =
                             self.messages.get(&chat_id).and_then(|m| m.values().next_back().cloned());
                         self.emit(client_id, enums::Chat::Chat(chat), extra);
@@ -1506,11 +1523,19 @@ impl Engine {
             }
             "getChats" => {
                 let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
-                let chat_ids: Vec<i64> = if request["chat_list"]["@type"] == "chatListMain" {
-                    self.scenario.chats.iter().map(|c| c.with.id).take(limit).collect()
-                } else {
-                    Vec::new()
-                };
+                let folder_id = request["chat_list"]["chat_folder_id"].as_i64();
+                let folder = folder_id.and_then(|id| {
+                    self.scenario.folders.iter().find(|folder| i64::from(folder.id) == id)
+                });
+                let is_main = request["chat_list"]["@type"] == "chatListMain";
+                let chat_ids: Vec<i64> = self
+                    .scenario
+                    .chats
+                    .iter()
+                    .map(|c| c.with.id)
+                    .filter(|id| is_main || folder.is_some_and(|folder| folder.chats.contains(id)))
+                    .take(limit)
+                    .collect();
                 self.emit(
                     client_id,
                     enums::Chats::Chats(types::Chats {
@@ -1549,6 +1574,118 @@ impl Engine {
                 self.auth_state(client_id, enums::AuthorizationState::Closing);
                 self.auth_state(client_id, enums::AuthorizationState::Closed);
             }
+            _ => return self.handle_more(client_id, type_, request, extra),
+        }
+        true
+    }
+
+    /// More of [`Self::handle`], the requests of the MCP server above all: in
+    /// a debug build every request adds to the stack of the function.
+    fn handle_more(
+        &mut self,
+        client_id: i32,
+        type_: &str,
+        request: &Value,
+        extra: Option<&Value>,
+    ) -> bool {
+        match type_ {
+            "setChatDraftMessage" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                match serde_json::from_value(request["draft_message"].clone()) {
+                    Ok(draft) => self.drafts.insert(chat_id, draft),
+                    Err(_) => self.drafts.remove(&chat_id),
+                };
+                self.ok(client_id, extra);
+            }
+            "getChatFolder" => {
+                let id = request["chat_folder_id"].as_i64().unwrap_or_default();
+                match self.scenario.folders.iter().find(|folder| i64::from(folder.id) == id) {
+                    Some(folder) => {
+                        let folder = json!({
+                            "@type": "chatFolder",
+                            "name": {
+                                "@type": "chatFolderName",
+                                "text": { "@type": "formattedText", "text": folder.name, "entities": [] },
+                                "animate_custom_emoji": false,
+                            },
+                            "icon": { "@type": "chatFolderIcon", "name": "Custom" },
+                            "color_id": -1,
+                            "is_shareable": false,
+                            "pinned_chat_ids": [],
+                            "included_chat_ids": folder.chats,
+                            "excluded_chat_ids": [],
+                            "exclude_muted": false,
+                            "exclude_read": false,
+                            "exclude_archived": true,
+                            "include_contacts": false,
+                            "include_non_contacts": false,
+                            "include_bots": true,
+                            "include_groups": false,
+                            "include_channels": false,
+                        });
+                        self.emit(client_id, folder, extra);
+                    }
+                    None => self.error(client_id, extra, 400, "Chat folder not found"),
+                }
+            }
+            "getSupergroup" => {
+                let id = request["supergroup_id"].as_i64().unwrap_or_default();
+                match self.supergroups.get(&id).cloned() {
+                    Some(group) => self.emit(client_id, enums::Supergroup::Supergroup(group), extra),
+                    None => self.error(client_id, extra, 400, "Supergroup not found"),
+                }
+            }
+            // The newest message no later than the date.
+            "getChatMessageByDate" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let date = request["date"].as_i64().unwrap_or_default();
+                let found = self.messages.get(&chat_id).and_then(|messages| {
+                    messages.values().rev().find(|m| i64::from(m.date) <= date).cloned()
+                });
+                match found {
+                    Some(message) => self.emit(client_id, enums::Message::Message(message), extra),
+                    None => self.error(client_id, extra, 404, "Not Found"),
+                }
+            }
+            "searchMessages" => self.search_messages(client_id, request, extra),
+            // Links of the form https://t.me/c/<chat id>/<message id>.
+            "getMessageLinkInfo" => {
+                let url = request["url"].as_str().unwrap_or_default();
+                let mut parts = url.rsplit('/').map(|part| part.parse::<i64>().unwrap_or_default());
+                let id = parts.next().unwrap_or_default();
+                let chat_id = parts.next().unwrap_or_default();
+                let message = self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned();
+                let info = json!({
+                    "@type": "messageLinkInfo",
+                    "is_public": false,
+                    "chat_id": if self.messages.contains_key(&chat_id) { chat_id } else { 0 },
+                    "topic_id": null,
+                    "message": message.map(enums::Message::Message),
+                    "media_timestamp": 0,
+                    "checklist_task_id": 0,
+                    "poll_option_id": "",
+                    "for_album": false,
+                });
+                self.emit(client_id, info, extra);
+            }
+            // As TDLib, answers at once and recognizes afterwards.
+            "recognizeSpeech" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let id = request["message_id"].as_i64().unwrap_or_default();
+                let message = self.messages.get_mut(&chat_id).and_then(|m| m.get_mut(&id));
+                let Some(enums::MessageContent::MessageVoiceNote(content)) =
+                    message.map(|message| &mut message.content)
+                else {
+                    self.error(client_id, extra, 400, "Message can't be recognized");
+                    return true;
+                };
+                content.voice_note.speech_recognition_result =
+                    Some(enums::SpeechRecognitionResult::Text(types::SpeechRecognitionResultText {
+                        text: "Call me at 137".to_owned(),
+                    }));
+                self.ok(client_id, extra);
+            }
+            "sendMessageAlbum" => self.send_album(client_id, request, extra),
             _ => return false,
         }
         true
@@ -2044,12 +2181,52 @@ impl Engine {
         self.ok(client_id, extra);
     }
 
-    fn send_message(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+    /// The messages of all chats, the newest first; the offset is the number
+    /// of the messages before the page.
+    fn search_messages(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let query = request["query"].as_str().unwrap_or_default().to_lowercase();
+        let filter = request["filter"]["@type"].as_str().unwrap_or_default();
+        let offset: usize = request["offset"].as_str().unwrap_or_default().parse().unwrap_or(0);
+        let limit = request["limit"].as_u64().unwrap_or(50) as usize;
+        let min_date = request["min_date"].as_i64().unwrap_or_default();
+        let max_date = match request["max_date"].as_i64() {
+            None | Some(0) => i64::MAX,
+            Some(date) => date,
+        };
+        let mut found: Vec<types::Message> = self
+            .messages
+            .values()
+            .flat_map(|messages| messages.values())
+            .filter(|m| (min_date..=max_date).contains(&i64::from(m.date)))
+            .filter(|m| scenario::matches_search_filter(m, filter))
+            .filter(|m| {
+                let content = serde_json::to_string(&m.content).unwrap_or_default();
+                content.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+        found.sort_by_key(|m| std::cmp::Reverse((m.date, m.chat_id, m.id)));
+        let end = offset.saturating_add(limit);
+        let next_offset = if found.len() > end { end.to_string() } else { String::new() };
+        let page = types::FoundMessages {
+            total_count: found.len() as i32,
+            messages: found.into_iter().skip(offset).take(limit).collect(),
+            next_offset,
+        };
+        self.emit(client_id, enums::FoundMessages::FoundMessages(page), extra);
+    }
+
+    /// The pending and the sent message of a request to send `content`, or
+    /// why the fake does not send it.
+    fn outgoing(
+        &mut self,
+        request: &Value,
+        content: &Value,
+        album_id: i64,
+    ) -> Result<(types::Message, types::Message), &'static str> {
         let chat_id = request["chat_id"].as_i64().unwrap_or_default();
-        let content = &request["input_message_content"];
         if !self.messages.contains_key(&chat_id) {
-            self.error(client_id, extra, 400, "fake-tdjson only sends to known chats");
-            return;
+            return Err("fake-tdjson only sends to known chats");
         }
         let me = self.scenario.me.id;
         let date = self.scenario.now + 1;
@@ -2073,10 +2250,10 @@ impl Engine {
                 let name = local_name("document");
                 (caption.clone(), Some(scenario::document_content(file_id, &name, &caption)))
             }
-            _ => {
-                self.error(client_id, extra, 400, "fake-tdjson cannot send this content");
-                return;
+            Some("inputMessageVoiceNote") => {
+                (caption.clone(), Some(scenario::voice_note_content(file_id, 1, &caption)))
             }
+            _ => return Err("fake-tdjson cannot send this content"),
         };
         let topic = request["topic_id"]["forum_topic_id"]
             .as_i64()
@@ -2093,40 +2270,100 @@ impl Engine {
             }
             message.reply_to = reply_to.clone();
             message.topic_id = topic.clone();
+            message.media_album_id = album_id;
             message
         };
-
-        let pending_id = self.next_pending_id;
-        self.next_pending_id += 1;
         let pending = build(
-            pending_id,
+            self.next_pending_id,
             Some(enums::MessageSendingState::Pending(
                 types::MessageSendingStatePending { sending_id: 0 },
             )),
         );
-        self.emit(client_id, enums::Message::Message(pending.clone()), extra);
+        self.next_pending_id += 1;
+        let sent = build(self.next_sent_id, None);
+        self.next_sent_id += 1;
+        Ok((pending, sent))
+    }
+
+    /// Tells the app of a message it sent, after the answer to the request.
+    fn deliver(&mut self, client_id: i32, pending: types::Message, sent: types::Message) {
+        let old_message_id = pending.id;
+        let is_text = matches!(sent.content, enums::MessageContent::MessageText(_));
+        let refused = match &sent.content {
+            enums::MessageContent::MessageText(content) => {
+                self.scenario.refused_texts.contains(&content.text.text)
+            }
+            _ => false,
+        };
         self.update(
             client_id,
-            enums::Update::NewMessage(types::UpdateNewMessage { message: pending }),
+            enums::Update::NewMessage(types::UpdateNewMessage { message: pending.clone() }),
         );
-
-        let id = self.next_sent_id;
-        self.next_sent_id += 1;
-        let sent = build(id, None);
-        self.messages.get_mut(&chat_id).unwrap().insert(id, sent.clone());
+        if refused {
+            let error = types::Error {
+                code: 400,
+                message: "CHAT_WRITE_FORBIDDEN".to_owned(),
+            };
+            self.update(
+                client_id,
+                enums::Update::MessageSendFailed(types::UpdateMessageSendFailed {
+                    message: pending,
+                    old_message_id,
+                    error,
+                }),
+            );
+            return;
+        }
+        self.messages.get_mut(&sent.chat_id).unwrap().insert(sent.id, sent.clone());
         let succeeded = enums::Update::MessageSendSucceeded(types::UpdateMessageSendSucceeded {
             message: sent,
-            old_message_id: pending_id,
+            old_message_id,
         });
-        if message_content.is_some() && self.scenario.upload_ms > 0 {
+        if !is_text && self.scenario.upload_ms > 0 {
             let delay = Duration::from_millis(self.scenario.upload_ms);
             self.update_later(client_id, succeeded, delay);
         } else {
             self.update(client_id, succeeded);
         }
+    }
 
-        let events = self.remote_events(|event| event.after_sent == text);
-        self.play_remote_events(client_id, events);
+    fn send_message(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let content = &request["input_message_content"];
+        match self.outgoing(request, content, 0) {
+            Ok((pending, sent)) => {
+                self.emit(client_id, enums::Message::Message(pending.clone()), extra);
+                self.deliver(client_id, pending, sent);
+                let text = content["text"]["text"]
+                    .as_str()
+                    .or(content["caption"]["text"].as_str())
+                    .unwrap_or_default();
+                let events = self.remote_events(|event| event.after_sent == text);
+                self.play_remote_events(client_id, events);
+            }
+            Err(e) => self.error(client_id, extra, 400, e),
+        }
+    }
+
+    fn send_album(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let album_id = self.next_pending_id;
+        let contents = request["input_message_contents"].as_array().cloned().unwrap_or_default();
+        let messages: Result<Vec<_>, _> = contents
+            .iter()
+            .map(|content| self.outgoing(request, content, album_id))
+            .collect();
+        match messages {
+            Ok(messages) => {
+                let album = types::Messages {
+                    total_count: messages.len() as i32,
+                    messages: messages.iter().map(|(pending, _)| Some(pending.clone())).collect(),
+                };
+                self.emit(client_id, enums::Messages::Messages(album), extra);
+                for (pending, sent) in messages {
+                    self.deliver(client_id, pending, sent);
+                }
+            }
+            Err(e) => self.error(client_id, extra, 400, e),
+        }
     }
 
     fn remote_events(&self, when: impl Fn(&scenario::RemoteEvent) -> bool) -> Vec<scenario::RemoteEvent> {

@@ -746,7 +746,11 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            MessageSendFailed(ref data) => {
+                crate::mcp::message_failed(self.client_().id(), data);
+            }
             MessageSendSucceeded(ref data) => {
+                crate::mcp::message_sent(self.client_().id(), data);
                 if let Some(chat) = self.chat_of_update(data.message.chat_id, &update) {
                     chat.handle_update(update)
                 }

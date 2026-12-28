@@ -69,6 +69,8 @@ pub(crate) use self::message_row::ReactionsChooser;
 pub(crate) use self::message_row::Row as MessageRow;
 pub(crate) use self::message_selection::MessageSelection;
 pub(crate) use self::pinned_bar::PinnedBar;
+pub(crate) use self::send_media_window::message_contents;
+pub(crate) use self::send_media_window::SendFile;
 pub(crate) use self::send_media_window::SendMediaWindow;
 use crate::model;
 
