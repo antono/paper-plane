@@ -1110,6 +1110,7 @@ impl Engine {
                         enums::MessageProperties::MessageProperties(scenario::message_properties(
                             &message,
                             &self.scenario.undeletable_for_all,
+                            &self.scenario.uneditable,
                         )),
                         extra,
                     ),

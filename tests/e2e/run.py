@@ -3467,7 +3467,7 @@ def test_hotkeys_follow_the_config_file(app):
     app.wait_for("the first chat", lambda: open_chat() == "1001")
 
     # The composer: Up in the empty composer edits the last own message,
-    # Escape ends it; Ctrl+Up and Ctrl+Down choose the message to reply to.
+    # Escape ends it.
     app.action("auto-composer-text", "''")
     app.wait_for("the focused composer", lambda: "GtkTextView" in app.state()["focus"][0])
     # Up edits a shown message: wait for the history of the chat opened again.
@@ -3476,13 +3476,6 @@ def test_hotkeys_follow_the_config_file(app):
     app.wait_for("the edit of the last own message", lambda: bar() == "Editing(2)")
     press("Escape")
     app.wait_for("the end of the edit", lambda: bar() == "Composing")
-    press("<Control>Up")
-    app.wait_for("a reply to the newest message", lambda: bar() == "Replying(3)")
-    press("<Control>Up")
-    app.wait_for("a reply to an older message", lambda: bar() == "Replying(2)")
-    press("<Control>Down")
-    press("<Control>Down")
-    app.wait_for("no reply past the newest message", lambda: bar() == "Composing")
     app.action("auto-composer-text", "'hello'")
     press("<Control>b")
     app.wait_for(
@@ -3505,6 +3498,7 @@ def test_hotkeys_follow_the_config_file(app):
     config.mkdir(parents=True, exist_ok=True)
     (config / "hotkeys.toml").write_text(
         'sidebar.next-chat = "<Alt>j"\n"app.ghost-mode" = "<Control><Alt>g"\n'
+        '"chat-history.reply-prev" = "<Alt>r"\n"chat-history.reply-next" = "<Alt>t"\n'
     )
 
     def next_with_the_new_key():
@@ -3517,6 +3511,15 @@ def test_hotkeys_follow_the_config_file(app):
     press("<Control>Tab")
     time.sleep(0.5)
     assert open_chat() == "1001", "the default key still works"
+
+    # Nor have the replies to older and newer messages.
+    press("<Alt>r")
+    app.wait_for("a reply to the newest message", lambda: bar() == "Replying(3)")
+    press("<Alt>r")
+    app.wait_for("a reply to an older message", lambda: bar() == "Replying(2)")
+    press("<Alt>t")
+    press("<Alt>t")
+    app.wait_for("no reply past the newest message", lambda: bar() == "Composing")
 
     # Ghost mode has no key until the file gives it one.
     assert app.state()["ghost-mode"] == ["false"]
@@ -3639,6 +3642,115 @@ def test_search_in_the_open_chat(app):
     app.assert_all_requests_supported()
 
 
+def test_keys_of_the_composer_move_in_the_history(app):
+    """With the focus in the composer, Page Up and Page Down scroll the
+    history; Up and Down go through the own messages that can be edited, as
+    long as nothing typed would be lost, and keep the draft; Ctrl+Up and
+    Ctrl+Down move the focus by one message."""
+    app.wait_until_logged_in()
+    app.open_chat(1004)
+
+    def press(keys):
+        app.action("auto-hotkey", f"'{keys}'")
+
+    def value(key):
+        return app.state().get(key, [None])[0]
+
+    def scroll():
+        return float(app.state()["scroll"][0])
+
+    def in_composer():
+        return "GtkTextView" in value("focus")
+
+    history_filled(app, 1004, 105)
+    app.action("auto-composer-text", "''")
+    app.wait_for("the focused composer", in_composer)
+
+    # Page Up and Page Down
+    bottom = scroll()
+    page = float(app.state()["scroll"][1])
+    press("Page_Up")
+    app.wait_for("the history a page up", lambda: not at_bottom(app.state()))
+    assert in_composer(), "Page Up took the focus from the composer"
+    assert page / 2 < bottom - scroll() <= page or scroll() > bottom, app.state()["scroll"]
+    press("Page_Down")
+    app.wait_for("the bottom again", lambda: at_bottom(app.state()))
+
+    # Up skips the message that cannot be edited.
+    press("Up")
+    app.wait_for("the edit of the last own message", lambda: value("action-bar") == "Editing(104)")
+    assert app.state()["composer-text"] == ["The last own message"]
+    press("Up")
+    app.wait_for("the edit of the one before", lambda: value("action-bar") == "Editing(101)")
+    assert app.state()["composer-text"] == ["The first own message"]
+    press("Up")
+    app.wait_for("the edit of an older one", lambda: value("action-bar") == "Editing(99)")
+    # Down goes back, and after the last one ends the edit.
+    press("Down")
+    app.wait_for("the newer one again", lambda: value("action-bar") == "Editing(101)")
+    press("Down")
+    app.wait_for("the last own message again", lambda: value("action-bar") == "Editing(104)")
+    press("Down")
+    app.wait_for("the end of the edit", lambda: value("action-bar") == "Composing")
+
+    # A changed text is not thrown away.
+    press("Up")
+    app.wait_for("another edit", lambda: value("action-bar") == "Editing(104)")
+    app.action("auto-composer-text", "' changed'")
+    app.wait_for(
+        "the changed text",
+        lambda: app.state()["composer-text"] == ["The last own message changed"],
+    )
+    press("Up")
+    time.sleep(0.5)
+    assert value("action-bar") == "Editing(104)"
+    assert app.state()["composer-text"] == ["The last own message changed"]
+    press("Escape")
+    app.wait_for("the end of the changed edit", lambda: value("action-bar") == "Composing")
+
+    # Ctrl+Up and Ctrl+Down: from the composer to the newest message, by one
+    # message, and back.
+    for expected in ("105", "104", "103"):
+        press("<Control>Up")
+        app.wait_for(f"the focus on {expected}", lambda: value("focused-message") == expected)
+    app.screenshot("focused-message")
+    for expected in ("104", "105"):
+        press("<Control>Down")
+        app.wait_for(f"the focus on {expected}", lambda: value("focused-message") == expected)
+    press("<Control>Down")
+    app.wait_for("the composer after the newest message", in_composer)
+
+    # Far up, beyond the view: the history follows the focus.
+    for expected in range(105, 75, -1):
+        press("<Control>Up")
+        app.wait_for(
+            f"the focus on {expected}", lambda: value("focused-message") == str(expected)
+        )
+    assert not at_bottom(app.state()), "the history did not follow the focus"
+    press("Escape")
+    app.wait_for("the composer again", in_composer)
+
+    # An edit started over a draft, and moved to another message, keeps it.
+    app.action("auto-composer-text", "'a draft'")
+    app.wait_for("the draft", lambda: app.state()["composer-text"] == ["a draft"])
+    press("<Shift>Tab")
+    app.wait_for("the newest message", lambda: value("focused-message") == "105")
+    press("<Control>Up")
+    app.wait_for("the last own message", lambda: value("focused-message") == "104")
+    press("e")
+    app.wait_for("its edit", lambda: value("action-bar") == "Editing(104)" and in_composer())
+    press("Up")
+    app.wait_for("the edit before", lambda: value("action-bar") == "Editing(101)")
+    press("Escape")
+    app.wait_for("the end of the edit", lambda: value("action-bar") == "Composing")
+    # The fake does not tell the saved draft back, so look at what was saved.
+    saved = app.requests("setChatDraftMessage")[-1]["request"]["draft_message"]
+    assert saved and saved["content"]["text"]["text"] == "a draft", saved
+
+    app.assert_all_requests_supported()
+    app.quit()
+
+
 TESTS = [
     ("search-in-the-open-chat", "chat-search.json", test_search_in_the_open_chat),
     ("pinned-messages", "pinned.json", test_pinned_messages),
@@ -3708,6 +3820,8 @@ TESTS = [
     ("mcp-tools", "mcp-tools.json", test_mcp_tools),
     ("voice-notes-are-transcribed", "voice-transcripts.json", test_voice_notes_are_transcribed),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
+    ("composer-keys-move-in-the-history", "composer-keys.json",
+     test_keys_of_the_composer_move_in_the_history),
 ]
 
 

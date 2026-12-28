@@ -1198,6 +1198,10 @@ impl Application {
                     adj.upper()
                 ));
             }
+            out.push_str(&format!(
+                "focused-message\t{}\n",
+                history.focused_message_id().unwrap_or_default()
+            ));
             // The corner buttons: whether scroll-down is shown, its unread
             // count, and the unread mentions of the mention button.
             let (scroll_down, unread, mentions) = history.corner_buttons();

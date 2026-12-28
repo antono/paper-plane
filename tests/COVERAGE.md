@@ -183,6 +183,14 @@ order of the controllers and the text views, Shift+Tab) were checked with
 xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
 which the fake does not have.
 
+The keys of the composer that move in the history
+(feature/composer-keyboard-navigation): Page Up and Page Down scroll it, Up
+and Down edit the previous and the next own message, without losing a changed
+text or the draft, Ctrl+Up and Ctrl+Down move the focus by one message:
+`e2e:composer-keys-move-in-the-history`,
+`unit:ui::session::content::chat_history::tests::edits_go_through_the_own_messages_in_order`,
+and the `composer-keys` mutations in tests/mutations.py.
+
 A click or a tap on the avatar of a sender in a group opens their profile
 (feature/avatar-opens-profile), a user's in their private chat, created first
 if needed: `e2e:avatar-opens-the-profile-of-the-sender`, and the
