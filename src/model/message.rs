@@ -311,6 +311,11 @@ impl Message {
             MessageContent(data) => {
                 let new_content = model::BoxedMessageContent(data.new_content);
                 self.set_content(new_content);
+                // The full version that was shown is not the one of the
+                // edited message.
+                if self.imp().full_rich_message_fetched.replace(false) {
+                    self.fetch_full_rich_message();
+                }
             }
             MessageEdited(data) => {
                 self.set_is_edited(data.edit_date > 0);
@@ -432,7 +437,8 @@ impl Message {
     /// Replaces a partial rich message by the full one. TDLib sends long
     /// rich messages cut (`is_full` false); the rest is requested once.
     pub(crate) fn fetch_full_rich_message(&self) {
-        let tdlib::enums::MessageContent::MessageRichMessage(data) = self.content().0 else {
+        let partial = self.content();
+        let tdlib::enums::MessageContent::MessageRichMessage(data) = &partial.0 else {
             return;
         };
         let imp = self.imp();
@@ -453,10 +459,7 @@ impl Message {
                 {
                     Ok(tdlib::enums::RichMessage::RichMessage(message)) => {
                         // The message may have been edited meanwhile.
-                        if matches!(
-                            obj.content().0,
-                            tdlib::enums::MessageContent::MessageRichMessage(_)
-                        ) {
+                        if obj.content() == partial {
                             obj.set_content(model::BoxedMessageContent(
                                 tdlib::enums::MessageContent::MessageRichMessage(
                                     tdlib::types::MessageRichMessage { message },

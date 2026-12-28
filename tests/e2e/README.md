@@ -72,6 +72,10 @@ directory.
   tone modifier; as TDLib, the fake sends the animation of the emoji without
   the modifier and `animatedEmoji.fitzpatrick_type`, and the app draws it with
   that skin tone (`animation` lines of `auto-state`).
+- **links-and-tables**: mentions are links, the menu opened on a link
+  (`auto-link-menu`) has the item that copies it, and the tables of rich
+  messages are drawn as tables, on a phone (360×720) too. The messages of the
+  scenario give their `content` as TDLib objects.
 - **gifs-play-and-pause-on-click**: a GIF (the fake sends a two-second WebM,
   `fake-tdjson/data/animation.webm`) is downloaded but not played until a
   click; clicks on its tile (`auto-click-animations`, through the click

@@ -16,6 +16,7 @@ mod media_photo_tile;
 mod media_picture;
 mod media_thumbnail;
 mod media_video_tile;
+mod message_link;
 mod photo;
 mod poll;
 mod quick_reactions;
@@ -23,6 +24,7 @@ mod reaction_icon;
 mod reactions;
 mod reactions_chooser;
 mod reply;
+mod rich_table;
 mod sticker;
 mod text;
 mod venue;
@@ -60,6 +62,7 @@ pub(crate) use self::media_photo_tile::MediaPhotoTile;
 pub(crate) use self::media_picture::MediaPicture;
 pub(crate) use self::media_thumbnail::MediaThumbnail;
 pub(crate) use self::media_video_tile::MediaVideoTile;
+use self::message_link::LinkKind;
 pub(crate) use self::photo::MessagePhoto;
 pub(crate) use self::poll::MessagePoll;
 pub(crate) use self::quick_reactions::QuickReactions;
@@ -67,6 +70,7 @@ pub(crate) use self::reaction_icon::custom_emoji;
 pub(crate) use self::reactions::MessageReactions;
 pub(crate) use self::reactions_chooser::ReactionsChooser;
 pub(crate) use self::reply::MessageReply;
+use self::rich_table::RichTable;
 pub(crate) use self::sticker::MessageSticker;
 pub(crate) use self::text::MessageText;
 pub(crate) use self::venue::MessageVenue;
@@ -112,6 +116,8 @@ mod imp {
         /// The message whose file "Save" stores: the one of the tile the
         /// menu was opened on in a media album, else the message of the row.
         pub(super) save_target: RefCell<Option<model::Message>>,
+        /// The kind and the text of the link the menu was opened on.
+        pub(super) menu_link: RefCell<Option<(LinkKind, String)>>,
         /// Whether the current press may toggle the selection on release.
         pub(super) selection_armed: Cell<bool>,
         /// How often the selection click claimed its sequence.
@@ -147,6 +153,9 @@ mod imp {
             klass.install_action("message-row.copy-text", None, move |widget, _, _| {
                 widget.copy_text()
             });
+            for kind in LinkKind::ALL {
+                klass.install_action(kind.action(), None, move |widget, _, _| widget.copy_link());
+            }
             klass.install_action("message-row.select", None, move |widget, _, _| {
                 widget.select()
             });
@@ -288,11 +297,13 @@ impl Row {
 
         // Taps, double taps and drags on the selectable text belong to its
         // text view (words, handles). A tap elsewhere in the row still toggles.
-        if let Some(text_view) = self.active_text_view() {
-            let picked = self.pick(x, y, gtk::PickFlags::DEFAULT);
-            if picked.is_some_and(|picked| picked == text_view || picked.is_ancestor(&text_view)) {
-                return;
-            }
+        let picked = self.pick(x, y, gtk::PickFlags::DEFAULT);
+        if picked.is_some_and(|picked| {
+            self.active_text_views()
+                .iter()
+                .any(|view| picked == *view || picked.is_ancestor(view))
+        }) {
+            return;
         }
 
         let ctrl = imp
@@ -458,26 +469,32 @@ impl Row {
         check.insert_after(self, gtk::Widget::NONE);
     }
 
-    /// The text view of the message while its text is selectable.
-    pub(crate) fn active_text_view(&self) -> Option<gtk::TextView> {
-        self.imp()
-            .content
-            .borrow()
-            .as_ref()
-            .and_then(find_message_label)
-            .and_then(|label| label.text_view())
+    /// The text views of the message while its text is selectable: one, or
+    /// one for each text and cell of a message with tables.
+    pub(crate) fn active_text_views(&self) -> Vec<gtk::TextView> {
+        self.message_labels()
+            .iter()
+            .filter_map(ui::MessageLabel::text_view)
+            .collect()
     }
 
-    fn message_label(&self) -> Option<ui::MessageLabel> {
+    /// The first of the text views, see `active_text_views`.
+    #[cfg(test)]
+    pub(crate) fn active_text_view(&self) -> Option<gtk::TextView> {
+        self.active_text_views().into_iter().next()
+    }
+
+    fn message_labels(&self) -> Vec<ui::MessageLabel> {
         self.imp()
             .content
             .borrow()
             .as_ref()
-            .and_then(find_message_label)
+            .map(find_message_labels)
+            .unwrap_or_default()
     }
 
     fn apply_text_selectable(&self) {
-        if let Some(label) = self.message_label() {
+        for label in self.message_labels() {
             label.set_text_selectable(self.imp().text_selectable.get());
         }
     }
@@ -501,7 +518,7 @@ impl Row {
         self.apply_text_selectable();
         // A link in a label claims the touch before the row sees it, so while
         // selecting, the label is out of the way and a tap reaches the row.
-        if let Some(label) = self.message_label() {
+        for label in self.message_labels() {
             label.set_selecting(active);
         }
         // The menu of an already selected message has no Select item, which
@@ -898,6 +915,7 @@ impl Row {
     pub(crate) fn prepare_keyboard_action(&self) {
         self.prepare_message_menu();
         self.set_save_target(self.message().downcast().ok());
+        self.set_menu_link(None);
     }
 
     /// Opens the context menu of this message, as from the keyboard.
@@ -927,6 +945,34 @@ impl Row {
         self.action_set_enabled("message-row.save", savable);
     }
 
+    /// Sets the URI of the link the menu about to be shown is opened on: the
+    /// menu gets the item that copies it.
+    pub(super) fn set_menu_link(&self, uri: Option<&str>) {
+        let link = uri.and_then(message_link::copied_link);
+        for kind in LinkKind::ALL {
+            self.action_set_enabled(
+                kind.action(),
+                link.as_ref()
+                    .is_some_and(|(link_kind, _)| *link_kind == kind),
+            );
+        }
+        self.imp().menu_link.replace(link);
+    }
+
+    fn copy_link(&self) {
+        let Some((kind, text)) = self.imp().menu_link.borrow().clone() else {
+            return;
+        };
+        self.clipboard().set_text(&text);
+        utils::show_toast(
+            self,
+            match kind {
+                LinkKind::Url => gettext("Link copied to clipboard"),
+                _ => gettext("Copied to clipboard"),
+            },
+        );
+    }
+
     fn save_file(&self) {
         let Some(message) = self.imp().save_target.borrow().clone() else {
             return;
@@ -938,18 +984,24 @@ impl Row {
     }
 
     fn copy_text(&self) {
-        let label = self
-            .imp()
-            .content
-            .borrow()
-            .as_ref()
-            .and_then(find_message_label);
+        let labels = self.message_labels();
+        let selected = labels.iter().find_map(ui::MessageLabel::selected_text);
 
-        let Some(label) = label else {
-            return;
-        };
-
-        let text = label.selected_text().unwrap_or_else(|| label.plain_text());
+        let text = selected.unwrap_or_else(|| {
+            if let [label] = labels.as_slice() {
+                return label.plain_text();
+            }
+            // The texts and tables of a rich message are in several labels.
+            match self.message().downcast_ref::<model::Message>() {
+                Some(message) => match message.content().0 {
+                    tdlib::enums::MessageContent::MessageRichMessage(content) => {
+                        crate::rich_message::plain_text(&content.message)
+                    }
+                    _ => labels.first().map(|l| l.plain_text()).unwrap_or_default(),
+                },
+                None => labels.first().map(|l| l.plain_text()).unwrap_or_default(),
+            }
+        });
 
         if text.is_empty() {
             return;
@@ -1154,7 +1206,7 @@ impl Row {
             None => {
                 if let Some(old_content) = &*content_ref {
                     // Do not leave a text view behind in a discarded label
-                    if let Some(label) = find_message_label(old_content) {
+                    for label in find_message_labels(old_content) {
                         label.set_text_selectable(false);
                     }
                     old_content.unparent();
@@ -1174,7 +1226,7 @@ impl Row {
                 *content_ref = Some(content.upcast());
                 drop(content_ref);
                 // The new content has a new label
-                if let Some(label) = self.message_label() {
+                for label in self.message_labels() {
                     label.set_selecting(self.selection_active());
                 }
                 if text_selectable {
@@ -1197,20 +1249,15 @@ fn selection_click_wanted(active: bool, ctrl: bool) -> bool {
     active || ctrl
 }
 
-fn find_message_label(widget: &gtk::Widget) -> Option<ui::MessageLabel> {
+/// The labels with the text of a message, in their order.
+fn find_message_labels(widget: &gtk::Widget) -> Vec<ui::MessageLabel> {
     if let Some(label) = widget.downcast_ref::<ui::MessageLabel>() {
-        return Some(label.clone());
+        return vec![label.clone()];
     }
 
-    let mut child = widget.first_child();
-    while let Some(child_) = child {
-        if let Some(label) = find_message_label(&child_) {
-            return Some(label);
-        }
-        child = child_.next_sibling();
-    }
-
-    None
+    std::iter::successors(widget.first_child(), |child| child.next_sibling())
+        .flat_map(|child| find_message_labels(&child))
+        .collect()
 }
 
 pub(super) fn can_send_messages_in_chat(chat: &model::Chat) -> bool {
@@ -1268,6 +1315,8 @@ pub(crate) fn gtk_checks() {
     voice::gtk_check();
     media_video_tile::gtk_check();
     label::gtk_check();
+    rich_table::gtk_check();
+    links_and_tables_gtk_check();
     reactions_chooser::gtk_check();
     reaction_icon::gtk_check();
     quick_reactions::gtk_check();
@@ -1283,15 +1332,108 @@ pub(crate) fn gtk_checks() {
     content.append(&gtk::Picture::new());
     let inner = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.append(&inner);
-    assert!(find_message_label(content.upcast_ref()).is_none());
+    assert!(find_message_labels(content.upcast_ref()).is_empty());
 
     let label: ui::MessageLabel = glib::Object::new();
     inner.append(&label);
-    assert_eq!(
-        find_message_label(content.upcast_ref()),
-        Some(label.clone())
-    );
-    assert_eq!(find_message_label(label.upcast_ref()), Some(label));
+    assert_eq!(find_message_labels(content.upcast_ref()), [label.clone()]);
+    assert_eq!(find_message_labels(label.upcast_ref()), [label]);
+}
+
+/// The items that copy a link, and a rich message with a table.
+#[cfg(test)]
+fn links_and_tables_gtk_check() {
+    use crate::model::test_support::*;
+
+    isolated(|| {
+        eprintln!("message menu: copy the link it was opened on");
+
+        let session = session();
+        let chat = add_chat(&session, ME);
+        let message_ = model::Message::new(&chat, message(ME, 1, DAY, 0, text("@user137")));
+        // The toasts about the copied text need an overlay.
+        let overlay = adw::ToastOverlay::new();
+        let row = Row::new(message_.upcast_ref());
+        overlay.set_child(Some(&row));
+        let copied = |row: &Row| {
+            glib::MainContext::default()
+                .block_on(row.clipboard().read_text_future())
+                .unwrap()
+                .unwrap()
+                .to_string()
+        };
+        for (uri, action, expected) in [
+            (
+                utils::username_link("user137"),
+                "message-row.copy-username",
+                "@user137",
+            ),
+            (
+                "https://example.com/?a=1&b=137".to_owned(),
+                "message-row.copy-link",
+                "https://example.com/?a=1&b=137",
+            ),
+        ] {
+            row.set_menu_link(Some(&uri));
+            row.activate_action(action, None).unwrap();
+            assert_eq!(copied(&row), expected);
+        }
+        // Without a link there is nothing to copy but the text.
+        row.set_menu_link(None);
+        row.activate_action("message-row.copy-text", None).unwrap();
+        let _ = row.activate_action("message-row.copy-link", None);
+        assert_eq!(copied(&row), "@user137");
+
+        eprintln!("message rows: tables of rich messages");
+
+        let plain = |text: &str| {
+            tdlib::enums::RichText::Plain(tdlib::types::RichTextPlain {
+                text: text.to_owned(),
+            })
+        };
+        let cell = |text: &str| tdlib::types::PageBlockTableCell {
+            text: Some(plain(text)),
+            is_header: false,
+            colspan: 1,
+            rowspan: 1,
+            align: tdlib::enums::PageBlockHorizontalAlignment::Left,
+            valign: tdlib::enums::PageBlockVerticalAlignment::Top,
+        };
+        let content =
+            tdlib::enums::MessageContent::MessageRichMessage(tdlib::types::MessageRichMessage {
+                message: tdlib::types::RichMessage {
+                    blocks: vec![
+                        tdlib::enums::PageBlock::Paragraph(tdlib::types::PageBlockParagraph {
+                            text: plain("before"),
+                        }),
+                        tdlib::enums::PageBlock::Table(tdlib::types::PageBlockTable {
+                            caption: None,
+                            cells: vec![vec![cell("n"), cell("137")]],
+                            is_bordered: true,
+                            is_striped: false,
+                            is_compact: false,
+                        }),
+                    ],
+                    is_rtl: false,
+                    is_full: true,
+                },
+            });
+        let rich = model::Message::new(&chat, message(ME, 2, DAY, 0, content));
+        let row = Row::new(rich.upcast_ref());
+        overlay.set_child(Some(&row));
+        let texts: Vec<_> = row
+            .message_labels()
+            .iter()
+            .map(|l| l.plain_text())
+            .collect();
+        assert_eq!(texts, ["before", "n", "137", ""]);
+        row.activate_action("message-row.copy-text", None).unwrap();
+        assert_eq!(copied(&row), "before\nn │ 137");
+
+        // The row is reused for a plain message: the table is gone.
+        row.set_message(message_.clone().upcast());
+        assert_eq!(row.message_labels().len(), 1);
+    });
 }
 
 /// Which widget a message row shows, the Replies chat avatars and Copy Text.
@@ -1418,7 +1560,7 @@ fn rows_gtk_check() {
         assert_eq!(copied.as_deref(), Some("me"));
         // A content type switch of the selected message keeps exactly one
         // text view, on the label of the new content.
-        let old_label = find_message_label(&content(&row)).expect("a label");
+        let old_label = find_message_labels(&content(&row)).remove(0);
         new_message(&session, message(ME, 3, DAY, 0, photo("a caption")));
         let photo_message = chat.message(3).unwrap();
         row.set_message(photo_message.upcast());
@@ -1426,7 +1568,7 @@ fn rows_gtk_check() {
             old_label.text_view().is_none(),
             "the old label lost its text view"
         );
-        let views = |row: &Row| usize::from(row.active_text_view().is_some());
+        let views = |row: &Row| row.active_text_views().len();
         assert_eq!(views(&row), 1, "the caption of the photo has the view");
         row.set_message(text_message.clone().upcast());
         assert_eq!(views(&row), 1, "back to text: one text view");
@@ -1540,7 +1682,7 @@ fn selection_row_gtk_check() {
         assert_eq!(claims(), before + 1, "but claimed on press");
 
         // Links must not take the tap of a message that is being selected.
-        let label = row.message_label().unwrap();
+        let label = row.message_labels().remove(0);
         assert_eq!(label.links_work(), (false, false));
         row.set_selection_state(false, false, false);
         assert_eq!(label.links_work(), (true, true));

@@ -1,0 +1,605 @@
+{
+ "auth": "ready",
+ "me": {
+  "id": 137,
+  "name": "Test User"
+ },
+ "chats": [
+  {
+   "with": {
+    "id": 1001,
+    "name": "Alice Example"
+   },
+   "messages": [
+    {
+     "id": 1,
+     "text": "mentions",
+     "ago": 3600,
+     "content": {
+      "@type": "messageText",
+      "text": {
+       "@type": "formattedText",
+       "text": "Ask @user137 or see https://example.com/?a=137 and Ann",
+       "entities": [
+        {
+         "@type": "textEntity",
+         "offset": 0,
+         "length": 54,
+         "type": {
+          "@type": "textEntityTypeBlockQuote"
+         }
+        },
+        {
+         "@type": "textEntity",
+         "offset": 4,
+         "length": 8,
+         "type": {
+          "@type": "textEntityTypeMention"
+         }
+        },
+        {
+         "@type": "textEntity",
+         "offset": 20,
+         "length": 26,
+         "type": {
+          "@type": "textEntityTypeUrl"
+         }
+        },
+        {
+         "@type": "textEntity",
+         "offset": 51,
+         "length": 3,
+         "type": {
+          "@type": "textEntityTypeMentionName",
+          "user_id": 1001
+         }
+        }
+       ]
+      },
+      "link_preview": null,
+      "link_preview_options": null
+     }
+    },
+    {
+     "id": 2,
+     "text": "link",
+     "ago": 3000,
+     "content": {
+      "@type": "messageText",
+      "text": {
+       "@type": "formattedText",
+       "text": "https://example.com/?a=137",
+       "entities": [
+        {
+         "@type": "textEntity",
+         "offset": 0,
+         "length": 26,
+         "type": {
+          "@type": "textEntityTypeUrl"
+         }
+        }
+       ]
+      },
+      "link_preview": null,
+      "link_preview_options": null
+     }
+    },
+    {
+     "id": 3,
+     "text": "table",
+     "ago": 2400,
+     "content": {
+      "@type": "messageRichMessage",
+      "message": {
+       "@type": "richMessage",
+       "blocks": [
+        {
+         "@type": "pageBlockParagraph",
+         "text": {
+          "@type": "richTexts",
+          "texts": [
+           {
+            "@type": "richTextPlain",
+            "text": "The report for "
+           },
+           {
+            "@type": "richTextMention",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "@user137"
+            },
+            "username": "user137"
+           },
+           {
+            "@type": "richTextPlain",
+            "text": ":"
+           }
+          ]
+         }
+        },
+        {
+         "@type": "pageBlockTable",
+         "caption": null,
+         "cells": [
+          [
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Service"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "State"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Requests"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentRight"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           }
+          ],
+          [
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "gateway"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "ok"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "137"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentRight"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           }
+          ],
+          [
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "worker"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "restarted by the watchdog after it ran out of memory, see the log for the details"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "13700"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentRight"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           }
+          ]
+         ],
+         "is_bordered": true,
+         "is_striped": true,
+         "is_compact": false
+        },
+        {
+         "@type": "pageBlockParagraph",
+         "text": {
+          "@type": "richTexts",
+          "texts": [
+           {
+            "@type": "richTextPlain",
+            "text": "More in "
+           },
+           {
+            "@type": "richTextUrl",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "the log"
+            },
+            "url": "https://example.com/log/137",
+            "is_cached": false
+           }
+          ]
+         }
+        }
+       ],
+       "is_rtl": false,
+       "is_full": true
+      }
+     }
+    },
+    {
+     "id": 4,
+     "text": "wide table",
+     "ago": 1800,
+     "content": {
+      "@type": "messageRichMessage",
+      "message": {
+       "@type": "richMessage",
+       "blocks": [
+        {
+         "@type": "pageBlockParagraph",
+         "text": {
+          "@type": "richTextPlain",
+          "text": "A wide table:"
+         }
+        },
+        {
+         "@type": "pageBlockTable",
+         "caption": null,
+         "cells": [
+          [
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 1"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 2"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 3"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 4"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 5"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 6"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 7"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "Column 8"
+            },
+            "is_header": true,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           }
+          ],
+          [
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 137"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 274"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 411"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 548"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 685"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 822"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 959"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           },
+           {
+            "@type": "pageBlockTableCell",
+            "text": {
+             "@type": "richTextPlain",
+             "text": "a value 1096"
+            },
+            "is_header": false,
+            "colspan": 1,
+            "rowspan": 1,
+            "align": {
+             "@type": "pageBlockHorizontalAlignmentLeft"
+            },
+            "valign": {
+             "@type": "pageBlockVerticalAlignmentTop"
+            }
+           }
+          ]
+         ],
+         "is_bordered": true,
+         "is_striped": false,
+         "is_compact": false
+        }
+       ],
+       "is_rtl": false,
+       "is_full": true
+      }
+     }
+    },
+    {
+     "id": 5,
+     "text": "done",
+     "ago": 600
+    }
+   ]
+  }
+ ]
+}

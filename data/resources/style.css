@@ -285,6 +285,37 @@ messagebubble > box {
   padding: 6px 9px;
 }
 
+/* A table of a rich message */
+richtable {
+  border: 1px solid alpha(currentColor, 0.15);
+  border-radius: 8px;
+}
+
+richtable .cell {
+  padding: 5px 9px;
+  border-bottom: 1px solid alpha(currentColor, 0.15);
+}
+
+richtable.compact .cell {
+  padding: 2px 6px;
+}
+
+richtable .cell.last-row {
+  border-bottom: none;
+}
+
+richtable.bordered .cell:not(.first-column) {
+  border-left: 1px solid alpha(currentColor, 0.15);
+}
+
+richtable.striped .cell.odd {
+  background-color: alpha(currentColor, 0.04);
+}
+
+richtable .cell.header {
+  background-color: alpha(currentColor, 0.08);
+}
+
 messagereactions {
   margin-top: 3px;
 }

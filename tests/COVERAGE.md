@@ -347,6 +347,24 @@ the scrolling drag cancelling the tap, the sticker of a custom emoji from a real
 TDLib (the fake has none, so the picture stays empty) and the narrow layout of
 the menu on a phone.
 
+Links in messages (mentions are links, nested formatting, the menu items that
+copy a link, a username, an email address or a phone number):
+`unit:utils::tests::mentions_are_links`, `unit:utils::tests::entities_are_nested`,
+`unit:rich_message::tests::mentions_are_links`,
+`unit:ui::session::content::telegram_link::tests::mentions_of_users`,
+`unit:ui::session::content::message_row::message_link::tests::links_are_copied_by_their_kind`,
+`gtk:message menu: copy the link it was opened on`,
+`gtk:message text view: same height as the label` (the link under the pointer)
+and `e2e:links-and-tables`, with the `links:` mutations. Not covered: a real
+right click, and opening the chat of a mention (the fake TDLib has no
+`getInternalLinkType`).
+
+Tables of rich messages (widgets that wrap their cells, then scroll):
+`unit:rich_message::tests::tables_are_parts_of_their_own`,
+`unit:ui::session::content::message_row::rich_table::tests::spanning_cells_push_the_others_aside`,
+`gtk:rich table: cells wrap, then the table scrolls`,
+`gtk:message rows: tables of rich messages` and `e2e:links-and-tables`.
+
 Rich messages (`messageRichMessage`: the blocks rendered as Pango markup in the
 text bubble, plain text in the chat list, replies and notifications):
 `unit:rich_message::tests::paragraphs_are_formatted_and_escaped`,

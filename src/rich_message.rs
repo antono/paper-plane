@@ -11,6 +11,7 @@ use tdlib::enums::PageBlock;
 use tdlib::enums::RichText;
 use tdlib::types;
 
+use crate::utils;
 use crate::utils::escape;
 
 /// Indentation of nested list items.
@@ -18,13 +19,63 @@ const INDENT: &str = "    ";
 /// Prefix of each line of a block quote.
 const QUOTE_PREFIX: &str = "┃ ";
 
-/// Renders a rich message into Pango markup.
-pub(crate) fn markup(message: &types::RichMessage) -> String {
-    let mut output = Renderer { markup: true }.blocks(&message.blocks, "\n\n");
-    if !message.is_full {
-        output.push('…');
+/// A part of a rich message that is shown by a widget of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Part {
+    /// Pango markup.
+    Text(String),
+    Table(Table),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Table {
+    /// Pango markup, empty if there is no caption.
+    pub(crate) caption: String,
+    pub(crate) rows: Vec<Vec<TableCell>>,
+    pub(crate) is_bordered: bool,
+    pub(crate) is_striped: bool,
+    pub(crate) is_compact: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TableCell {
+    /// Pango markup; an invisible cell has none.
+    pub(crate) markup: Option<String>,
+    pub(crate) is_header: bool,
+    pub(crate) colspan: i32,
+    pub(crate) rowspan: i32,
+    pub(crate) align: gtk::Align,
+    pub(crate) valign: gtk::Align,
+}
+
+/// Renders a rich message into its texts and tables. The tables inside of
+/// other blocks (quotes, lists, details) stay in the text.
+pub(crate) fn parts(message: &types::RichMessage) -> Vec<Part> {
+    let renderer = Renderer { markup: true };
+    let mut parts = vec![];
+
+    for blocks in message
+        .blocks
+        .chunk_by(|a, b| !matches!(a, PageBlock::Table(_)) && !matches!(b, PageBlock::Table(_)))
+    {
+        if let [PageBlock::Table(table)] = blocks {
+            parts.push(Part::Table(renderer.table_part(table)));
+        } else {
+            let text = renderer.blocks(blocks, "\n\n");
+            if !text.is_empty() {
+                parts.push(Part::Text(text));
+            }
+        }
     }
-    output
+
+    if !message.is_full {
+        if let Some(Part::Text(text)) = parts.last_mut() {
+            text.push('…');
+        } else {
+            parts.push(Part::Text("…".to_owned()));
+        }
+    }
+    parts
 }
 
 /// Renders a rich message into plain text, with its blocks on separate
@@ -84,7 +135,7 @@ impl Renderer {
             ),
             RichText::DateTime(data) => self.rich_text(&data.text),
             RichText::Mention(data) => self.link(
-                &format!("https://t.me/{}", data.username),
+                &utils::username_link(data.username.trim_start_matches('@')),
                 self.rich_text(&data.text),
             ),
             RichText::Hashtag(data) => self.rich_text(&data.text),
@@ -93,7 +144,9 @@ impl Renderer {
             RichText::TonAddress(data) => self.rich_text(&data.text),
             RichText::BotCommand(data) => self.rich_text(&data.text),
             RichText::Fixed(data) => self.tag("<tt>", "</tt>", self.rich_text(&data.text)),
-            RichText::MentionName(data) => self.rich_text(&data.text),
+            RichText::MentionName(data) => {
+                self.link(&utils::user_link(data.user_id), self.rich_text(&data.text))
+            }
             RichText::Url(data) => self.link(&data.url, self.rich_text(&data.text)),
             RichText::EmailAddress(data) => self.link(
                 &format!("mailto:{}", data.email_address),
@@ -384,6 +437,52 @@ impl Renderer {
             .join("\n")
     }
 
+    /// The cells of a table, for a widget.
+    fn table_part(&self, table: &types::PageBlockTable) -> Table {
+        use tdlib::enums::PageBlockHorizontalAlignment;
+        use tdlib::enums::PageBlockVerticalAlignment;
+
+        let cell = |cell: &types::PageBlockTableCell| TableCell {
+            markup: cell.text.as_ref().map(|text| {
+                let text = self.rich_text(text);
+                if cell.is_header {
+                    self.tag("<b>", "</b>", text)
+                } else {
+                    text
+                }
+            }),
+            is_header: cell.is_header,
+            colspan: cell.colspan.max(1),
+            rowspan: cell.rowspan.max(1),
+            align: match cell.align {
+                PageBlockHorizontalAlignment::Left => gtk::Align::Start,
+                PageBlockHorizontalAlignment::Center => gtk::Align::Center,
+                PageBlockHorizontalAlignment::Right => gtk::Align::End,
+            },
+            valign: match cell.valign {
+                PageBlockVerticalAlignment::Top => gtk::Align::Start,
+                PageBlockVerticalAlignment::Middle => gtk::Align::Center,
+                PageBlockVerticalAlignment::Bottom => gtk::Align::End,
+            },
+        };
+
+        Table {
+            caption: table
+                .caption
+                .as_ref()
+                .map(|caption| self.tag("<b>", "</b>", self.rich_text(caption)))
+                .unwrap_or_default(),
+            rows: table
+                .cells
+                .iter()
+                .map(|row| row.iter().map(cell).collect())
+                .collect(),
+            is_bordered: table.is_bordered,
+            is_striped: table.is_striped,
+            is_compact: table.is_compact,
+        }
+    }
+
     /// Renders a table in a monospace font, with its columns aligned.
     fn table(&self, table: &types::PageBlockTable) -> String {
         let plain = Renderer { markup: false };
@@ -456,6 +555,14 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The markup of a message without tables.
+    fn markup(message: &types::RichMessage) -> String {
+        match parts(message).as_slice() {
+            [Part::Text(text)] => text.clone(),
+            parts => panic!("not a single text: {parts:?}"),
+        }
+    }
 
     fn plain(text: &str) -> RichText {
         RichText::Plain(types::RichTextPlain {
@@ -552,33 +659,84 @@ mod tests {
         assert_eq!(plain_text(&message(vec![quote], true)), "┃ a\n┃ b\n┃ — c");
     }
 
-    #[test]
-    fn table_columns_are_aligned() {
+    fn table() -> PageBlock {
         let cell = |text: &str, is_header| types::PageBlockTableCell {
             text: Some(plain(text)),
             is_header,
             colspan: 1,
             rowspan: 1,
-            align: tdlib::enums::PageBlockHorizontalAlignment::Left,
+            align: tdlib::enums::PageBlockHorizontalAlignment::Right,
             valign: tdlib::enums::PageBlockVerticalAlignment::Top,
         };
-        let table = PageBlock::Table(types::PageBlockTable {
+        PageBlock::Table(types::PageBlockTable {
             caption: None,
             cells: vec![
                 vec![cell("n", true), cell("value", true)],
-                vec![cell("137", false), cell("x", false)],
+                vec![cell("137", false), cell("<x>", false)],
             ],
             is_bordered: false,
             is_striped: false,
             is_compact: false,
+        })
+    }
+
+    #[test]
+    fn table_columns_are_aligned() {
+        assert_eq!(
+            plain_text(&message(vec![table()], true)),
+            "n   │ value\n137 │ <x>"
+        );
+
+        // A table in another block is a part of its text.
+        let quote = PageBlock::BlockQuote(types::PageBlockBlockQuote {
+            blocks: vec![table()],
+            credit: None,
         });
         assert_eq!(
-            plain_text(&message(vec![table.clone()], true)),
-            "n   │ value\n137 │ x"
+            markup(&message(vec![quote], true)),
+            "┃ <i><tt><b>n</b>   │ <b>value</b>\n┃ 137 │ &lt;x&gt;</tt></i>"
         );
+    }
+
+    #[test]
+    fn tables_are_parts_of_their_own() {
+        let parts = parts(&message(
+            vec![
+                paragraph(plain("a")),
+                paragraph(plain("b")),
+                table(),
+                table(),
+                paragraph(plain("c")),
+            ],
+            false,
+        ));
+        let [Part::Text(before), Part::Table(first), Part::Table(_), Part::Text(after)] =
+            parts.as_slice()
+        else {
+            panic!("{parts:?}");
+        };
+        assert_eq!(before, "a\n\nb");
+        assert_eq!(after, "c…");
+
+        let texts: Vec<Vec<_>> = first
+            .rows
+            .iter()
+            .map(|row| row.iter().map(|c| c.markup.as_deref().unwrap()).collect())
+            .collect();
+        assert_eq!(texts, [["<b>n</b>", "<b>value</b>"], ["137", "&lt;x&gt;"]]);
+        assert!(first.rows[0][0].is_header && !first.rows[1][0].is_header);
+        assert_eq!(first.rows[0][0].align, gtk::Align::End);
+    }
+
+    #[test]
+    fn mentions_are_links() {
+        let mention = RichText::Mention(Box::new(types::RichTextMention {
+            text: plain("@user137"),
+            username: "user137".to_owned(),
+        }));
         assert_eq!(
-            markup(&message(vec![table], true)),
-            "<tt><b>n</b>   │ <b>value</b>\n137 │ x</tt>"
+            markup(&message(vec![paragraph(mention)], true)),
+            "<a href=\"tg://resolve?domain=user137\">@user137</a>"
         );
     }
 
