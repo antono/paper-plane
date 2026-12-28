@@ -14,6 +14,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -508,6 +510,17 @@ fn is_write(name: &str) -> bool {
     tools().iter().any(|tool| tool.name == name && tool.write)
 }
 
+/// The future of a tool, on the heap and made in a stack frame of its own.
+/// Otherwise the futures of all tools take up the stack of every call, which
+/// in a debug build is more than the 2 MiB of a thread.
+#[inline(never)]
+fn boxed<'a, F>(tool: impl FnOnce() -> F) -> Pin<Box<dyn Future<Output = F::Output> + 'a>>
+where
+    F: Future + 'a,
+{
+    Box::pin(tool())
+}
+
 pub(super) async fn call(
     name: &str,
     args: &Value,
@@ -529,28 +542,28 @@ pub(super) async fn call(
         args.get("chat_id").unwrap_or(&Value::Null)
     );
     let value = match name {
-        "download_file" => return download_file(&ctx, args).await,
-        "list_folders" => list_folders(&ctx).await,
-        "read_unread" => read_unread(&ctx, args).await,
-        "search_all_messages" => search_all_messages(&ctx, args).await,
-        "transcribe_voice" => transcribe_voice(&ctx, args).await,
-        "send_files" => send_files(&ctx, args).await,
-        "forward_messages" => forward_messages(&ctx, args).await,
-        "vote_poll" => vote_poll(&ctx, args).await,
-        "set_reaction" => set_reaction(&ctx, args).await,
-        "mark_as_read" => mark_as_read(&ctx, args).await,
-        "save_draft" => save_draft(&ctx, args).await,
-        "list_chats" => list_chats(&ctx, args).await,
-        "find_chats" => find_chats(&ctx, args).await,
-        "get_chat" => get_chat(&ctx, args).await,
-        "list_topics" => list_topics(&ctx, args).await,
-        "read_messages" => read_messages(&ctx, args).await,
-        "search_messages" => search_messages(&ctx, args).await,
-        "get_message" => get_message(&ctx, args).await,
-        "send_message" => send_message(&ctx, args).await,
-        "edit_message" => edit_message(&ctx, args).await,
-        "delete_messages" => delete_messages(&ctx, args).await,
-        "press_button" => press_button(&ctx, args).await,
+        "download_file" => return boxed(|| download_file(&ctx, args)).await,
+        "list_folders" => boxed(|| list_folders(&ctx)).await,
+        "read_unread" => boxed(|| read_unread(&ctx, args)).await,
+        "search_all_messages" => boxed(|| search_all_messages(&ctx, args)).await,
+        "transcribe_voice" => boxed(|| transcribe_voice(&ctx, args)).await,
+        "send_files" => boxed(|| send_files(&ctx, args)).await,
+        "forward_messages" => boxed(|| forward_messages(&ctx, args)).await,
+        "vote_poll" => boxed(|| vote_poll(&ctx, args)).await,
+        "set_reaction" => boxed(|| set_reaction(&ctx, args)).await,
+        "mark_as_read" => boxed(|| mark_as_read(&ctx, args)).await,
+        "save_draft" => boxed(|| save_draft(&ctx, args)).await,
+        "list_chats" => boxed(|| list_chats(&ctx, args)).await,
+        "find_chats" => boxed(|| find_chats(&ctx, args)).await,
+        "get_chat" => boxed(|| get_chat(&ctx, args)).await,
+        "list_topics" => boxed(|| list_topics(&ctx, args)).await,
+        "read_messages" => boxed(|| read_messages(&ctx, args)).await,
+        "search_messages" => boxed(|| search_messages(&ctx, args)).await,
+        "get_message" => boxed(|| get_message(&ctx, args)).await,
+        "send_message" => boxed(|| send_message(&ctx, args)).await,
+        "edit_message" => boxed(|| edit_message(&ctx, args)).await,
+        "delete_messages" => boxed(|| delete_messages(&ctx, args)).await,
+        "press_button" => boxed(|| press_button(&ctx, args)).await,
         _ => Err(format!("Unknown tool: {name}")),
     };
     value.map(Output::from)
