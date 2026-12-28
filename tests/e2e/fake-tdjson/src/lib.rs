@@ -64,6 +64,9 @@ pub struct Engine {
     /// The id of the last group or channel the user created.
     next_created_chat_id: i64,
     next_pending_id: i64,
+    /// The chats opened since their history was last asked for, see
+    /// `Scenario::history_first_page`.
+    short_history: std::collections::HashSet<i64>,
     log: Option<std::fs::File>,
     /// The reactions of every message, by chat and message id.
     reactions: HashMap<(i64, i64), Vec<scenario::ReactionSpec>>,
@@ -211,6 +214,7 @@ impl Engine {
             next_sent_id: FIRST_SENT_MESSAGE_ID,
             next_created_chat_id: 5000,
             next_pending_id: FIRST_PENDING_MESSAGE_ID,
+            short_history: Default::default(),
             log,
             reactions,
             polls,
@@ -258,15 +262,35 @@ impl Engine {
 
     /// Takes the next response or update, if there is one.
     pub fn pop(&mut self) -> Option<String> {
-        if self.held.front().is_some_and(|(at, _)| *at <= Instant::now()) {
-            return self.held.pop_front().map(|(_, object)| object);
+        let now = Instant::now();
+        if let Some(due) = self.held.iter().position(|(at, _)| *at <= now) {
+            return self.held.remove(due).map(|(_, object)| object);
         }
         self.outbox.pop_front()
     }
 
     /// When the next held object is due, if any.
     pub fn next_held(&self) -> Option<Instant> {
-        self.held.front().map(|(at, _)| *at)
+        self.held.iter().map(|(at, _)| *at).min()
+    }
+
+    /// Answers a request once `delay` has passed, or at once without one.
+    fn emit_later(
+        &mut self,
+        client_id: i32,
+        object: impl Serialize,
+        extra: Option<&Value>,
+        delay: Duration,
+    ) {
+        if delay.is_zero() {
+            return self.emit(client_id, object, extra);
+        }
+        let mut value = serde_json::to_value(object).expect("serializable TDLib object");
+        value["@client_id"] = json!(client_id);
+        if let Some(extra) = extra {
+            value["@extra"] = extra.clone();
+        }
+        self.held.push_back((Instant::now() + delay, value.to_string()));
     }
 
     /// Sends an update once `delay` has passed.
@@ -561,7 +585,14 @@ impl Engine {
                 self.ok(client_id, extra);
                 self.view_messages(client_id, chat_id, &ids, &source);
             }
-            "setLogVerbosityLevel" | "setOption" | "openChat" | "closeChat"
+            "openChat" => {
+                if self.scenario.history_first_page > 0 {
+                    let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                    self.short_history.insert(chat_id);
+                }
+                self.ok(client_id, extra);
+            }
+            "setLogVerbosityLevel" | "setOption" | "closeChat"
             | "sendChatAction" | "setChatDraftMessage" | "toggleChatIsMarkedAsUnread"
             | "toggleChatIsPinned" | "setChatNotificationSettings" | "addRecentlyFoundChat"
             | "optimizeStorage" => self.ok(client_id, extra),
@@ -907,15 +938,22 @@ impl Engine {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let from = request["from_message_id"].as_i64().unwrap_or_default();
                 let offset = request["offset"].as_i64().unwrap_or_default();
-                let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                let mut limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                // TDLib answers with the messages it has in memory, if any:
+                // for a chat that was just opened, often only the newest.
+                if self.short_history.remove(&chat_id) {
+                    limit = limit.min(self.scenario.history_first_page);
+                }
                 let messages = self.history(chat_id, from, offset, limit);
-                self.emit(
+                let delay = Duration::from_millis(self.scenario.history_delay_ms);
+                self.emit_later(
                     client_id,
                     enums::Messages::Messages(types::Messages {
                         total_count: messages.len() as i32,
                         messages: messages.into_iter().map(Some).collect(),
                     }),
                     extra,
+                    delay,
                 );
             }
             // The newest first, from `from_message_id` (inclusive) on.

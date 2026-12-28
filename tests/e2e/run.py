@@ -970,6 +970,108 @@ def history_ids(app, chat_id):
     return s, [id_ for id_, _ in s["messages"]]
 
 
+def history_filled(app, chat_id, complete, bottom=True):
+    """Waits until the open history of chat_id is filled: its messages fill
+    more than the view, so that it can be scrolled, or all `complete` of
+    them are loaded; at the bottom, unless `bottom` is False. Returns the
+    state and the ids."""
+    def filled():
+        r = history_ids(app, chat_id)
+        if not r or r[0].get("filling", ["false"])[0] == "true":
+            return None
+        _, page, upper = (float(x) for x in r[0]["scroll"])
+        if bottom and not at_bottom(r[0]):
+            return None
+        return (upper > page + 2 or len(set(r[1])) >= complete) and r
+    return app.wait_for(f"the history of chat {chat_id} filled", filled, 15)
+
+
+def test_history_is_filled_whatever_the_way_back(app):
+    """TDLib answers the first request of an opened chat with the few
+    messages it has in memory, and every request late (the scenario's
+    history_first_page and history_delay_ms). A chat opened again after
+    other chats still shows its history and loads older messages on a
+    scroll up: after waiting in every chat, when the chats are switched
+    faster than TDLib answers, when the view is scrolled up before it
+    reached the bottom, and when new messages came meanwhile, so that it
+    opens at them: that one request around the last read message used to
+    be all, and the three messages of its answer, which fill no view and
+    cannot be scrolled, stayed the whole history."""
+    app.wait_until_logged_in()
+    sizes = {1005: 300, 1003: 200, 1004: 100, 1002: 1}
+
+    def scroll_up_loads(chat_id, ids, path):
+        oldest = min(ids)
+        app.action("auto-scroll", "0.0")
+        app.wait_for(
+            f"older messages of {chat_id} on a scroll up after {path}",
+            lambda: (r := history_ids(app, chat_id)) and min(r[1]) < oldest and r,
+        )
+
+    paths = [
+        ([1005], True),
+        ([1002, 1003, 1005], True),
+        ([1002, 1005], False),
+        ([1003, 1002, 1005], False),
+        ([1004, 1003, 1002, 1005], False),
+        ([1003, 1005, 1003, 1005], False),
+        ([1002, 1004], False),
+        ([1005, 1002, 1004, 1005], False),
+    ]
+    for path, wait in paths:
+        for chat_id in path[:-1]:
+            app.open_chat(chat_id)
+            if wait:
+                history_filled(app, chat_id, sizes[chat_id])
+        last = path[-1]
+        app.open_chat(last)
+        try:
+            _, ids = history_filled(app, last, sizes[last])
+        except Failure as e:
+            raise Failure(f"after {path}: {e}")
+        if sizes[last] > 100:
+            scroll_up_loads(last, ids, path)
+
+    # Scrolled up while the opened history is still on its way to the bottom.
+    app.open_chat(1002)
+    app.open_chat(1003)
+    _, ids = history_filled(app, 1003, 200, bottom=False)
+    scroll_up_loads(1003, ids, "an early scroll")
+
+    # New messages come to the chat while another one is open.
+    app.open_chat(1002)
+    app.action("auto-search", "'zzerin'")
+    app.wait_for(
+        "the new messages of Erin",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}["1005"] == "2",
+    )
+    app.open_chat(1004)
+    app.open_chat(1005)
+    app.wait_for(
+        "Erin's chat with the new messages",
+        lambda: (r := history_ids(app, 1005)) and {301, 302} <= set(r[1]) and r,
+    )
+    try:
+        state, ids = history_filled(app, 1005, 302, bottom=False)
+    except Failure:
+        state, ids = history_ids(app, 1005)
+        raise Failure(
+            f"Erin's chat stays at {len(ids)} messages after new ones came: "
+            f"{ids}, scroll {state['scroll']}"
+        )
+    assert len(ids) == len(set(ids)), f"a message is shown twice: {ids}"
+    # The newest messages are loaded, so the chat is read at the bottom.
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.wait_for(
+        "Erin's chat read",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}["1005"] == "0",
+    )
+    _, ids = history_filled(app, 1005, 302)
+    scroll_up_loads(1005, ids, "new messages")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_ghost_mode_keeps_viewed_messages_unread(app):
     """In ghost mode the messages of an opened chat are shown but not
     reported to TDLib: they stay unread, and the sender gets no read
@@ -3008,6 +3110,7 @@ TESTS = [
     ("sending-a-photo-reveals-it", "long-read-chat-upload.json", test_sending_a_photo_reveals_it),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
+    ("history-is-filled-whatever-the-way-back", "history-comes-back.json", test_history_is_filled_whatever_the_way_back),
     ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),
     ("scroll-down-button-follows-new-messages", "scroll-button.json", test_scroll_down_button_follows_new_messages),
     ("scroll-down-button-after-switching-chats", "scroll-button.json", test_scroll_down_button_after_switching_chats),
