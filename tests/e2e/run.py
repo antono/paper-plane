@@ -853,6 +853,71 @@ def test_voice_notes_are_transcribed(app):
     app.assert_all_requests_supported()
 
 
+def test_speech_is_recognized_on_this_computer(app):
+    """Without a speech model the user is asked before it is downloaded; with
+    one a voice note is transcribed without Telegram, and a message can be
+    dictated into the composer (with a fixed text instead of a model)."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def voice(id_):
+        return app.state()["voices"].get(id_)
+
+    def text():
+        return app.state().get("composer-text", [None])[0]
+
+    def dictation():
+        return app.state()["dictation"][0]
+
+    # Telegram cannot transcribe it for the user, but this computer can.
+    app.wait_for("the transcript button", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the question", lambda: "Speech Model" in app.state().get("alert", [""])[0])
+    app.screenshot("speech-model-question")
+    app.action("auto-dialog-response", "'cancel'")
+    app.wait_for("the closed question", lambda: "alert" not in app.state())
+    app.action("auto-dictate")
+    app.wait_for("the question again", lambda: "alert" in app.state())
+    app.action("auto-dialog-response", "'cancel'")
+    app.wait_for("the closed question", lambda: "alert" not in app.state())
+    assert voice(2) == ("show", "") and dictation() == "idle"
+
+    app.action("auto-fake-speech", "true")
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the transcript", lambda: voice(2) == ("hide", "Call me at 137"))
+    assert not app.requests("recognizeSpeech")
+
+    # Dictated after what is typed already, and sent with its last words.
+    type_into_composer(app, "Bob:")
+    app.action("auto-dictate")
+    app.wait_for("the dictated text", lambda: text() == "Bob: Call me at")
+    assert dictation() == "listening"
+    app.screenshot("dictation")
+    app.action("auto-dictate")
+    app.wait_for("the last words", lambda: text() == "Bob: Call me at 137.")
+    app.wait_for("the end of the dictation", lambda: dictation() == "idle")
+
+    app.action("auto-dictate")
+    app.wait_for("more text", lambda: text() == "Bob: Call me at 137. Call me at")
+    app.action("auto-composer-send")
+    sent = app.wait_for("the sent message", lambda: app.requests("sendMessage"))
+    sent = sent[0]["request"]["input_message_content"]["text"]["text"]
+    assert sent == "Bob: Call me at 137. Call me at 137.", sent
+    app.wait_for("the empty composer", lambda: text() == "" and dictation() == "idle")
+
+    # Another chat turns the microphone off, and gets none of the text.
+    app.action("auto-dictate")
+    app.wait_for("the dictated text", lambda: text() == "Call me at")
+    app.open_chat(1002)
+    app.wait_for("the other composer", lambda: text() == "")
+    assert dictation() == "idle"
+    time.sleep(0.5)
+    assert text() == "", text()
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_gifs_are_previewed_by_their_thumbnail(app):
     """The preview of a GIF that is not downloaded is the first frame of its
     MPEG4 thumbnail (fix/gif-thumbnail), not the blurred minithumbnail. The
@@ -3819,6 +3884,7 @@ TESTS = [
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
     ("mcp-tools", "mcp-tools.json", test_mcp_tools),
     ("voice-notes-are-transcribed", "voice-transcripts.json", test_voice_notes_are_transcribed),
+    ("speech-is-recognized-on-this-computer", "speech.json", test_speech_is_recognized_on_this_computer),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
     ("composer-keys-move-in-the-history", "composer-keys.json",
      test_keys_of_the_composer_move_in_the_history),

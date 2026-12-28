@@ -37,6 +37,8 @@ src/model/sponsored_message.rs
 src/model/supergroup.rs
 src/model/user.rs
 src/rich_message.rs
+src/speech/dialog.rs
+src/speech/store.rs
 src/strings.rs
 src/ui/client_manager_view.blp
 src/ui/client_manager_view.rs

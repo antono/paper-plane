@@ -186,6 +186,16 @@ impl Application {
                 None => log::warn!("auto-composer-text: missing text"),
             },
         );
+        // Sends what is in the composer, as its button does.
+        self.add_auto_action("auto-composer-send", None, |app, _| {
+            let bar = app
+                .auto_window()
+                .and_then(|window| descendant::<ui::ChatActionBar>(window.upcast_ref()));
+            match bar.map(|bar| bar.activate_action("chat-action-bar.send-message", None)) {
+                Some(Ok(())) => (),
+                _ => log::warn!("auto-composer-send: no composer"),
+            }
+        });
         self.add_auto_action("auto-composer-menu", None, |app, _| {
             app.auto_composer_menu()
         });
@@ -452,6 +462,24 @@ impl Application {
             match row.and_then(|row| descendant::<ui::MessageVoiceNote>(row.upcast_ref())) {
                 Some(voice_note) => voice_note.click_transcribe(),
                 None => log::warn!("auto-transcribe: not a shown voice note"),
+            }
+        });
+        // Whether a fixed text is recognized, without a model.
+        self.add_auto_action(
+            "auto-fake-speech",
+            Some(glib::VariantTy::BOOLEAN),
+            |_, p| {
+                crate::speech::set_fake(p.and_then(|p| p.get()).unwrap_or_default());
+            },
+        );
+        // Clicks the dictation button of the composer.
+        self.add_auto_action("auto-dictate", None, |app, _| {
+            let bar = app
+                .auto_window()
+                .and_then(|window| descendant::<ui::ChatActionBar>(window.upcast_ref()));
+            match bar.map(|bar| bar.activate_action("chat-action-bar.dictate", None)) {
+                Some(Ok(())) => (),
+                _ => log::warn!("auto-dictate: no composer"),
             }
         });
         self.add_auto_action(
@@ -999,6 +1027,7 @@ impl Application {
                 .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
             {
                 out.push_str(&format!("action-bar\t{}\n", bar.auto_state()));
+                out.push_str(&format!("dictation\t{}\n", bar.dictation_state()));
             }
             if let Some(notice) = self
                 .auto_window()

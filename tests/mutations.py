@@ -491,6 +491,14 @@ MUTATIONS = [
      "src/ui/session/content/message_row/voice.rs",
      "imp.voice_file_id.replace(Some(voice_note.voice.id)) == Some(voice_note.voice.id)",
      "imp.voice_file_id.replace(Some(voice_note.voice.id)).is_none() && false", "gtk"),
+    # Speech recognized on this computer (feature/speech-recognition)
+    ("speech", "a damaged model is not used", "src/speech/store.rs",
+     "checksum.string().as_deref() != Some(file.sha256)", "false",
+     "unit:speech::store::tests::models_are_downloaded_checked_and_unpacked"),
+    ("speech", "a dictation ends with its text", "src/ui/components/message_entry.rs",
+     "    pub(crate) fn set_formatted_text(&self, formatted_text: Option<model::BoxedFormattedText>) {\n        self.end_dictation();",
+     "    pub(crate) fn set_formatted_text(&self, formatted_text: Option<model::BoxedFormattedText>) {",
+     "gtk"),
     # The tools of the MCP server (feature/mcp-tools)
     ("mcp-tools", "files in hidden directories are not sent", "src/mcp/media.rs",
      "name.to_string_lossy().starts_with('.')", "name.to_string_lossy().starts_with(\"..\")",

@@ -11,6 +11,7 @@ mod mcp;
 mod model;
 mod rich_message;
 mod search;
+mod speech;
 mod strings;
 mod telegram_api;
 mod types;

@@ -1105,15 +1105,19 @@ impl Engine {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let id = request["message_id"].as_i64().unwrap_or_default();
                 match self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned() {
-                    Some(message) => self.emit(
-                        client_id,
-                        enums::MessageProperties::MessageProperties(scenario::message_properties(
+                    Some(message) => {
+                        let mut properties = scenario::message_properties(
                             &message,
                             &self.scenario.undeletable_for_all,
                             &self.scenario.uneditable,
-                        )),
-                        extra,
-                    ),
+                        );
+                        properties.can_recognize_speech &= !self.scenario.no_speech_recognition;
+                        self.emit(
+                            client_id,
+                            enums::MessageProperties::MessageProperties(properties),
+                            extra,
+                        )
+                    }
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
             }

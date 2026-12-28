@@ -133,5 +133,15 @@
       <summary>MCP Clients</summary>
       <description>The clients allowed to connect to the MCP server: their name, the SHA-256 hash of their token and the time it was created. The tokens themselves are not stored.</description>
     </key>
+    <key name="speech-model" type="s">
+      <default>''</default>
+      <summary>Speech Recognition Model</summary>
+      <description>The model that recognizes speech on this computer, named by its languages, as "en-ru-uk". Empty for the one that knows the languages of the system.</description>
+    </key>
+    <key name="speech-language" type="s">
+      <default>''</default>
+      <summary>Dictation Language</summary>
+      <description>The code of the language messages are dictated in, as "ru", if the model knows it. Empty to find it out from the speech.</description>
+    </key>
   </schema>
 </schemalist>

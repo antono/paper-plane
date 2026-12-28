@@ -192,6 +192,13 @@ template $PaplChatActionBar  {
             active: bind reply_keyboard_revealer.reveal-child bidirectional;
           }
 
+          Button dictate_button {
+            styles ["circular"]
+
+            valign: end;
+            action-name: "chat-action-bar.dictate";
+          }
+
           Button send_message_button {
             styles ["circular", "suggested-action"]
 
