@@ -680,8 +680,11 @@ def test_gifs_play_and_pause_on_click(app):
     app.action("auto-set-boolean", "('autoplay-animations', false)")
     app.open_chat(1005)
     app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
-    scroll = app.state()["scroll"]
-    assert float(scroll[0]) > 0, f"the chat is not scrolled: {scroll}"
+    # The GIF is in the history before the messages fill the view, which is
+    # scrolled to the bottom only then.
+    state, _ = history_filled(app, 1005, 32)
+    assert float(state["scroll"][0]) > 0, f"the chat is not scrolled: {state['scroll']}"
+
     def downloaded():
         return {d["request"]["file_id"] for d in app.requests("downloadFile")}
 
@@ -846,6 +849,59 @@ def test_voice_notes_are_transcribed(app):
     app.wait_for("the refusal", lambda: any("too long" in t for t in app.state().get("toast", [])))
     assert voice(3) == ("show", "Too long"), voice(3)
 
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_are_previewed_by_their_thumbnail(app):
+    """The preview of a GIF that is not downloaded is the first frame of its
+    MPEG4 thumbnail (fix/gif-thumbnail), not the blurred minithumbnail. The
+    GIF itself, whose first frame would do as well, must not be there."""
+    app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('auto-download-videos', false)")
+    app.open_chat(1005)
+    app.wait_for(
+        "the frame of the thumbnail as the preview",
+        lambda: app.state().get("gif-preview-width", {}).get(32) == 64,
+    )
+    downloaded = {d["request"]["file_id"] for d in app.requests("downloadFile")}
+    assert 105032 not in downloaded, "the GIF was downloaded"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_without_a_thumbnail_show_their_first_frame(app):
+    """A GIF whose thumbnail is missing, or could not be downloaded, is
+    previewed by the first frame of its own video, not by the blurred
+    minithumbnail (fix/gif-test-flake). A failed download is tried again
+    when the GIF is shown again."""
+    app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('autoplay-animations', false)")
+    app.open_chat(1005)
+
+    def widths():
+        return app.state().get("gif-preview-width", {})
+
+    # The minithumbnail is 4 pixels wide, the video 64.
+    app.wait_for("the frame of the GIF without a thumbnail", lambda: widths().get(31) == 64)
+    app.wait_for("the frame of the GIF whose thumbnail failed", lambda: widths().get(32) == 64)
+    assert app.state()["gifs"][31] == "none", "played before a click"
+    app.screenshot("gif-first-frame")
+
+    def attempts():
+        return sum(d["request"]["file_id"] == 1105032 for d in app.requests("downloadFile"))
+
+    before = attempts()
+    assert before >= 1, "the thumbnail was not asked for"
+    # The search hides the history and shows the same rows again, unlike
+    # another chat, which makes new rows.
+    app.action("auto-hotkey", "'<Control>f'")
+    app.wait_for("the search", lambda: app.state()["chat-search"][0] == "Results")
+    time.sleep(0.5)
+    assert attempts() == before, "asked for the thumbnail of a hidden GIF"
+    app.action("auto-chat-search-key", "'Escape'")
+    app.wait_for("another try to download the thumbnail", lambda: attempts() > before)
+    app.wait_for("the frame after coming back", lambda: widths().get(32) == 64)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -3598,6 +3654,10 @@ TESTS = [
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
+    ("gifs-are-previewed-by-their-thumbnail", "animation.json",
+     test_gifs_are_previewed_by_their_thumbnail),
+    ("gifs-without-a-thumbnail-show-their-first-frame", "animation-without-thumbnail.json",
+     test_gifs_without_a_thumbnail_show_their_first_frame),
     ("gifs-autoplay", "animation.json", test_gifs_autoplay),
     ("links-and-tables", "links-and-tables.json", test_links_and_tables),
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),

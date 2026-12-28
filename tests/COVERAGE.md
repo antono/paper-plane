@@ -437,7 +437,9 @@ their own pinned messages, have no bar yet.
 Autoplay of GIFs (fix/gif-preview-autoplay, the `autoplay-animations`
 setting, on by default): a GIF plays muted and looping once it is downloaded
 and visible, and a click pauses it: `e2e:gifs-autoplay`;
-`e2e:gifs-play-and-pause-on-click` runs with autoplay off.
+`e2e:gifs-play-and-pause-on-click` runs with autoplay off. A GIF whose
+thumbnail is missing or could not be downloaded is previewed by the first
+frame of its video: `e2e:gifs-without-a-thumbnail-show-their-first-frame`.
 
 Unread counters (fix/unread-counters): the counter of a chat list (a folder,
 the archive in the menu, the account in the switcher) is the number of its

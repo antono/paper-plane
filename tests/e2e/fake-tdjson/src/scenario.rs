@@ -254,6 +254,9 @@ pub struct MessageSpec {
     /// fake as a short WebM video.
     #[serde(default)]
     pub animation: bool,
+    /// What is wrong with the thumbnail of the animation, if anything.
+    #[serde(default)]
+    pub animation_thumbnail: AnimationThumbnail,
     /// A file with this name (with `text` as its caption).
     #[serde(default)]
     pub document: Option<String>,
@@ -1003,6 +1006,19 @@ pub fn photo_content(file_id: i32, size: i64, caption: &str) -> enums::MessageCo
 /// A 4x3 PNG, base64-encoded as TDLib sends minithumbnails.
 const ANIMATION_MINITHUMBNAIL: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGM4YWMDRww4OQArRg8Bc3oMDAAAAABJRU5ErkJggg==";
+
+/// The thumbnail of an animation, as the scenario wants it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AnimationThumbnail {
+    /// It is sent and can be downloaded.
+    #[default]
+    Good,
+    /// The animation has none, only a minithumbnail.
+    Missing,
+    /// Its downloads fail.
+    Fails,
+}
 
 /// The file of the thumbnail of the animation whose file is `file_id`.
 pub fn animation_thumbnail_file_id(file_id: i32) -> i32 {
