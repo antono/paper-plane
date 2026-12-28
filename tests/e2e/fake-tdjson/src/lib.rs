@@ -673,7 +673,9 @@ impl Engine {
                                     },
                                     min_user_age: 0,
                                     show_popup: false,
-                                },
+                                }
+                                // An Option with a newer TDLib
+                                .into(),
                             },
                         ),
                     ),
