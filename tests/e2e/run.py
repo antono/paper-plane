@@ -14,6 +14,7 @@ It needs a display and a session bus, so run it through run.sh, or as
 """
 
 import argparse
+import base64
 import json
 import os
 import pathlib
@@ -2958,6 +2959,18 @@ def gsettings_set(app, key, value):
 def test_mcp_server_with_and_without_the_window(app):
     """The MCP server, with Paper Plane open, and started by the bridge
     without a window; tokens, the two modes, own messages only."""
+    with_mcp_settings(app, mcp_server_with_and_without_the_window)
+
+
+def test_mcp_tools(app):
+    """The tools of the MCP server: folders, topics, unread messages, search,
+    files in both directions, and what writes besides messages."""
+    with_mcp_settings(app, mcp_tools)
+
+
+def with_mcp_settings(app, check):
+    """Runs check(app, runtime) with settings and a runtime directory that
+    the application shares with the bridge."""
     # Settings shared with the bridge, a process of its own: a key file
     # instead of the memory backend, with the server on and one client.
     app.process.kill()
@@ -2970,7 +2983,7 @@ def test_mcp_server_with_and_without_the_window(app):
     runtime = pathlib.Path(tempfile.mkdtemp(prefix="pp-rt-", dir="/tmp"))
     app.env["XDG_RUNTIME_DIR"] = str(runtime)
     try:
-        mcp_server_with_and_without_the_window(app, runtime)
+        check(app, runtime)
     finally:
         if app.process.poll() is None:
             app.process.kill()
@@ -2978,7 +2991,9 @@ def test_mcp_server_with_and_without_the_window(app):
         shutil.rmtree(runtime, ignore_errors=True)
 
 
-def mcp_server_with_and_without_the_window(app, runtime):
+def start_with_mcp(app):
+    """Restarts the application with the server on and one client, whose
+    setting is returned."""
     keyfile = app.root / "config" / "glib-2.0" / "settings" / "keyfile"
     keyfile.parent.mkdir(parents=True, exist_ok=True)
     token_hash = hashlib.sha256(MCP_TOKEN.encode()).hexdigest()
@@ -2988,6 +3003,190 @@ def mcp_server_with_and_without_the_window(app, runtime):
     )
     app.restart(app.env["FAKE_TDJSON_SCENARIO"])
     app.wait_until_logged_in()
+    return clients
+
+
+def mcp_tools(app, runtime):
+    start_with_mcp(app)
+    app.wait_for("the socket", (runtime / "paper-plane" / f"mcp-{APP_ID}.sock").exists)
+    mcp = McpClient(app)
+    mcp.initialize()
+    forum, bob, carol = -1001370, 1002, 1003
+
+    def ids(messages):
+        return [m["id"] for m in messages]
+
+    # Folders, and the chat list page by page
+    folders = mcp.call("list_folders")["folders"]
+    assert [(f["folder_id"], f["name"]) for f in folders] == [(2, "Work"), (3, "Friends")], folders
+    assert folders[0]["included_chat_ids"] == [forum, bob], folders
+    assert folders[0]["includes"] == ["bots"] and folders[0]["excludes"] == ["archived"], folders
+    work = mcp.call("list_chats", {"folder_id": 2})
+    assert ids(work["chats"]) == [forum, bob] and work["next_offset"] is None, work
+    assert work["chats"][1]["folder_ids"] == [2], work
+    assert "no folder 137" in mcp.call("list_chats", {"folder_id": 137}, error=True)
+    page = mcp.call("list_chats", {"limit": 2})
+    assert ids(page["chats"]) == [forum, bob] and page["next_offset"] == 2, page
+    page = mcp.call("list_chats", {"limit": 2, "offset": 2})
+    assert ids(page["chats"]) == [carol] and page["next_offset"] is None, page
+
+    # Topics and their messages
+    page = mcp.call("list_topics", {"chat_id": forum, "limit": 2})
+    topics = page["topics"]
+    while page["next_offset"]:
+        page = mcp.call(
+            "list_topics", {"chat_id": forum, "limit": 2, "offset": page["next_offset"]}
+        )
+        topics += page["topics"]
+    assert sorted(t["topic_id"] for t in topics) == [1, 2, 3], topics
+    page = mcp.call("read_messages", {"chat_id": forum, "topic_id": 3, "limit": 1})
+    assert ids(page["messages"]) == [4] and page["next_from_message_id"] == 4, page
+    page = mcp.call("read_messages", {"chat_id": forum, "topic_id": 3, "from_message_id": 4})
+    assert ids(page["messages"]) == [3] and page["next_from_message_id"] is None, page
+
+    # Times: all but the first messages are of 2026-11-19 (UTC).
+    old = mcp.call("read_messages", {"chat_id": bob, "before": "2026-11-15"})
+    assert ids(old["messages"]) == [1], old
+    new = mcp.call("read_messages", {"chat_id": bob, "after": "2026-11-15T00:00:00Z"})
+    assert ids(new["messages"]) == [5, 4, 3, 2], new
+    assert "after must be" in mcp.call(
+        "read_messages", {"chat_id": bob, "after": "yesterday"}, error=True
+    )
+
+    # What is unread, for a forum by topic; reading it does not mark it.
+    app.wait_for(
+        "both unread chats", lambda: mcp.call("read_unread")["unread_chat_count"] == 2
+    )
+    unread = mcp.call("read_unread")["chats"]
+    assert ids(unread) == [forum, carol], unread
+    assert [t["topic_id"] for t in unread[0]["topics"]] == [3], unread
+    assert ids(unread[0]["topics"][0]["messages"]) == [4], unread
+    assert ids(unread[1]["messages"]) == [2], unread
+    assert ids(mcp.call("read_unread", {"folder_id": 3})["chats"]) == [carol]
+    assert not app.requests("viewMessages"), "reading marked messages as read"
+
+    # Search, in a chat and in all of them
+    photos = mcp.call("search_messages", {"chat_id": bob, "kind": "photo"})["messages"]
+    assert ids(photos) == [2], photos
+    found = mcp.call("search_messages", {"chat_id": bob, "query": "hello", "after": "2026-11-15"})
+    assert found["messages"] == [], found
+    found = mcp.call("search_all_messages", {"query": "report"})["messages"]
+    assert [(m["chat_id"], m["id"]) for m in found] == [(carol, 2), (forum, 3), (bob, 4)], found
+    assert found[0]["chat_title"] == "Carol Example", found
+    found = mcp.call("search_all_messages", {"query": "report", "folder_id": 3})["messages"]
+    assert [m["chat_id"] for m in found] == [carol], found
+    linked = mcp.call("get_message", {"link": f"https://t.me/c/{bob}/4"})
+    assert linked["media"]["file_name"] == "report-137.pdf", linked
+
+    # Files: down, to look at, and voice messages as text
+    result = mcp.request("tools/call", {
+        "name": "download_file", "arguments": {"chat_id": bob, "message_id": 2, "view": True},
+    })["result"]
+    downloaded = result["structuredContent"]
+    photo = pathlib.Path(downloaded["path"]).read_bytes()
+    assert downloaded["completed"] and photo.startswith(b"\x89PNG"), downloaded
+    image = result["content"][1]
+    assert (image["type"], image["mimeType"]) == ("image", "image/png"), image["mimeType"]
+    assert base64.b64decode(image["data"]) == photo
+    assert "no file" in mcp.call("download_file", {"chat_id": bob, "message_id": 1}, error=True)
+    voice = mcp.call("transcribe_voice", {"chat_id": bob, "message_id": 3})
+    assert voice["transcript"] == "Call me at 137", voice
+
+    # Files: up, one, an album, and a voice message
+    files = app.root / "to send"
+    files.mkdir()
+    for name in ("one.png", "two.png"):
+        (files / name).write_bytes(photo)
+    (files / "notes.txt").write_text("137")
+    (files / "voice.ogg").write_bytes(b"OggS")
+    sent = mcp.call("send_files", {
+        "chat_id": bob, "paths": [str(files / "notes.txt")], "caption": "Notes",
+        "reply_to_message_id": 4,
+    })["messages"]
+    assert len(sent) == 1 and sent[0]["text"] == "notes.txt: Notes", sent
+    assert sent[0]["reply_to_message_id"] == 4 and not sent[0].get("sending"), sent
+    album = mcp.call("send_files", {
+        "chat_id": bob, "paths": [str(files / "one.png"), str(files / "two.png")],
+    })["messages"]
+    assert len({m["album_id"] for m in album}) == 1 and len(album) == 2, album
+    contents = app.requests("sendMessageAlbum")[-1]["request"]["input_message_contents"]
+    assert [c["photo"]["photo"]["path"] for c in contents] == [
+        str(files / "one.png"), str(files / "two.png")
+    ], contents
+    sent = mcp.call("send_files", {
+        "chat_id": bob, "paths": [str(files / "voice.ogg")], "send_as": "voice",
+    })["messages"]
+    assert sent[0]["content_type"] == "voice_note", sent
+    # Not a key, not even together with other files or behind a link
+    (files / ".secret").write_text("137")
+    (files / "link.txt").symlink_to(files / ".secret")
+    before = len(app.requests("sendMessage")) + len(app.requests("sendMessageAlbum"))
+    for name in (".secret", "link.txt"):
+        error = mcp.call("send_files", {
+            "chat_id": bob, "paths": [str(files / "notes.txt"), str(files / name)],
+        }, error=True)
+        assert "hidden or private" in error, error
+    binlog = next((app.root / "data").rglob("td.binlog"))
+    error = mcp.call("send_files", {"chat_id": bob, "paths": [str(binlog)]}, error=True)
+    assert "hidden or private" in error, error
+    after = len(app.requests("sendMessage")) + len(app.requests("sendMessageAlbum"))
+    assert after == before, "a refused file was sent"
+
+    # A message that Telegram refuses is an error.
+    error = mcp.call("send_message", {"chat_id": bob, "text": "Refuse this"}, error=True)
+    assert "CHAT_WRITE_FORBIDDEN" in error, error
+
+    # Two messages with the same text have ids of their own.
+    twice = [
+        mcp.call("send_message", {"chat_id": bob, "text": "Twice"})["message"]["id"]
+        for _ in range(2)
+    ]
+    assert twice[0] != twice[1], twice
+
+    # Forwarding, polls, reactions
+    forwarded = mcp.call("forward_messages", {
+        "from_chat_id": bob, "message_ids": [4, 2], "chat_id": carol,
+    })["messages"]
+    assert len(forwarded) == 2 and all(m["forwarded"] for m in forwarded), forwarded
+    assert app.requests("forwardMessages")[-1]["request"]["message_ids"] == [2, 4]
+    error = mcp.call("forward_messages", {
+        "from_chat_id": bob, "message_ids": [2, 9999], "chat_id": carol,
+    }, error=True)
+    assert "Nothing was forwarded" in error, error
+    voted = mcp.call("vote_poll", {"chat_id": bob, "message_id": 5, "option_ids": [1]})
+    options = voted["message"]["poll"]["options"]
+    assert [o["is_chosen"] for o in options] == [False, True], options
+    assert options[1]["voter_count"] == 2, options
+    for option_ids, reason in (([0, 1], "one answer"), ([137], "no option 137")):
+        error = mcp.call(
+            "vote_poll", {"chat_id": bob, "message_id": 5, "option_ids": option_ids}, error=True
+        )
+        assert reason in error, error
+    reaction = {"chat_id": bob, "message_id": 5, "emoji": "👍"}
+    reactions = mcp.call("set_reaction", reaction)["reactions"]
+    assert reactions == [{"emoji": "👍", "count": 1, "is_chosen": True}], reactions
+    assert mcp.call("set_reaction", {**reaction, "remove": True})["reactions"] == []
+
+    # Drafts and reading
+    draft = {"chat_id": carol, "text": "To be checked"}
+    assert mcp.call("save_draft", draft) == {"saved": True, "previous_draft": None}
+    assert mcp.call("get_chat", {"chat_id": carol})["draft"] == "To be checked"
+    cleared = mcp.call("save_draft", {"chat_id": carol, "text": ""})
+    assert cleared == {"saved": False, "previous_draft": "To be checked"}, cleared
+    assert "topic_id" in mcp.call("mark_as_read", {"chat_id": forum}, error=True)
+    mcp.call("mark_as_read", {"chat_id": forum, "topic_id": 3})
+    mcp.call("mark_as_read", {"chat_id": carol})
+    app.wait_for("nothing unread", lambda: mcp.call("read_unread")["unread_chat_count"] == 0)
+
+    mcp.close()
+    # get_chat answers without the description when the request fails.
+    unsupported = {r["request"]["@type"] for r in app.requests() if r.get("unsupported")}
+    assert unsupported <= {"getUserFullInfo"}, unsupported
+    app.quit()
+
+
+def mcp_server_with_and_without_the_window(app, runtime):
+    clients = start_with_mcp(app)
     assert app.state()["window"][0] == "true"
 
     socket = runtime / "paper-plane" / f"mcp-{APP_ID}.sock"
@@ -3310,6 +3509,7 @@ TESTS = [
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
     ("keep-history-keeps-auto-deleted-messages", "auto-delete.json", test_keep_history_keeps_auto_deleted_messages),
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
+    ("mcp-tools", "mcp-tools.json", test_mcp_tools),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
 ]
 

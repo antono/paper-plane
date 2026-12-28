@@ -127,7 +127,23 @@ The file is read again as soon as it is saved; a wrong entry is shown in a notif
 
 ## MCP Server (AI Assistants)
 
-Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** (find chats, groups, supergroups and channels, read and search messages, also those of one person) or to **Read and Write** (also send and reply, edit and delete your own messages, and press the buttons of bots).
+Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** or to **Read and Write**. The tools are:
+
+| Tools | What they do |
+| --- | --- |
+| `list_chats`, `find_chats`, `get_chat` | Chats, groups, supergroups, channels and bots |
+| `list_folders` | Chat folders; `list_chats` and `read_unread` take a folder |
+| `list_topics` | Topics of a forum, with their unread counts |
+| `read_messages`, `get_message` | Messages of a chat or a topic, also by date, or one by its link |
+| `read_unread` | Everything unread, of all chats or of a folder, in one call |
+| `search_messages`, `search_all_messages` | Search by text, sender, kind and date, in one chat or in all |
+| `download_file` | Downloads the file of a message and returns its path, an image also to look at |
+| `transcribe_voice` | The text of a voice message, recognized by Telegram |
+| **Read and Write only** | |
+| `send_message`, `edit_message`, `delete_messages` | Text messages; only your own are edited and deleted |
+| `send_files` | Photos, videos, music, documents, albums and voice messages |
+| `forward_messages`, `set_reaction`, `vote_poll`, `press_button` | Forwarding, reactions, polls and the buttons of bots |
+| `mark_as_read`, `save_draft` | Reading a chat, and a draft for you to check and send |
 
 Then add a client with the + button of MCP Clients: Paper Plane shows its configuration once, with a token of its own, for example:
 ```json
@@ -143,7 +159,7 @@ Then add a client with the + button of MCP Clients: Paper Plane shows its config
 ```
 `paper-plane --mcp` connects the client to the running Paper Plane, with its window open or in the background, or starts Paper Plane without a window; started that way, it quits a minute after the last client leaves unless its window was opened.
 
-Security: the server listens only on a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600, in a directory of mode 0700), never on a network port. It accepts connections of the same user only, and only with the token of a client added in the preferences; the tokens are stored as SHA-256 hashes, and removing a client disconnects it. Secret chats are never available, and the content of messages that a chat protects from copying is withheld. With writing allowed, a client acts without asking, and messages of other people may try to trick an assistant into acting: allow writing only to clients you trust.
+Security: the server listens only on a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600, in a directory of mode 0700), never on a network port. It accepts connections of the same user only, and only with the token of a client added in the preferences; the tokens are stored as SHA-256 hashes, and removing a client disconnects it. Secret chats are never available, and the content of messages that a chat protects from copying is withheld, as are its files. Files in hidden directories or with hidden names, where keys and passwords usually are, and the database of Paper Plane are never sent. In the Flatpak, only files that the sandbox has access to can be sent. With writing allowed, a client acts without asking, and messages of other people may try to trick an assistant into acting: allow writing only to clients you trust.
 
 ## Telegram API Credentials
 

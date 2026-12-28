@@ -172,6 +172,15 @@ directory.
   while the session goes on, closing the window keeps it for a connected
   client, and it quits after the last client leaves; turned off, the bridge
   starts nothing and says why.
+- **mcp-tools**: the tools of the MCP server on a forum, a chat with a photo,
+  a voice message, a file and a poll, and two folders (`mcp-tools.json`): the
+  chats of a folder and page by page, the history of a topic and by date,
+  what is unread (which marks nothing as read), search in one and in all
+  chats, a message by its link, a photo downloaded and returned as an image,
+  a voice message transcribed; files, an album and a voice message sent while
+  hidden files, links to them and the database are refused; a message that
+  Telegram refuses (`refused_texts`) is an error; forwarding, a vote, a
+  reaction, a draft and reading.
 
 ## Why a fake libtdjson (investigation, 2026-11)
 

@@ -466,6 +466,20 @@ request of an opened chat with three messages and every request late:
 What TDLib itself answers in each state of its database is not covered: the
 fake only shortens the first answer.
 
+The tools of the MCP server (feature/mcp-tools): folders, pages of chats and
+topics, unread messages, search by kind and time in one and in all chats,
+messages by link, files in both directions, transcripts, forwarding, votes,
+reactions, reading and drafts: `e2e:mcp-tools`. Private files are not sent:
+`unit:mcp::media::tests::private_files_are_not_sent`,
+`unit:mcp::media::tests::links_to_private_files_are_not_sent`. Who can send
+messages, times and pages: `unit:mcp::tools::tests::who_can_send_messages`,
+`unit:mcp::tools::tests::times_are_dates_with_or_without_a_time`,
+`unit:mcp::tools::tests::topic_offsets_survive_a_round_trip`,
+`unit:mcp::tools::tests::message_ids_are_given_once`,
+`unit:mcp::tools::tests::writing_tools_are_marked`, and the `mcp-tools`
+mutations in tests/mutations.py. Not covered: a download or an upload that
+takes longer than the answer, and videos and audio files sent.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
