@@ -39,6 +39,10 @@ pub struct Scenario {
     /// Ids of messages that can be deleted for the user only.
     #[serde(default)]
     pub undeletable_for_all: Vec<i64>,
+    /// The own messages that cannot be edited any more, as those that are
+    /// too old.
+    #[serde(default)]
+    pub uneditable: Vec<i64>,
     /// The date of the newest message; the others are older.
     #[serde(default = "default_now")]
     pub now: i32,
@@ -902,6 +906,7 @@ pub fn text_message(
 pub fn message_properties(
     message: &types::Message,
     undeletable_for_all: &[i64],
+    uneditable: &[i64],
 ) -> types::MessageProperties {
     let own = message.is_outgoing;
     types::MessageProperties {
@@ -913,7 +918,7 @@ pub fn message_properties(
         can_be_declined: false,
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: !undeletable_for_all.contains(&message.id),
-        can_be_edited: own,
+        can_be_edited: own && !uneditable.contains(&message.id),
         can_be_forwarded: true,
         can_be_paid: false,
         can_be_pinned: true,

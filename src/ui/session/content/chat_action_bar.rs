@@ -157,6 +157,8 @@ mod imp {
         pub(super) topic: RefCell<Option<model::ForumTopic>>,
         pub(super) chat_action_in_cooldown: Cell<bool>,
         pub(super) state: Cell<ChatActionBarState>,
+        /// The text of the edited message as it was put into the composer.
+        pub(super) unedited_text: RefCell<String>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
         pub(super) chat_signal_group: OnceCell<glib::SignalGroup>,
         pub(super) basic_group_signal_group: OnceCell<glib::SignalGroup>,
@@ -617,13 +619,15 @@ impl ChatActionBar {
         }
 
         // If we were editing, reset the message entry
-        if let ChatActionBarState::Editing(_) = imp.state.get() {
+        let was_editing = matches!(imp.state.get(), ChatActionBarState::Editing(_));
+        if was_editing {
             self.imp().message_entry.set_formatted_text(None);
         }
 
         // If the new state is "Editing", save the current
-        // message composition state as draft message first
-        if let ChatActionBarState::Editing(_) = state {
+        // message composition state as draft message first. From one edit to
+        // another the draft is saved already, and the entry is empty.
+        if !was_editing && matches!(state, ChatActionBarState::Editing(_)) {
             utils::block_on(self.save_message_as_draft());
         }
 
@@ -722,6 +726,9 @@ impl ChatActionBar {
                             self.imp()
                                 .message_entry
                                 .set_formatted_text(Some(model::BoxedFormattedText(markdown_text)));
+                            self.imp()
+                                .unedited_text
+                                .replace(self.imp().message_entry.text());
                         });
                     }
                     _ => unimplemented!(),
@@ -1645,6 +1652,27 @@ impl ChatActionBar {
     /// The message that is being replied to, or 0.
     pub(crate) fn replying_to(&self) -> MessageId {
         self.imp().state.get().replying()
+    }
+
+    /// The message that is being edited, if there is one.
+    pub(crate) fn editing(&self) -> Option<MessageId> {
+        match self.imp().state.get() {
+            ChatActionBarState::Editing(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether nothing would be lost by editing another message: the composer
+    /// is empty, or has the text of the edited message as it was.
+    pub(crate) fn can_change_edit(&self) -> bool {
+        let imp = self.imp();
+        match imp.state.get() {
+            ChatActionBarState::Composing => imp.message_entry.is_empty(),
+            ChatActionBarState::Replying(_) => false,
+            ChatActionBarState::Editing(_) => {
+                imp.message_entry.text() == *imp.unedited_text.borrow()
+            }
+        }
     }
 
     pub(crate) fn reply_to_message_id(&self, id: MessageId) {

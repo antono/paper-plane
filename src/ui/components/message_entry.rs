@@ -287,6 +287,24 @@ impl MessageEntry {
         self.imp().text_view.buffer().char_count() == 0
     }
 
+    /// Whether the cursor is on the first line of the text, as it is shown,
+    /// or on the last one: Up or Down cannot move it further. A selection is
+    /// on neither.
+    pub(crate) fn is_cursor_on_edge_line(&self, first: bool) -> bool {
+        let text_view = &*self.imp().text_view;
+        let buffer = text_view.buffer();
+        if buffer.has_selection() {
+            return false;
+        }
+        let edge = if first {
+            buffer.start_iter()
+        } else {
+            buffer.end_iter()
+        };
+        let cursor = buffer.iter_at_mark(&buffer.get_insert());
+        text_view.iter_location(&cursor).y() == text_view.iter_location(&edge).y()
+    }
+
     /// The icon that opens the emoji chooser.
     pub(crate) fn emoji_button(&self) -> gtk::Image {
         self.imp().emoji_button.get()

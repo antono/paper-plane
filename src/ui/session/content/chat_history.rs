@@ -86,6 +86,24 @@ enum ScrollDownMove {
     ReopenAtNewest,
 }
 
+/// The messages to edit before (`older`) or after the one that is edited, or
+/// all of them from the newest if none is, as indices of `own`, the ids of the
+/// messages of the user from the oldest. The nearest is first; not too many, as
+/// TDLib is asked about each.
+fn edit_candidates(own: &[i64], editing: Option<i64>, older: bool) -> Vec<usize> {
+    const MAX: usize = 10;
+    match (editing, older) {
+        (None, true) => (0..own.len()).rev().take(MAX).collect(),
+        (None, false) => Vec::new(),
+        (Some(id), true) => (0..own.len())
+            .rev()
+            .filter(|&i| own[i] < id)
+            .take(MAX)
+            .collect(),
+        (Some(id), false) => (0..own.len()).filter(|&i| own[i] > id).take(MAX).collect(),
+    }
+}
+
 /// What the scroll-down button does, whether or not the newest messages are
 /// loaded. It always ends at the newest message, also with unread messages.
 fn scroll_down_move(at_newest: bool) -> ScrollDownMove {
@@ -433,6 +451,18 @@ mod imp {
             });
             klass.install_action("chat-history.reply-next", None, |widget, _, _| {
                 widget.reply_relative(1);
+            });
+            klass.install_action("chat-history.focus-prev", None, |widget, _, _| {
+                widget.focus_relative(true);
+            });
+            klass.install_action("chat-history.focus-next", None, |widget, _, _| {
+                widget.focus_relative(false);
+            });
+            klass.install_action("chat-history.page-up", None, |widget, _, _| {
+                widget.scroll_page(true);
+            });
+            klass.install_action("chat-history.page-down", None, |widget, _, _| {
+                widget.scroll_page(false);
             });
             klass.install_action("chat-history.focus-history", None, |widget, _, _| {
                 widget.focus_history();
@@ -843,13 +873,15 @@ impl ChatHistory {
         match group {
             hotkeys::Group::Selection => selecting && hotkeys::activate(self, action, arg),
             hotkeys::Group::Composer => match action {
-                "chat-action-bar.edit-last" => {
-                    bar.is_composing() && bar.message_entry().is_empty() && self.edit_last()
-                }
+                "chat-action-bar.edit-last" => self.edit_relative(true),
+                "chat-action-bar.edit-next" => self.edit_relative(false),
                 "chat-action-bar.cancel-action" => {
                     !bar.is_composing() && hotkeys::activate(bar, action, arg)
                 }
                 "chat-history.focus-history" => self.focus_history(),
+                "chat-history.page-up" | "chat-history.page-down" => {
+                    hotkeys::activate(self, action, arg)
+                }
                 _ => hotkeys::activate(bar, action, arg),
             },
             hotkeys::Group::Message => {
@@ -999,42 +1031,166 @@ impl ChatHistory {
         }
     }
 
-    /// Edits the newest text message of the user, if there is one.
-    fn edit_last(&self) -> bool {
-        let last = self.shown_messages().into_iter().rev().find(|(_, m)| {
-            m.is_outgoing() && matches!(m.content().0, tdlib::enums::MessageContent::MessageText(_))
-        });
-        match last {
-            Some((_, message)) => {
-                self.imp().chat_action_bar.edit_message_id(message.id());
-                true
-            }
-            None => false,
+    /// Edits the text message of the user before (`older`) or after the one
+    /// that is edited, starting at the newest; after the newest ends the
+    /// edit. Returns whether the key is taken: not while there is text to
+    /// lose or a line for the cursor to move to.
+    fn edit_relative(&self, older: bool) -> bool {
+        let bar = self.imp().chat_action_bar.get();
+        let editing = bar.editing();
+        if (editing.is_none() && !older)
+            || !bar.can_change_edit()
+            || !bar.message_entry().is_cursor_on_edge_line(older)
+        {
+            return false;
         }
+
+        let own: Vec<_> = self
+            .shown_messages()
+            .into_iter()
+            .map(|(_, message)| message)
+            .filter(|m| {
+                m.is_outgoing()
+                    && matches!(m.content().0, tdlib::enums::MessageContent::MessageText(_))
+            })
+            .collect();
+        let ids: Vec<_> = own.iter().map(|m| m.id()).collect();
+        let candidates: Vec<_> = edit_candidates(&ids, editing, older)
+            .into_iter()
+            .map(|i| own[i].clone())
+            .collect();
+        if candidates.is_empty() && older {
+            // In an edit, the cursor would jump to the start of the text.
+            return editing.is_some();
+        }
+
+        // Telegram takes no edits of old or forwarded messages, for example.
+        let chat = self.chat();
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let mut target = None;
+                for message in candidates {
+                    message.load_properties().await;
+                    if message.can_be_edited() {
+                        target = Some(message.id());
+                        break;
+                    }
+                }
+                // Not in this future: an edit blocks on requests of its own.
+                glib::idle_add_local_once(move || {
+                    // The user went on meanwhile.
+                    if obj.chat() != chat || bar.editing() != editing || !bar.can_change_edit() {
+                        return;
+                    }
+                    match target {
+                        Some(id) => {
+                            bar.edit_message_id(id);
+                            obj.scroll_to_shown_message(id);
+                        }
+                        None if !older => {
+                            hotkeys::activate(&bar, "chat-action-bar.cancel-action", None);
+                        }
+                        None => {}
+                    }
+                });
+            }
+        ));
+        true
+    }
+
+    /// Scrolls to a message of the history, if it is not in view.
+    fn scroll_to_shown_message(&self, message_id: i64) {
+        let position = self
+            .shown_messages()
+            .into_iter()
+            .find_map(|(pos, m)| (m.id() == message_id).then_some(pos));
+        if let Some(pos) = position {
+            self.stop_slide();
+            self.imp()
+                .list_view
+                .scroll_to(pos, gtk::ListScrollFlags::NONE, None);
+        }
+    }
+
+    /// Scrolls the history by a page, as Page Up and Page Down do in it.
+    fn scroll_page(&self, up: bool) {
+        // As a scroll of the user, it stops the slide to a new message.
+        self.stop_slide();
+        let adj = self.imp().list_view.vadjustment().unwrap();
+        let step = adj.page_increment();
+        adj.set_value(adj.value() + if up { -step } else { step });
     }
 
     /// Moves the focus from the composer to the newest message.
     fn focus_history(&self) -> bool {
-        let Some((pos, _)) = self.shown_messages().pop() else {
-            return false;
+        match self.shown_messages().pop() {
+            Some((pos, _)) => self.focus_position(pos),
+            None => false,
+        }
+    }
+
+    /// Moves the focus to the message before (`older`) or after the focused
+    /// one. From elsewhere it goes to the newest message in view, and after
+    /// the newest message back to the composer.
+    fn focus_relative(&self, older: bool) {
+        let messages = self.shown_messages();
+        let focused = self
+            .imp()
+            .list_view
+            .focus_child()
+            .and_then(|widget| widget.first_child())
+            .and_downcast::<ui::ChatHistoryRow>()
+            .and_then(|row| row.item())
+            .and_downcast::<model::ChatHistoryItem>()
+            .and_then(|item| item.message().map(|m| m.id()));
+
+        let index_of = |id: i64| messages.iter().position(|(_, m)| m.id() == id);
+        let target = match (focused.and_then(index_of), older) {
+            (Some(i), true) => i.checked_sub(1),
+            (Some(i), false) if i + 1 < messages.len() => Some(i + 1),
+            (Some(_), false) => {
+                self.imp().chat_action_bar.message_entry().grab_focus();
+                None
+            }
+            (None, true) => self
+                .newest_message_on_screen()
+                .and_then(index_of)
+                .or(messages.len().checked_sub(1)),
+            (None, false) => None,
         };
+        if let Some(i) = target {
+            self.stop_slide();
+            self.focus_position(messages[i].0);
+        }
+    }
+
+    /// Moves the focus to the row at `pos` of the history.
+    fn focus_position(&self, pos: u32) -> bool {
         let list_view = &*self.imp().list_view;
         list_view.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
 
-        // The row of the newest message is normally shown already, and then
-        // the list view does not move the focus to it.
+        // The row is often shown already, and then the list view does not
+        // move the focus to it.
         let item = list_view.model().and_then(|model| model.item(pos));
         let mut child = list_view.first_child();
         while let Some(widget) = child {
             let row = widget.first_child().and_downcast::<ui::ChatHistoryRow>();
             if item.is_some() && row.and_then(|row| row.item()) == item {
                 let focused = widget.grab_focus();
-                log::debug!("Focus on the newest message: {focused}");
+                log::debug!("Focus on the message at {pos}: {focused}");
                 return focused;
             }
             child = widget.next_sibling();
         }
         true
+    }
+
+    /// The id of the message that has the focus, for the automation.
+    pub(crate) fn focused_message_id(&self) -> Option<i64> {
+        let message = self.focused_message_row()?.message();
+        Some(message.downcast::<model::Message>().ok()?.id())
     }
 
     /// The message row of the history that has the focus.
@@ -3654,6 +3810,20 @@ fn menu_has_action(menu: &gio::MenuModel, action: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_go_through_the_own_messages_in_order() {
+        let own = [10, 20, 30];
+        assert_eq!(edit_candidates(&own, None, true), [2, 1, 0]);
+        assert!(edit_candidates(&own, None, false).is_empty());
+        assert_eq!(edit_candidates(&own, Some(30), true), [1, 0]);
+        assert_eq!(edit_candidates(&own, Some(10), false), [1, 2]);
+        assert!(edit_candidates(&own, Some(10), true).is_empty());
+        assert!(edit_candidates(&own, Some(30), false).is_empty());
+        // The edited message is not loaded (any more).
+        assert_eq!(edit_candidates(&own, Some(25), true), [1, 0]);
+        assert_eq!(edit_candidates(&own, Some(25), false), [2]);
+    }
 
     /// The slide goes from where the view was to the bottom, and never past
     /// it; a bottom that went up meanwhile is jumped to.
