@@ -89,6 +89,14 @@ directory.
   both. The fake keeps a `td.binlog` in the database directory, as TDLib
   does, so the restarted application finds the session again.
 
+- **history-is-filled-whatever-the-way-back**: as TDLib, the fake answers
+  the first `getChatHistory` of an opened chat with three messages and every
+  one after 150 ms (`history_first_page`, `history_delay_ms` of
+  `history-comes-back.json`). A long chat opened again after other chats,
+  waited for or switched faster than the answers come, is filled and loads
+  older messages on a scroll up, also on one made before the view reached
+  the bottom; opened at two new messages, it does not stay at the three
+  messages of the first answer, which cannot be scrolled.
 - **search-opens-the-found-chat**: a chat found by the sidebar search
   (a person's chat, the Saved Messages, a contact without a chat yet, whose
   private chat is then created) opens with a tap on its result: the search

@@ -61,6 +61,17 @@ pub struct Scenario {
     /// The chat folders, with the chats in each of them.
     #[serde(default)]
     pub folders: Vec<FolderSpec>,
+    /// When not 0, the first getChatHistory after each openChat of a chat
+    /// answers with at most that many messages, the newest of those asked
+    /// for. TDLib answers with fewer messages than asked whenever it likes,
+    /// e.g. with the few it has in memory of a chat that was closed for a
+    /// while, also when there are more.
+    #[serde(default)]
+    pub history_first_page: usize,
+    /// How long, in milliseconds, the answer to getChatHistory takes, as from
+    /// TDLib when it asks the server.
+    #[serde(default)]
+    pub history_delay_ms: u64,
 }
 
 /// A chat folder. As TDLib, the fake counts its unread chats by the unread
