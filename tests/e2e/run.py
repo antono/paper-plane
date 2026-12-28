@@ -779,6 +779,42 @@ def test_polls_vote_retract_and_stop(app):
     app.assert_all_requests_supported()
 
 
+def test_links_and_tables(app):
+    """Mentions are links, the menu opened on a link copies it apart from the
+    text, and the tables of rich messages are drawn as tables, on a phone
+    too."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    time.sleep(1)  # The messages are laid out.
+    app.screenshot("links-and-tables")
+
+    menu = app.out / "message-menu.png"
+
+    def menu_of(action, id_):
+        menu.unlink(missing_ok=True)
+        app.action(action, f"int64 {id_}")
+        image = app.wait_for("the menu", lambda: menu.exists() and menu.read_bytes())
+        menu.rename(app.out / f"{action}-{id_}.png")
+        return image
+
+    # The menu has one item more on a link than elsewhere on the message, and
+    # another one on a mention than on a link.
+    plain = menu_of("auto-message-menu", 1)
+    mention = menu_of("auto-link-menu", 1)
+    link = menu_of("auto-link-menu", 2)
+    assert len({plain, mention, link}) == 3
+    menu_of("auto-link-menu", 3)
+    app.action("auto-row-action", "('copy-username', int64 3)")
+    app.wait_for("the username copied", lambda: "Copied to clipboard" in app.state().get("toast", []))
+
+    app.action("auto-window-size", "(360, 720)")
+    time.sleep(0.5)  # The layout of the phone settles.
+    app.screenshot("links-and-tables-phone")
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_gifs_autoplay(app):
     """With autoplay on (the default), a GIF plays muted and looping once it
     is downloaded and visible, with no click; a click pauses it."""
@@ -3228,6 +3264,7 @@ TESTS = [
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
     ("gifs-autoplay", "animation.json", test_gifs_autoplay),
+    ("links-and-tables", "links-and-tables.json", test_links_and_tables),
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),

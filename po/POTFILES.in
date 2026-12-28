@@ -123,6 +123,7 @@ src/ui/session/content/message_row/media_download_button.blp
 src/ui/session/content/message_row/media_download_button.rs
 src/ui/session/content/message_row/media_picture.blp
 src/ui/session/content/message_row/media_picture.rs
+src/ui/session/content/message_row/message_link.rs
 src/ui/session/content/message_row/mod.blp
 src/ui/session/content/message_row/mod.rs
 src/ui/session/content/message_row/photo.blp
@@ -130,6 +131,7 @@ src/ui/session/content/message_row/photo.rs
 src/ui/session/content/message_row/quick_reactions.rs
 src/ui/session/content/message_row/reply.blp
 src/ui/session/content/message_row/reply.rs
+src/ui/session/content/message_row/rich_table.rs
 src/ui/session/content/message_row/sticker.blp
 src/ui/session/content/message_row/sticker.rs
 src/ui/session/content/message_row/text.blp

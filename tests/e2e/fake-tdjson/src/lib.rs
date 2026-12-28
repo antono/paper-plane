@@ -127,6 +127,7 @@ impl Engine {
                 reactions: vec![],
                 edited: false,
                 poll: None,
+                content: None,
                 pinned: false,
             });
             let mut all: Vec<_> = filler.collect();
@@ -184,6 +185,9 @@ impl Engine {
                     } else if m.animated_emoji {
                         message.content =
                             scenario::animated_emoji_content(file_id, EMOJI.len() as i64, &m.text);
+                    } else if let Some(content) = &m.content {
+                        message.content = serde_json::from_value(content.clone())
+                            .expect("the content of a message of the scenario");
                     } else if let enums::MessageContent::MessageText(data) = &mut message.content {
                         data.text.entities = scenario::url_entities(&m.text);
                     }

@@ -242,8 +242,16 @@ impl Application {
             "auto-message-menu",
             Some(glib::VariantTy::INT64),
             |app, p| match p.and_then(|p| p.get::<i64>()) {
-                Some(id) => app.auto_message_menu(id),
+                Some(id) => app.auto_message_menu(id, false),
                 None => log::warn!("auto-message-menu: missing message id"),
+            },
+        );
+        self.add_auto_action(
+            "auto-link-menu",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_message_menu(id, true),
+                None => log::warn!("auto-link-menu: missing message id"),
             },
         );
         self.add_auto_action(
@@ -682,9 +690,6 @@ impl Application {
             .and_downcast::<model::ClientStateSession>()
     }
 
-    /// Opens the menu of a shown message of the open chat, as a tap does, and
-    /// renders it to `<output_dir>/message-menu.png` once its reactions are
-    /// in.
     /// Clicks the avatar of the sender of the shown message `id`, as the
     /// release of a click or a tap on it does.
     fn auto_avatar_click(&self, id: i64) {
@@ -713,7 +718,10 @@ impl Application {
         click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     }
 
-    fn auto_message_menu(&self, id: i64) {
+    /// Opens the menu of a shown message of the open chat, as a tap does (or
+    /// a right click on its first link, if `on_link`), and renders it to
+    /// `<output_dir>/message-menu.png` once its reactions are in.
+    fn auto_message_menu(&self, id: i64, on_link: bool) {
         let Some(history) = self.chat_history() else {
             log::warn!("auto-message-menu: no chat history");
             return;
@@ -729,7 +737,12 @@ impl Application {
             log::warn!("auto-message-menu: message {id} is not shown");
             return;
         };
-        base.open_menu();
+        if !on_link {
+            base.open_menu();
+        } else if !base.open_link_menu() {
+            log::warn!("auto-link-menu: message {id} has no link");
+            return;
+        }
 
         let menu = history.message_menu().clone();
         let reactions = history.quick_reactions().clone();

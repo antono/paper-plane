@@ -22,6 +22,30 @@ menu model {
     }
 
     item {
+      label: _("Copy _Link");
+      action: "message-row.copy-link";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Username");
+      action: "message-row.copy-username";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Email Address");
+      action: "message-row.copy-email";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Phone Number");
+      action: "message-row.copy-phone";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("_Copy Text");
       action: "message-row.copy-text";
     }

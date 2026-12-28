@@ -274,6 +274,9 @@ pub struct MessageSpec {
     /// A poll whose question is `text`.
     #[serde(default)]
     pub poll: Option<PollSpec>,
+    /// The content as an object of TDLib, instead of that of `text`.
+    #[serde(default)]
+    pub content: Option<serde_json::Value>,
     /// Whether the message is pinned.
     #[serde(default)]
     pub pinned: bool,

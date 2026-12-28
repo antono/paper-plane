@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use gettextrs::gettext;
+use glib::clone;
 use glib::closure;
 use gtk::glib;
 use gtk::prelude::*;
@@ -9,9 +10,13 @@ use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
 use crate::model;
+use crate::rich_message;
 use crate::ui;
 use crate::ui::MessageBaseExt;
 use crate::utils;
+
+/// The space between the texts and tables of a rich message.
+const PARTS_SPACING: i32 = 6;
 
 mod imp {
     use super::*;
@@ -97,15 +102,18 @@ impl ui::MessageBaseExt for MessageText {
             imp.message_bubble.update_from_message(message, false);
             message.fetch_full_rich_message();
 
-            // Set content label expression
-            let text_binding = model::Message::this_expression("content")
-                .chain_closure::<String>(closure!(
-                    |_: model::Message, content: model::BoxedMessageContent| {
-                        format_message_content_text(content.0)
-                    }
-                ))
-                .bind(&*imp.message_bubble, "label", Some(message));
-            bindings.push(text_binding);
+            self.update_content(message);
+            let content_watch = model::Message::this_expression("content").watch(
+                Some(message),
+                clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    #[weak]
+                    message,
+                    move || obj.update_content(&message)
+                ),
+            );
+            bindings.push(content_watch);
         } else if let Some(sponsored_message) = message.downcast_ref::<model::SponsoredMessage>() {
             imp.message_bubble
                 .update_from_sponsored_message(sponsored_message);
@@ -128,13 +136,62 @@ impl ui::MessageBaseExt for MessageText {
     }
 }
 
+impl MessageText {
+    /// Shows the text of the message, and the tables of a rich message in
+    /// between.
+    fn update_content(&self, message: &model::Message) {
+        let bubble = &self.imp().message_bubble;
+
+        let tdlib::enums::MessageContent::MessageRichMessage(content) = message.content().0 else {
+            bubble.set_prefix(None);
+            bubble.set_label(format_message_content_text(message.content().0));
+            return;
+        };
+
+        let mut parts = rich_message::parts(&content.message);
+        // The last text is the one with the time and the ticks. After a table
+        // they get a line of their own.
+        let last = match parts.pop_if(|part| matches!(part, rich_message::Part::Text(_))) {
+            Some(rich_message::Part::Text(text)) => text,
+            _ => ui::MessageLabel::EMPTY_LINE.to_owned(),
+        };
+        if parts.is_empty() {
+            bubble.set_prefix(None);
+        } else {
+            bubble.set_prefix(Some(&parts_box(&parts)));
+        }
+        bubble.set_label(last);
+    }
+}
+
+fn parts_box(parts: &[rich_message::Part]) -> gtk::Widget {
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, PARTS_SPACING);
+    box_.set_margin_bottom(PARTS_SPACING);
+
+    let append_text = |text: &str| {
+        let label: ui::MessageLabel = glib::Object::new();
+        label.set_label(text.to_owned());
+        box_.append(&label);
+    };
+    for part in parts {
+        match part {
+            rich_message::Part::Text(text) => append_text(text),
+            rich_message::Part::Table(table) => {
+                if !table.caption.is_empty() {
+                    append_text(&table.caption);
+                }
+                box_.append(&super::RichTable::new(table));
+            }
+        }
+    }
+
+    box_.upcast()
+}
+
 fn format_message_content_text(content: tdlib::enums::MessageContent) -> String {
     match content {
         tdlib::enums::MessageContent::MessageText(content) => {
             utils::parse_formatted_text(content.text)
-        }
-        tdlib::enums::MessageContent::MessageRichMessage(content) => {
-            crate::rich_message::markup(&content.message)
         }
         _ => format!("<i>{}</i>", gettext("This message is unsupported")),
     }
