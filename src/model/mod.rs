@@ -60,6 +60,7 @@ use tdlib::types::UpdateNotificationGroup;
 pub(crate) use self::avatar::Avatar;
 pub(crate) use self::basic_group::BasicGroup;
 pub(crate) use self::chat::Chat;
+pub(crate) use self::chat::ChatSearchOffset;
 pub(crate) use self::chat::ChatType;
 pub(crate) use self::chat::FilteredSearchPage;
 pub(crate) use self::chat::MediaSearchPage;

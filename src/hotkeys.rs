@@ -376,6 +376,13 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         &["<Alt>2"],
     ),
     hotkey(
+        "chat-history.search",
+        G::Session,
+        S::Chat,
+        NC_("shortcut window", "Search in the Chat"),
+        &["<Control>f"],
+    ),
+    hotkey(
         "chat-history.view-info",
         G::Chat,
         S::Chat,

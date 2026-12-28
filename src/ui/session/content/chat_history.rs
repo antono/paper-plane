@@ -138,6 +138,27 @@ const HIGHLIGHT_DURATION: std::time::Duration = std::time::Duration::from_millis
 /// bottom, see `ChatHistory::slide_down`.
 const SLIDE_DOWN_DURATION_MS: u32 = 250;
 
+/// What the search in the chat shows, see `ChatHistory::begin_search`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SearchMode {
+    /// There is no search.
+    #[default]
+    Off,
+    /// The results, instead of the history.
+    Results,
+    /// The history at one of the results.
+    Message,
+}
+
+/// Where the history was when the search began.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SearchOrigin {
+    #[default]
+    Newest,
+    /// At this message, which was the newest one on screen.
+    Message(i64),
+}
+
 mod imp {
     use super::*;
 
@@ -205,6 +226,10 @@ mod imp {
         /// The selected messages. It lives as long as the widget, so that the
         /// recycled rows of the list view always talk to the same object.
         pub(super) selection: MessageSelection,
+        pub(super) search_mode: Cell<SearchMode>,
+        pub(super) search_origin: Cell<SearchOrigin>,
+        /// Whether the search moved the history away from `search_origin`.
+        pub(super) search_moved: Cell<bool>,
         /// Whether the chat picker of the forwarding is open. Escape then
         /// belongs to the dialog, not to the selection behind it.
         pub(super) is_picking_chat: Cell<bool>,
@@ -232,6 +257,24 @@ mod imp {
         pub(super) side_topics_bar: TemplateChild<ui::ForumTopicsBar>,
         #[template_child]
         pub(super) header_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) search_results_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) search_entry: TemplateChild<gtk::SearchEntry>,
+        #[template_child]
+        pub(super) search_steps: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) search_count_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) narrow_search_bar: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) narrow_search_steps: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) content_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) chat_search: TemplateChild<ui::ChatSearch>,
+        #[template_child]
+        pub(super) pinned_bin: TemplateChild<adw::Bin>,
         #[template_child]
         pub(super) selection_title: TemplateChild<adw::WindowTitle>,
         #[template_child]
@@ -370,6 +413,21 @@ mod imp {
                     widget.imp().selection.clear();
                 },
             );
+            klass.install_action("chat-history.search", None, |widget, _, _| {
+                widget.begin_search();
+            });
+            klass.install_action("chat-history.search-back", None, |widget, _, _| {
+                widget.search_back();
+            });
+            klass.install_action("chat-history.search-close", None, |widget, _, _| {
+                widget.close_search();
+            });
+            klass.install_action("chat-history.search-older", None, |widget, _, _| {
+                widget.step_search(true);
+            });
+            klass.install_action("chat-history.search-newer", None, |widget, _, _| {
+                widget.step_search(false);
+            });
             klass.install_action("chat-history.reply-prev", None, |widget, _, _| {
                 widget.reply_relative(-1);
             });
@@ -502,6 +560,7 @@ mod imp {
 
             obj.setup_expressions();
             obj.setup_topics_bars();
+            obj.setup_search();
 
             // Clicking or tapping the title opens the profile, as in Telegram.
             // On phones the menu is otherwise the only way to it.
@@ -674,7 +733,11 @@ mod imp {
                 obj,
                 move |_| obj.load_more_if_needed()
             ));
-            obj.connect_map(|obj| obj.load_more_if_needed());
+            self.list_view.connect_map(clone!(
+                #[weak]
+                obj,
+                move |_| obj.load_more_if_needed()
+            ));
         }
 
         fn dispose(&self) {
@@ -764,6 +827,19 @@ impl ChatHistory {
         }
         let bar = &*imp.chat_action_bar;
         let selecting = imp.selection.active();
+        // The keys of the composer are not for the query, nor for a chat
+        // that is behind the results.
+        let in_search = match imp.search_mode.get() {
+            SearchMode::Off => false,
+            SearchMode::Results => true,
+            SearchMode::Message => imp
+                .search_entry
+                .state_flags()
+                .contains(gtk::StateFlags::FOCUS_WITHIN),
+        };
+        if in_search && group == hotkeys::Group::Chat {
+            return false;
+        }
         match group {
             hotkeys::Group::Selection => selecting && hotkeys::activate(self, action, arg),
             hotkeys::Group::Composer => match action {
@@ -783,6 +859,11 @@ impl ChatHistory {
                     return false;
                 }
                 if action == "chat-history.focus-composer" {
+                    // Escape goes back to the results first.
+                    if imp.search_mode.get() != SearchMode::Off {
+                        self.search_back();
+                        return true;
+                    }
                     return hotkeys::activate(self, action, arg);
                 }
                 let Some(row) = self.focused_message_row() else {
@@ -834,6 +915,17 @@ impl ChatHistory {
     }
 
     fn update_pinned_bar(&self) {
+        // The results of a search hide the history.
+        if self.imp().search_mode.get() == SearchMode::Results {
+            return;
+        }
+        self.imp()
+            .pinned_bar
+            .set_bottom_message(self.newest_message_on_screen());
+    }
+
+    /// The id of the newest message on screen, if the history is laid out.
+    fn newest_message_on_screen(&self) -> Option<i64> {
         let imp = self.imp();
         let viewport = &*imp.scrolled_window;
         let height = viewport.height() as f32;
@@ -858,7 +950,7 @@ impl ChatHistory {
                 bottom = Some(bottom.map_or(id, |bottom| bottom.max(id)));
             }
         }
-        imp.pinned_bar.set_bottom_message(bottom);
+        bottom
     }
 
     /// The messages of the history that are shown, the oldest first, with
@@ -972,15 +1064,329 @@ impl ChatHistory {
     }
 
     /// Shows the selection header and action bar while messages are selected.
+    /// Shows the header, the content and the bottom bar of the selection, of
+    /// the search or of the plain history.
+    fn update_panes(&self) {
+        let imp = self.imp();
+        let selecting = imp.selection.active();
+        let mode = imp.search_mode.get();
+        let results = mode == SearchMode::Results;
+
+        imp.header_stack
+            .set_visible_child_name(match (selecting, mode) {
+                (true, _) => "selection",
+                (false, SearchMode::Off) => "normal",
+                (false, _) => "search",
+            });
+        imp.content_stack
+            .set_visible_child_name(if results { "search" } else { "history" });
+        imp.bottom_stack
+            .set_visible_child_name(if selecting { "selection" } else { "composer" });
+        // They belong to the history.
+        imp.bottom_stack.set_visible(!results);
+        imp.pinned_bin.set_visible(!results);
+    }
+
+    fn setup_search(&self) {
+        let imp = self.imp();
+
+        imp.search_entry.connect_search_changed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                obj.apply_search_query();
+            }
+        ));
+
+        // Before the entry, which would move its cursor or clear itself.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, modifiers| {
+                let plain = !modifiers.intersects(
+                    gdk::ModifierType::CONTROL_MASK
+                        | gdk::ModifierType::ALT_MASK
+                        | gdk::ModifierType::SHIFT_MASK,
+                );
+                if plain && obj.handle_search_key(key) {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        imp.search_entry.add_controller(keys);
+
+        // Escape with the focus elsewhere in the chat, when nothing in it
+        // (a reply, the selection) took the key.
+        let escape = gtk::EventControllerKey::new();
+        escape.connect_key_pressed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, _| {
+                let imp = obj.imp();
+                if key != gdk::Key::Escape
+                    || imp.search_mode.get() == SearchMode::Off
+                    || imp.selection.active()
+                {
+                    return glib::Propagation::Proceed;
+                }
+                obj.search_back();
+                glib::Propagation::Stop
+            }
+        ));
+        self.add_controller(escape);
+
+        imp.chat_search.connect_changed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| obj.update_search_header()
+        ));
+        imp.chat_search.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |search, position| {
+                search.select(position);
+                obj.show_search_result();
+            }
+        ));
+    }
+
+    /// Searches in the chat, or in the topic that is shown: a query takes the
+    /// place of the title, and its results the one of the history. During a
+    /// search the query is focused again. Returns whether there is a chat to
+    /// search in.
+    pub(crate) fn begin_search(&self) -> bool {
+        let imp = self.imp();
+        let Some(chat) = self.chat() else {
+            return false;
+        };
+        let topic = self.topic();
+        // The messages of a forum are only shown in their topics.
+        if topic.is_none() && chat.is_forum() {
+            return false;
+        }
+
+        imp.selection.clear();
+        if imp.search_mode.get() == SearchMode::Off {
+            imp.search_moved.set(false);
+            imp.search_origin
+                .set(match self.newest_message_on_screen() {
+                    Some(id) if !self.sticky() && !imp.is_filling.get() => {
+                        SearchOrigin::Message(id)
+                    }
+                    _ => SearchOrigin::Newest,
+                });
+            imp.chat_search.start(&chat, topic.as_ref());
+            imp.search_entry.set_text("");
+            self.set_search_mode(SearchMode::Results);
+        }
+        imp.search_entry.grab_focus();
+        imp.search_entry.select_region(0, -1);
+        true
+    }
+
+    fn set_search_mode(&self, mode: SearchMode) {
+        self.imp().search_mode.set(mode);
+        self.update_panes();
+        self.update_search_header();
+    }
+
+    fn update_search_header(&self) {
+        let imp = self.imp();
+        let in_message = imp.search_mode.get() == SearchMode::Message;
+        let search = &*imp.chat_search;
+
+        let count = if in_message {
+            search.position_text()
+        } else {
+            search.count_text()
+        };
+        // Beside the query, or below it when the view is narrow.
+        let narrow = self.narrow();
+        imp.search_results_button.set_visible(in_message && !narrow);
+        imp.search_steps.set_visible(in_message && !narrow);
+        imp.search_count_label.set_visible(!narrow);
+        imp.search_count_label.set_label(&count);
+        imp.narrow_search_steps.set_visible(in_message);
+        imp.narrow_search_bar.set_visible(
+            narrow && imp.search_mode.get() != SearchMode::Off && (in_message || !count.is_empty()),
+        );
+        self.action_set_enabled(
+            "chat-history.search-older",
+            in_message && search.has_older(),
+        );
+        self.action_set_enabled(
+            "chat-history.search-newer",
+            in_message && search.has_newer(),
+        );
+    }
+
+    /// Shows the results of the query, if it is another one than theirs.
+    /// Returns whether it is.
+    fn apply_search_query(&self) -> bool {
+        let imp = self.imp();
+        let query = imp.search_entry.text();
+        if imp.search_mode.get() == SearchMode::Off || imp.chat_search.query() == query.trim() {
+            return false;
+        }
+        self.set_search_mode(SearchMode::Results);
+        imp.chat_search.set_query(&query);
+        true
+    }
+
+    /// Handles a key typed into the query. Returns whether it did.
+    fn handle_search_key(&self, key: gdk::Key) -> bool {
+        let imp = self.imp();
+        let in_message = imp.search_mode.get() == SearchMode::Message;
+        match key {
+            gdk::Key::Escape => self.search_back(),
+            // The results of the query as it is typed now come first.
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                if self.apply_search_query() {
+                } else if in_message {
+                    self.step_search(true);
+                } else {
+                    self.show_search_result();
+                }
+            }
+            gdk::Key::Up | gdk::Key::KP_Up if in_message => self.step_search(true),
+            gdk::Key::Down | gdk::Key::KP_Down if in_message => self.step_search(false),
+            // The older results are below in the list.
+            gdk::Key::Up | gdk::Key::KP_Up => self.step_search(false),
+            gdk::Key::Down | gdk::Key::KP_Down => self.step_search(true),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Goes to the next older or newer result: in the list, or in the history
+    /// when it shows one.
+    fn step_search(&self, older: bool) {
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let imp = obj.imp();
+                let mode = imp.search_mode.get();
+                if imp.chat_search.step(older).await
+                    && mode == SearchMode::Message
+                    && imp.search_mode.get() == mode
+                {
+                    obj.show_search_result();
+                }
+            }
+        ));
+    }
+
+    /// Shows the selected result in the history.
+    fn show_search_result(&self) {
+        let imp = self.imp();
+        let Some((_, message)) = imp.chat_search.selected() else {
+            return;
+        };
+        let focus_in_results = imp
+            .chat_search
+            .state_flags()
+            .contains(gtk::StateFlags::FOCUS_WITHIN);
+
+        imp.search_moved.set(true);
+        self.set_search_mode(SearchMode::Message);
+        // The arrows go on from the query. Not on a phone, whose keyboard
+        // would cover the message.
+        if focus_in_results && !self.narrow() {
+            imp.search_entry.grab_focus();
+            imp.search_entry.set_position(-1);
+        }
+        self.jump_to_message(message.id());
+    }
+
+    /// Goes from the message to the results, and from them out of the search.
+    fn search_back(&self) {
+        let imp = self.imp();
+        match imp.search_mode.get() {
+            SearchMode::Off => {}
+            SearchMode::Results => self.close_search(),
+            SearchMode::Message => {
+                self.set_search_mode(SearchMode::Results);
+                if let Some((position, _)) = imp.chat_search.selected() {
+                    imp.chat_search.select(position);
+                }
+                if !self.narrow() {
+                    imp.search_entry.grab_focus();
+                    imp.search_entry.set_position(-1);
+                }
+            }
+        }
+    }
+
+    /// Closes the search as the user asks for it: the history stays at the
+    /// result it shows, or goes back to where it was before the search.
+    fn close_search(&self) {
+        let imp = self.imp();
+        let mode = imp.search_mode.get();
+        if mode == SearchMode::Off {
+            return;
+        }
+        let go_back = mode == SearchMode::Results && imp.search_moved.get();
+        self.end_search();
+        if go_back {
+            match imp.search_origin.get() {
+                SearchOrigin::Newest => self.go_to_newest(),
+                SearchOrigin::Message(id) => self.show_message(id, false),
+            }
+        }
+        self.focus_composer();
+    }
+
+    /// Ends the search, if there is one, and shows the history as it is.
+    pub(crate) fn end_search(&self) {
+        let imp = self.imp();
+        if imp.search_mode.get() == SearchMode::Off {
+            return;
+        }
+        self.set_search_mode(SearchMode::Off);
+        imp.chat_search.reset();
+    }
+
+    /// Types `query` into the search in the chat, for the automation.
+    pub(crate) fn auto_search(&self, query: &str) {
+        self.imp().search_entry.set_text(query);
+        self.apply_search_query();
+    }
+
+    /// Presses a key in the query of the search, for the automation.
+    pub(crate) fn auto_search_key(&self, key: gdk::Key) -> bool {
+        self.handle_search_key(key)
+    }
+
+    /// The state of the search for the automation: the mode, the query, the
+    /// count that is shown and the id of the selected message; and the
+    /// results.
+    pub(crate) fn auto_search_state(&self) -> (String, Vec<(i64, String, String)>) {
+        let imp = self.imp();
+        let state = format!(
+            "{:?}\t{}\t{}\t{}",
+            imp.search_mode.get(),
+            imp.chat_search.query(),
+            imp.search_count_label.label(),
+            imp.chat_search.selected().map_or(0, |(_, m)| m.id()),
+        );
+        (state, imp.chat_search.results())
+    }
+
     fn update_selection_ui(&self) {
         let imp = self.imp();
         let n = imp.selection.n_selected();
         let active = imp.selection.active();
 
-        imp.header_stack
-            .set_visible_child_name(if active { "selection" } else { "normal" });
-        imp.bottom_stack
-            .set_visible_child_name(if active { "selection" } else { "composer" });
+        self.update_panes();
         imp.selection_title.set_title(&ngettext_f(
             "{n} selected",
             "{n} selected",
@@ -1558,8 +1964,9 @@ impl ChatHistory {
 
         let imp = self.imp();
 
-        // A selection belongs to one chat.
+        // A selection belongs to one chat, and so does a search.
         imp.selection.set_chat(chat);
+        self.end_search();
 
         if let Some(chat) = old_chat {
             chat.disconnect(imp.chat_handler.replace(None).unwrap());
@@ -1665,6 +2072,8 @@ impl ChatHistory {
             return;
         }
 
+        // A search belongs to one topic.
+        self.end_search();
         self.replace_topic(topic);
 
         if let Some(chat) = self.chat() {
@@ -1686,6 +2095,7 @@ impl ChatHistory {
         }
         self.imp().narrow.set(narrow);
         self.update_topics_bars();
+        self.update_search_header();
         self.notify("narrow");
     }
 
@@ -1955,8 +2365,9 @@ impl ChatHistory {
         if imp.is_loading_messages.get() {
             return;
         }
-        // A hidden view is not laid out: its size tells nothing.
-        if !self.is_mapped() {
+        // A hidden view (behind the results of a search, too) is not laid out:
+        // its size tells nothing.
+        if !imp.list_view.is_mapped() {
             return;
         }
         let Some(model) = imp.model.borrow().clone() else {
@@ -2339,7 +2750,7 @@ impl ChatHistory {
             }
             // A hidden view is not laid out, and nothing tells how much
             // fills it: `load_more_if_needed` goes on once it is shown.
-            if loaded && !self.is_mapped() {
+            if loaded && !self.imp().list_view.is_mapped() {
                 return;
             }
             let adj_value = adj.value();
@@ -2378,6 +2789,16 @@ impl ChatHistory {
     /// Shows the message with the specified id in the chat history, loading
     /// the messages around it instead of the whole history in between.
     fn jump_to_message(&self, message_id: i64) {
+        // From elsewhere (the profile) while the results are shown.
+        if self.imp().search_mode.get() == SearchMode::Results {
+            self.end_search();
+        }
+        self.show_message(message_id, true);
+    }
+
+    /// Shows the history at the message, tinted for a moment if `highlight`.
+    fn show_message(&self, message_id: i64, highlight: bool) {
+        let highlighted_id = if highlight { message_id } else { 0 };
         let Some(chat) = self.chat() else {
             return;
         };
@@ -2398,7 +2819,7 @@ impl ChatHistory {
                             let model = model::ChatHistoryModel::new_for_message_in_topic(
                                 &chat, &topic, message_id,
                             );
-                            obj.set_highlighted_message_id(message_id);
+                            obj.set_highlighted_message_id(highlighted_id);
                             obj.set_history_model(&chat, &model);
                         }
                         Err(e) => {
@@ -2412,7 +2833,7 @@ impl ChatHistory {
 
         let model = model::ChatHistoryModel::new_for_message(&chat, message_id);
 
-        self.set_highlighted_message_id(message_id);
+        self.set_highlighted_message_id(highlighted_id);
         self.set_history_model(&chat, &model);
     }
 

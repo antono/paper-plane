@@ -186,6 +186,8 @@ class App:
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
                 state.setdefault("search-results", []).append(fields[1])
+            elif fields[0] == "chat-search-result":
+                state.setdefault("chat-search-results", []).append((int(fields[1]), *fields[2:]))
             elif fields[0] == "contact":
                 state.setdefault("contacts", []).append(fields[1])
             elif fields[0] == "member":
@@ -3480,7 +3482,109 @@ def test_hotkeys_follow_the_config_file(app):
     app.quit()
 
 
+def test_search_in_the_open_chat(app):
+    """Ctrl+F searches in the open chat: the results take the place of the
+    history, a result is shown in the history with its place among them, the
+    keys step through them, and Escape goes back to the results and then to
+    where the history was. In a forum only the open topic is searched."""
+    app.wait_until_logged_in()
+    app.open_chat(1004)
+    app.wait_for("Dave's messages", lambda: (r := history_ids(app, 1004)) and 137 in r[1])
+
+    def search():
+        """(mode, query, count, selected message)"""
+        return tuple(app.state()["chat-search"])
+
+    def results():
+        return [r[0] for r in app.state().get("chat-search-results", [])]
+
+    def key(name):
+        app.action("auto-chat-search-key", f"'{name}'")
+
+    app.action("auto-composer-text", "''")
+    app.action("auto-hotkey", "'<Control>f'")
+    app.wait_for("the search", lambda: search() == ("Results", "", "", "0"))
+    app.wait_for("the focus in the query", lambda: "GtkSearchEntry" in app.state()["focus"][0])
+    app.action("auto-chat-search", "'BUILD'")
+    app.wait_for("the results", lambda: results() == [110, 60, 10])
+    if search() != ("Results", "BUILD", "3 messages", "110"):
+        raise Failure(f"unexpected results: {search()}")
+    time.sleep(0.5)  # The header fades in.
+    app.screenshot("chat-search-results")
+
+    # The second result, in the history; then the older one and back.
+    key("Down")
+    app.wait_for("the second result", lambda: search()[3] == "60")
+    key("Return")
+    app.wait_for("the second result in the chat", lambda: search()[0] == "Message")
+    if search() != ("Message", "BUILD", "2 of 3", "60"):
+        raise Failure(f"unexpected result: {search()}")
+    app.wait_for("the history at it", lambda: app.state()["history"][1] == "60")
+    time.sleep(0.5)  # The history settles at the message.
+    app.screenshot("chat-search-message")
+    app.action("auto-window-size", "(360, 720)")
+    app.wait_for("the phone layout", lambda: app.state()["window"][2].startswith("360x"))
+    time.sleep(0.5)
+    app.screenshot("chat-search-message-phone")
+    app.action("auto-window-size", "(1280, 800)")
+    app.wait_for("the wide layout", lambda: app.state().get("split", [""])[0] == "false")
+    key("Up")
+    app.wait_for("the oldest result", lambda: search()[2:] == ("3 of 3", "10"))
+    app.wait_for("the history at the oldest", lambda: app.state()["history"][1] == "10")
+    key("Up")  # There is no older one.
+    key("Down")
+    app.wait_for("the newer result", lambda: search()[2:] == ("2 of 3", "60"))
+
+    # Escape: the results again, then the newest messages, as before.
+    key("Escape")
+    app.wait_for("the results again", lambda: search()[0] == "Results" and len(results()) == 3)
+    key("Escape")
+    app.wait_for("the end of the search", lambda: search() == ("Off", "", "", "0"))
+    app.wait_for(
+        "the newest messages again",
+        lambda: app.state()["history"][0] == "true" and 137 in history_ids(app, 1004)[1],
+    )
+
+    # Nothing is found; another chat ends the search.
+    app.action("auto-hotkey", "'<Control>f'")
+    app.wait_for("another search", lambda: search()[0] == "Results")
+    app.action("auto-chat-search", "'nothing like it'")
+    app.wait_for("an empty search", lambda: search()[1:3] == ("nothing like it", ""))
+    time.sleep(0.5)
+    app.screenshot("chat-search-empty")
+    app.open_chat(-1001370)
+    app.wait_for("no search in another chat", lambda: search()[0] == "Off")
+
+    # A forum: its topics are searched, not the list of them.
+    app.wait_for("the topics", lambda: app.state().get("topic"))
+    app.action("auto-hotkey", "'<Control>f'")
+    app.wait_for("no search in the list of topics", lambda: search()[0] == "Off")
+    app.action("auto-open-topic", "3")
+    app.wait_for("the topic", lambda: app.state().get("open-topic", [None])[0] == "3")
+    app.action("auto-composer-text", "''")
+    app.action("auto-hotkey", "'<Control>f'")
+    app.wait_for("the search in the topic", lambda: search()[0] == "Results")
+    app.action("auto-chat-search", "'build'")
+    app.wait_for("the results of the topic", lambda: results() == [4, 2])
+    time.sleep(0.5)
+    app.screenshot("chat-search-topic")
+    key("Return")
+    app.wait_for("the result in the topic", lambda: search()[:3] == ("Message", "build", "1 of 2"))
+    app.action("auto-open-topic", "4")
+    app.wait_for("no search in another topic", lambda: search()[0] == "Off")
+
+    topics = [
+        (r["request"]["topic_id"] or {}).get("forum_topic_id")
+        for r in app.requests("searchChatMessages")
+        if r["request"]["query"] == "build"
+    ]
+    if topics != [3]:
+        raise Failure(f"the search asked for the topics {topics}")
+    app.assert_all_requests_supported()
+
+
 TESTS = [
+    ("search-in-the-open-chat", "chat-search.json", test_search_in_the_open_chat),
     ("pinned-messages", "pinned.json", test_pinned_messages),
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),

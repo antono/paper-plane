@@ -152,6 +152,19 @@ also on a phone; a contact without a chat gets its private chat created:
 `e2e:contacts-open-the-chosen-chat`, and the `contacts-open` mutation in
 tests/mutations.py.
 
+The search in the open chat (feature/chat-search): Ctrl+F or the button of
+the header puts a query in the place of the title, the found messages take the
+place of the history, and a result is shown in the history with its number
+among them; the keys step through them, Escape goes back to the results and
+then to where the history was; in a forum only the open topic is searched, and
+another chat or topic ends the search: `e2e:search-in-the-open-chat`; the
+count, exact once everything is loaded, `gtk:chat search: the count and the
+steps through the results`; the text around the match
+`unit:ui::session::content::chat_search::tests::matches_are_starts_of_words_in_any_case`,
+`unit:ui::session::content::chat_search::tests::snippets_start_near_the_match_and_are_escaped`;
+and the `chat-search` mutations in tests/mutations.py. The search of secret
+chats (`searchSecretMessages`) is not covered: the fake has no secret chats.
+
 Hotkeys for the main actions (feature/keyboard-hotkeys), changed in
 `hotkeys.toml` of the configuration directory, which is read again when it is
 saved, and shown in the shortcuts dialog as they are in force: reading the

@@ -5,6 +5,7 @@ mod chat_history;
 mod chat_history_row;
 mod chat_info_window;
 mod chat_picker_dialog;
+mod chat_search;
 mod event_row;
 mod forum_topic_icon;
 mod forum_topics_bar;
@@ -33,6 +34,7 @@ pub(crate) use self::chat_history::ChatHistory;
 pub(crate) use self::chat_history_row::ChatHistoryRow;
 pub(crate) use self::chat_info_window::ChatInfoWindow;
 pub(crate) use self::chat_picker_dialog::ChatPickerDialog;
+pub(crate) use self::chat_search::ChatSearch;
 pub(crate) use self::event_row::EventRow;
 pub(crate) use self::forum_topics_bar::ForumTopicsBar;
 pub(crate) use self::forum_topics_view::ForumTopicsView;
@@ -213,6 +215,16 @@ impl Content {
         self.imp().chat_history.selection().clear();
     }
 
+    /// Searches in the open chat, or topic. Returns whether one is open.
+    pub(crate) fn begin_chat_search(&self) -> bool {
+        self.imp().chat_history.begin_search()
+    }
+
+    /// Leaves the search in the chat, which would outlive the page as well.
+    pub(crate) fn end_chat_search(&self) {
+        self.imp().chat_history.end_search();
+    }
+
     fn set_chat(&self, chat: Option<&model::Chat>) {
         if self.chat().as_ref() == chat {
             return;
@@ -283,6 +295,7 @@ pub(crate) fn gtk_checks() {
     media_viewer_page::gtk_check();
     media_viewer::gtk_check();
     chat_history::gtk_check();
+    chat_search::gtk_check();
     forum_topics_view::gtk_check();
     forum_topics_bar::gtk_check();
     forum_topic_icon::gtk_check();

@@ -36,11 +36,82 @@
                             <property name="menu-model">chat-menu-model</property>
                           </object>
                         </child>
+                        <child type="end">
+                          <object class="GtkButton">
+                            <property name="icon-name">system-search-symbolic</property>
+                            <property name="action-name">chat-history.search</property>
+                            <property name="tooltip-text" translatable="yes">Search in the Chat</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child type="overlay">
                       <object class="PaplSnow" id="PaplSnow">
                         <property name="sensitive">False</property>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+            </child>
+            <!-- The search in the chat: the query, and the steps through the
+                 results while one of them is shown -->
+            <child>
+              <object class="GtkStackPage">
+                <property name="name">search</property>
+                <property name="child">
+                  <object class="AdwHeaderBar">
+                    <property name="show-back-button">False</property>
+                    <property name="centering-policy">loose</property>
+                    <child type="start">
+                      <object class="GtkButton" id="search_results_button">
+                        <property name="visible">False</property>
+                        <property name="icon-name">view-list-symbolic</property>
+                        <property name="action-name">chat-history.search-back</property>
+                        <property name="tooltip-text" translatable="yes">Back to the Results</property>
+                      </object>
+                    </child>
+                    <property name="title-widget">
+                      <object class="GtkSearchEntry" id="search_entry">
+                        <property name="hexpand">True</property>
+                        <property name="search-delay">300</property>
+                        <property name="width-chars">6</property>
+                        <property name="max-width-chars">40</property>
+                        <property name="placeholder-text" translatable="yes">Search in the Chat</property>
+                      </object>
+                    </property>
+                    <child type="end">
+                      <object class="GtkButton">
+                        <property name="icon-name">window-close-symbolic</property>
+                        <property name="action-name">chat-history.search-close</property>
+                        <property name="tooltip-text" translatable="yes">Close the Search</property>
+                      </object>
+                    </child>
+                    <child type="end">
+                      <object class="GtkBox" id="search_steps">
+                        <property name="visible">False</property>
+                        <child>
+                          <object class="GtkButton">
+                            <property name="icon-name">go-up-symbolic</property>
+                            <property name="action-name">chat-history.search-older</property>
+                            <property name="tooltip-text" translatable="yes">Older Result</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkButton">
+                            <property name="icon-name">go-down-symbolic</property>
+                            <property name="action-name">chat-history.search-newer</property>
+                            <property name="tooltip-text" translatable="yes">Newer Result</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child type="end">
+                      <object class="GtkLabel" id="search_count_label">
+                        <style>
+                          <class name="dim-label"/>
+                          <class name="numeric"/>
+                        </style>
                       </object>
                     </child>
                   </object>
@@ -68,6 +139,63 @@
             </child>
           </object>
         </child>
+        <!-- The steps through the results on a phone, where they do not fit
+             beside the query -->
+        <child type="top">
+          <object class="GtkBox" id="narrow_search_bar">
+            <property name="visible">False</property>
+            <property name="margin-start">6</property>
+            <property name="margin-end">6</property>
+            <property name="margin-bottom">6</property>
+            <child>
+              <object class="GtkButton">
+                <property name="visible" bind-source="narrow_search_steps"
+                  bind-property="visible" bind-flags="sync-create"/>
+                <property name="icon-name">view-list-symbolic</property>
+                <property name="action-name">chat-history.search-back</property>
+                <property name="tooltip-text" translatable="yes">Back to the Results</property>
+                <style>
+                  <class name="flat"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel">
+                <property name="hexpand">True</property>
+                <property name="label" bind-source="search_count_label"
+                  bind-property="label" bind-flags="sync-create"/>
+                <style>
+                  <class name="dim-label"/>
+                  <class name="numeric"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkBox" id="narrow_search_steps">
+                <child>
+                  <object class="GtkButton">
+                    <property name="icon-name">go-up-symbolic</property>
+                    <property name="action-name">chat-history.search-older</property>
+                    <property name="tooltip-text" translatable="yes">Older Result</property>
+                    <style>
+                      <class name="flat"/>
+                    </style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton">
+                    <property name="icon-name">go-down-symbolic</property>
+                    <property name="action-name">chat-history.search-newer</property>
+                    <property name="tooltip-text" translatable="yes">Newer Result</property>
+                    <style>
+                      <class name="flat"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
         <child type="top">
           <object class="PaplAudioPlayerBar"/>
         </child>
@@ -86,10 +214,14 @@
         </child>
         <!-- The pinned messages -->
         <child type="top">
-          <object class="PaplPinnedBar" id="pinned_bar">
-            <binding name="chat">
-              <lookup name="chat">PaplChatHistory</lookup>
-            </binding>
+          <object class="AdwBin" id="pinned_bin">
+            <property name="child">
+              <object class="PaplPinnedBar" id="pinned_bar">
+                <binding name="chat">
+                  <lookup name="chat">PaplChatHistory</lookup>
+                </binding>
+              </object>
+            </property>
           </object>
         </child>
         <property name="content">
@@ -112,107 +244,112 @@
               </object>
             </child>
             <child>
-              <object class="GtkOverlay">
-                <property name="hexpand">True</property>
-                <child type="overlay">
-                  <!-- The corner buttons: the unread mentions above the
-                       scroll to the bottom, which is shown when the view is
-                       not at the bottom -->
-                  <object class="GtkBox">
-                    <property name="orientation">vertical</property>
-                    <property name="valign">end</property>
-                    <property name="halign">end</property>
-                    <child>
-                      <object class="GtkOverlay" id="mention_corner">
-                        <property name="visible">False</property>
+              <object class="GtkStack" id="content_stack">
+                <child>
+                  <object class="GtkStackPage">
+                    <property name="name">history</property>
+                    <property name="child">
+                      <object class="GtkOverlay">
+                        <property name="hexpand">True</property>
                         <child type="overlay">
-                          <object class="GtkLabel" id="mention_count_label">
-                            <property name="halign">center</property>
-                            <property name="valign">start</property>
-                            <property name="ellipsize">middle</property>
-                            <style>
-                              <class name="unread-count"/>
-                            </style>
-                          </object>
-                        </child>
-                        <child>
-                          <object class="GtkButton">
-                            <property name="halign">center</property>
+                          <!-- The corner buttons: the unread mentions above the
+                               scroll to the bottom, which is shown when the view is
+                               not at the bottom -->
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property>
                             <property name="valign">end</property>
-                            <property name="label">@</property>
-                            <property name="action-name">chat-history.scroll-to-mention</property>
-                            <property name="tooltip-text" translatable="yes">Go to Unread Mention</property>
-                            <accessibility>
-                              <property name="label" translatable="yes">Go to unread mention</property>
-                            </accessibility>
-                            <style>
-                              <class name="circular"/>
-                              <class name="opaque"/>
-                              <class name="scroll-to-bottom"/>
-                              <class name="scroll-to-mention"/>
-                            </style>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="GtkRevealer" id="scroll_down_revealer">
-                        <property name="transition-type">slide-up</property>
-                        <child>
-                          <object class="GtkOverlay">
-                            <child type="overlay">
-                              <object class="GtkLabel" id="unread_count_label">
+                            <property name="halign">end</property>
+                            <child>
+                              <object class="GtkOverlay" id="mention_corner">
                                 <property name="visible">False</property>
-                                <property name="halign">center</property>
-                                <property name="valign">start</property>
-                                <property name="ellipsize">middle</property>
-                                <style>
-                                  <class name="unread-count"/>
-                                </style>
+                                <child type="overlay">
+                                  <object class="GtkLabel" id="mention_count_label">
+                                    <property name="halign">center</property>
+                                    <property name="valign">start</property>
+                                    <property name="ellipsize">middle</property>
+                                    <style>
+                                      <class name="unread-count"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton">
+                                    <property name="halign">center</property>
+                                    <property name="valign">end</property>
+                                    <property name="label">@</property>
+                                    <property name="action-name">chat-history.scroll-to-mention</property>
+                                    <property name="tooltip-text" translatable="yes">Go to Unread Mention</property>
+                                    <accessibility>
+                                      <property name="label" translatable="yes">Go to unread mention</property>
+                                    </accessibility>
+                                    <style>
+                                      <class name="circular"/>
+                                      <class name="opaque"/>
+                                      <class name="scroll-to-bottom"/>
+                                      <class name="scroll-to-mention"/>
+                                    </style>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                             <child>
-                              <object class="GtkButton">
-                                <property name="halign">center</property>
-                                <property name="valign">end</property>
-                                <property name="icon-name">go-down-symbolic</property>
-                                <property name="action-name">chat-history.scroll-down</property>
-                                <accessibility>
-                                  <property name="label" translatable="yes">Scroll to bottom</property>
-                                </accessibility>
-                                <style>
-                                  <class name="circular"/>
-                                  <class name="opaque"/>
-                                  <class name="scroll-to-bottom"/>
-                                </style>
+                              <object class="GtkRevealer" id="scroll_down_revealer">
+                                <property name="transition-type">slide-up</property>
+                                <child>
+                                  <object class="GtkOverlay">
+                                    <child type="overlay">
+                                      <object class="GtkLabel" id="unread_count_label">
+                                        <property name="visible">False</property>
+                                        <property name="halign">center</property>
+                                        <property name="valign">start</property>
+                                        <property name="ellipsize">middle</property>
+                                        <style>
+                                          <class name="unread-count"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkButton">
+                                        <property name="halign">center</property>
+                                        <property name="valign">end</property>
+                                        <property name="icon-name">go-down-symbolic</property>
+                                        <property name="action-name">chat-history.scroll-down</property>
+                                        <accessibility>
+                                          <property name="label" translatable="yes">Scroll to bottom</property>
+                                        </accessibility>
+                                        <style>
+                                          <class name="circular"/>
+                                          <class name="opaque"/>
+                                          <class name="scroll-to-bottom"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                           </object>
                         </child>
-                      </object>
-                    </child>
-                  </object>
-                </child>
-                <child>
-                  <object class="PaplContentBackground" id="background">
-                    <property name="vexpand">True</property>
-                    <property name="child">
-                      <object class="GtkScrolledWindow" id="scrolled_window">
-                        <property name="hscrollbar-policy">never</property>
-                        <property name="child">
-                          <object class="AdwClampScrollable">
-                            <property name="maximum-size">800</property>
-                            <property name="tightening-threshold">600</property>
-                            <property name="vscroll-policy">natural</property>
+                        <child>
+                          <object class="PaplContentBackground" id="background">
+                            <property name="vexpand">True</property>
                             <property name="child">
-                              <object class="GtkListView" id="list_view">
-                                <property name="valign">end</property>
-                                <style>
-                                  <class name="chat-history"/>
-                                </style>
-                                <property name="factory">
-                                  <object class="GtkBuilderListItemFactory">
-                                    <property name="bytes"><![CDATA[
+                              <object class="GtkScrolledWindow" id="scrolled_window">
+                                <property name="hscrollbar-policy">never</property>
+                                <property name="child">
+                                  <object class="AdwClampScrollable">
+                                    <property name="maximum-size">800</property>
+                                    <property name="tightening-threshold">600</property>
+                                    <property name="vscroll-policy">natural</property>
+                                    <property name="child">
+                                      <object class="GtkListView" id="list_view">
+                                        <property name="valign">end</property>
+                                        <style>
+                                          <class name="chat-history"/>
+                                        </style>
+                                        <property name="factory">
+                                          <object class="GtkBuilderListItemFactory">
+                                            <property name="bytes"><![CDATA[
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <template class="GtkListItem">
@@ -227,13 +364,26 @@
   </template>
 </interface>
                         ]]></property>
+                                          </object>
+                                        </property>
+                                      </object>
+                                    </property>
                                   </object>
                                 </property>
                               </object>
                             </property>
                           </object>
-                        </property>
+                        </child>
                       </object>
+                    </property>
+                  </object>
+                </child>
+                <!-- The results of the search in the chat -->
+                <child>
+                  <object class="GtkStackPage">
+                    <property name="name">search</property>
+                    <property name="child">
+                      <object class="PaplChatSearch" id="chat_search"/>
                     </property>
                   </object>
                 </child>

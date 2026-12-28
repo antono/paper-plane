@@ -108,6 +108,12 @@ directory.
   chat is shown instead of the chat list (`auto-begin-search`,
   `auto-search-activate`, the `split`, `sidebar-page` and `selected-chat`
   lines of `auto-state`).
+- **search-in-the-open-chat**: Ctrl+F searches in the open chat
+  (`searchChatMessages`), or only in the open topic of a forum; the results
+  replace the history, one of them is shown in it with "2 of 3" in the header,
+  the keys step through them (`auto-chat-search`, `auto-chat-search-key`, the
+  `chat-search` and `chat-search-result` lines of `auto-state`), and Escape
+  goes back to the results and to the newest messages.
 - **contacts-open-the-chosen-chat**: a contact chosen in the contacts window
   (`auto-show-contacts`, `auto-contacts-activate`, the `contact` lines of
   `auto-state`) opens as a found chat does: the window closes, the chat is
