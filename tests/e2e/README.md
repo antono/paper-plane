@@ -84,6 +84,11 @@ directory.
   was created, so the second click did nothing. As Telegram, the fake sends
   the thumbnail of the GIF as a video, whose first frame must be the preview
   instead of the blurred minithumbnail.
+- **gifs-are-previewed-by-their-thumbnail**: with the automatic download of
+  videos off, a GIF is previewed by the first frame of its MPEG4 thumbnail.
+- **gifs-without-a-thumbnail-show-their-first-frame**: a GIF without a
+  thumbnail and one whose thumbnail fails to download (`animation_thumbnail`
+  of the scenario) are previewed by the first frame of their video.
 - **deleted-and-edited-messages-are-kept**: with `keep-deleted-messages` on,
   Alice edits and deletes her messages (the `remote` events of the scenario,
   played after the user sends a given text). The deleted message stays,

@@ -336,7 +336,10 @@ impl MediaVideoTile {
                 imp.download_button.set_visible(false);
 
                 // Show the preview until the media is playing, so that the
-                // tile is not empty.
+                // tile is not empty. Without a thumbnail, it is the first
+                // frame of the media itself.
+                imp.thumbnail
+                    .set_video_path(imp.loader.path().map(|path| path.to_string()));
                 self.try_show_thumbnail();
 
                 if imp.is_animation.get() {

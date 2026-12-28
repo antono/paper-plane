@@ -121,6 +121,7 @@ impl Engine {
                 ago: oldest_ago + 60 * (chat.filler - n + 1) as i32,
                 photo: false,
                 animation: false,
+                animation_thumbnail: Default::default(),
                 document: None,
                 voice: None,
                 topic: None,
@@ -182,6 +183,13 @@ impl Engine {
                     } else if m.animation {
                         message.content =
                             scenario::animation_content(file_id, ANIMATION.len() as i64, &m.text);
+                        if m.animation_thumbnail == scenario::AnimationThumbnail::Missing {
+                            if let enums::MessageContent::MessageAnimation(data) =
+                                &mut message.content
+                            {
+                                data.animation.thumbnail = None;
+                            }
+                        }
                     } else if let Some(poll) = &m.poll {
                         message.content = scenario::poll_content(&m.text, poll);
                     } else if m.animated_emoji {
@@ -1124,6 +1132,10 @@ impl Engine {
             ),
             "downloadFile" => {
                 let id = request["file_id"].as_i64().unwrap_or_default() as i32;
+                if self.is_failing_thumbnail_file(id) {
+                    self.error(client_id, extra, 400, "FILE_REFERENCE_EXPIRED");
+                    return true;
+                }
                 let (name, data) = if self.is_sticker_file(id) {
                     (format!("{id}.json"), EMOJI)
                 } else if self.is_animation_file(id) {
@@ -1969,6 +1981,19 @@ impl Engine {
                 }
                 _ => false,
             })
+    }
+
+    /// Whether the scenario wants the download of this thumbnail to fail.
+    fn is_failing_thumbnail_file(&self, file_id: i32) -> bool {
+        self.scenario.chats.iter().any(|chat| {
+            chat.messages.iter().any(|m| {
+                m.animation_thumbnail == scenario::AnimationThumbnail::Fails
+                    && scenario::animation_thumbnail_file_id(scenario::photo_file_id(
+                        chat.with.id,
+                        m.id,
+                    )) == file_id
+            })
+        })
     }
 
     /// Whether the file is the thumbnail of an animation of a message.

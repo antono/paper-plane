@@ -55,6 +55,11 @@ mod imp {
         /// Whether the thumbnail of the current generation is being decoded,
         /// so that it is decoded only once however often it is asked for.
         pub(super) decoding: Cell<bool>,
+        /// Whether the downloaded thumbnail of the current generation could
+        /// not be decoded.
+        pub(super) thumbnail_failed: Cell<bool>,
+        /// The path of the downloaded video the thumbnail belongs to, if any.
+        pub(super) video_path: RefCell<Option<String>>,
     }
 
     #[glib::object_subclass]
@@ -93,6 +98,24 @@ mod imp {
 
         fn request_mode(&self) -> gtk::SizeRequestMode {
             gtk::SizeRequestMode::HeightForWidth
+        }
+    }
+}
+
+/// A file the preview can be decoded from.
+enum Source {
+    /// The thumbnail, by path and format.
+    Thumbnail(String, tdlib::enums::ThumbnailFormat),
+    /// The video itself, by path.
+    Video(String),
+}
+
+impl Source {
+    /// Decodes the preview. Blocks, so it must be called on a worker thread.
+    fn decode(&self) -> Result<gdk::MemoryTexture, String> {
+        match self {
+            Self::Thumbnail(path, format) => decode_thumbnail(path, format),
+            Self::Video(path) => crate::ui::decode_video_frame(path),
         }
     }
 }
@@ -185,10 +208,38 @@ impl MediaThumbnail {
         imp.generation.set(imp.generation.get() + 1);
         imp.thumbnail_texture.replace(None);
         imp.decoding.set(false);
+        imp.thumbnail_failed.set(false);
+        imp.video_path.replace(None);
     }
 
-    /// Shows the thumbnail as a higher-quality preview if it has been
-    /// downloaded and decoded, falling back to the minithumbnail preview.
+    /// Sets the downloaded video the thumbnail belongs to. Its first frame is
+    /// the preview when there is no thumbnail, or none that can be shown.
+    pub(crate) fn set_video_path(&self, path: Option<String>) {
+        self.imp().video_path.replace(path);
+    }
+
+    /// The file to decode the preview from: the thumbnail if it can be
+    /// shown, else the video itself.
+    fn source(&self) -> Option<Source> {
+        let imp = self.imp();
+
+        if !imp.thumbnail_failed.get() {
+            if let Some(thumbnail) = imp.thumbnail.borrow().as_ref() {
+                if thumbnail.file.local.is_downloading_completed {
+                    return Some(Source::Thumbnail(
+                        thumbnail.file.local.path.clone(),
+                        thumbnail.format.clone(),
+                    ));
+                }
+            }
+        }
+
+        imp.video_path.borrow().clone().map(Source::Video)
+    }
+
+    /// Shows the thumbnail, or the first frame of the video without one, as
+    /// a higher-quality preview once it is downloaded and decoded. Until
+    /// then, and if neither can be decoded, the minithumbnail is shown.
     pub(crate) fn try_show_thumbnail(&self) {
         let imp = self.imp();
 
@@ -197,16 +248,10 @@ impl MediaThumbnail {
             return;
         }
 
-        let thumbnail_ref = imp.thumbnail.borrow();
-        let Some(thumbnail) = thumbnail_ref.as_ref() else {
+        let Some(source) = self.source() else {
             imp.picture.set_paintable(imp.preview.borrow().as_ref());
             return;
         };
-
-        if !thumbnail.file.local.is_downloading_completed {
-            imp.picture.set_paintable(imp.preview.borrow().as_ref());
-            return;
-        }
 
         // The preview is shown until the decoded thumbnail replaces it.
         if imp.picture.paintable().is_none() {
@@ -218,48 +263,42 @@ impl MediaThumbnail {
         }
 
         let generation = imp.generation.get();
-        let path = thumbnail.file.local.path.clone();
-        let format = thumbnail.format.clone();
-        drop(thumbnail_ref);
 
         utils::spawn(clone!(
             #[weak(rename_to = obj)]
             self,
             async move {
-                let result = gio::spawn_blocking(move || decode_thumbnail(&path, &format))
-                    .await
-                    .unwrap();
+                let (source, result) = gio::spawn_blocking(move || {
+                    let result = source.decode();
+                    (source, result)
+                })
+                .await
+                .unwrap();
 
-                if obj.imp().generation.get() != generation {
+                let imp = obj.imp();
+                if imp.generation.get() != generation {
                     return;
                 }
+                imp.decoding.set(false);
 
                 match result {
                     Ok(texture) => {
-                        obj.show_thumbnail_texture(Some(&texture));
+                        imp.picture.set_paintable(Some(&texture));
+                        imp.thumbnail_texture.replace(Some(texture.upcast()));
                     }
                     Err(e) => {
                         log::warn!("Error decoding a thumbnail: {e}");
-                        obj.show_thumbnail_texture(None);
+                        // Fall back to the next source, down to the
+                        // minithumbnail.
+                        match source {
+                            Source::Thumbnail(..) => imp.thumbnail_failed.set(true),
+                            Source::Video(_) => obj.set_video_path(None),
+                        }
+                        obj.try_show_thumbnail();
                     }
                 }
             }
         ));
-    }
-
-    /// Shows the thumbnail as a higher-quality preview if it has been
-    /// downloaded and decoded, falling back to the minithumbnail preview.
-    fn show_thumbnail_texture(&self, texture: Option<&gdk::MemoryTexture>) {
-        let imp = self.imp();
-        imp.decoding.set(false);
-
-        if let Some(texture) = texture {
-            imp.thumbnail_texture
-                .replace(Some(texture.clone().upcast()));
-            imp.picture.set_paintable(Some(texture));
-        } else {
-            imp.picture.set_paintable(imp.preview.borrow().as_ref());
-        }
     }
 
     /// Decodes the image located at `path` on a worker thread and shows it,
@@ -333,44 +372,28 @@ impl MediaThumbnail {
             #[weak]
             session,
             async move {
-                if let Ok(file) = session.download_file(file_id).await {
-                    if obj.imp().generation.get() != generation {
-                        // New media was set while the thumbnail was
-                        // being downloaded; discard the result.
-                        return;
-                    }
+                let result = session.download_file(file_id).await;
 
-                    if let Some(thumbnail) = obj.imp().thumbnail.borrow_mut().as_mut() {
-                        thumbnail.file = file;
-                    }
+                let imp = obj.imp();
+                if imp.generation.get() != generation {
+                    // New media was set while the thumbnail was being
+                    // downloaded; discard the result.
+                    return;
+                }
 
-                    let thumbnail = obj
-                        .imp()
-                        .thumbnail
-                        .borrow()
-                        .as_ref()
-                        .map(|t| (t.file.local.path.clone(), t.format.clone()));
-
-                    let Some((path, format)) = thumbnail else {
-                        return;
-                    };
-
-                    let result = gio::spawn_blocking(move || decode_thumbnail(&path, &format))
-                        .await
-                        .unwrap();
-
-                    if obj.imp().generation.get() != generation {
-                        return;
-                    }
-
-                    match result {
-                        Ok(texture) => {
-                            obj.show_thumbnail_texture(Some(&texture));
+                match result {
+                    Ok(file) if file.local.is_downloading_completed => {
+                        if let Some(thumbnail) = imp.thumbnail.borrow_mut().as_mut() {
+                            thumbnail.file = file;
                         }
-                        Err(e) => {
-                            log::warn!("Error decoding a thumbnail: {e}");
-                            obj.show_thumbnail_texture(None);
+                        obj.try_show_thumbnail();
+                    }
+                    result => {
+                        if let Err(e) = result {
+                            log::warn!("Error downloading a thumbnail: {e:?}");
                         }
+                        // Try again the next time the widget is shown.
+                        imp.pending_thumbnail_file_id.set(file_id);
                     }
                 }
             }
