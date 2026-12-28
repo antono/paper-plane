@@ -805,44 +805,9 @@ impl ClientStateSession {
                     }
                 }
             }
-            UnreadChatCount(data) => {
-                use tdlib::enums::ChatList::*;
-
-                match data.chat_list {
-                    Main => {
-                        self.main_chat_list()
-                            .set_unread_chat_count(data.unread_count);
-                    }
-                    Archive => {
-                        self.archive_chat_list()
-                            .set_unread_chat_count(data.unread_count);
-                    }
-                    Folder(data_) => {
-                        self.chat_folder_list()
-                            .get_or_create(data_.chat_folder_id)
-                            .set_unread_chat_count(data.unread_count);
-                    }
-                }
-            }
-            UnreadMessageCount(data) => {
-                use tdlib::enums::ChatList::*;
-
-                match data.chat_list {
-                    Main => {
-                        self.main_chat_list()
-                            .set_unread_message_count(data.unread_count);
-                    }
-                    Archive => {
-                        self.archive_chat_list()
-                            .set_unread_message_count(data.unread_count);
-                    }
-                    Folder(data_) => {
-                        self.chat_folder_list()
-                            .get_or_create(data_.chat_folder_id)
-                            .set_unread_message_count(data.unread_count);
-                    }
-                }
-            }
+            // `updateUnreadChatCount` and `updateUnreadMessageCount` are not
+            // used: a chat list counts its chats with a badge itself, see
+            // the `unread-chat-count` of `model::ChatList`.
             User(data) => {
                 self.upsert_user(data.user);
             }

@@ -152,6 +152,7 @@ impl Application {
         );
         self.add_auto_action("auto-state", None, |app, _| app.auto_state());
         self.add_auto_action("auto-list-chats", None, |app, _| app.auto_list_chats());
+        self.add_auto_action("auto-list-folders", None, |app, _| app.auto_list_folders());
         self.add_auto_action(
             "auto-open-chat",
             Some(glib::VariantTy::INT64),
@@ -1502,6 +1503,45 @@ impl Application {
             }
         }
         write_artifact("chats.txt", out.as_bytes());
+    }
+
+    /// Writes the chat lists, the main one and the folders in the order of
+    /// the folder bar, then the archive, to `<output_dir>/folders.txt`:
+    /// `<main|archive|folder id>\t<title>\t<counter>\t<chats>`, where the
+    /// counter is the one the list shows and the chats are the ids, joined
+    /// by commas, of its rows that show a badge.
+    fn auto_list_folders(&self) {
+        let Some(session) = self.active_session() else {
+            log::warn!("auto-list-folders: no active session");
+            return;
+        };
+        let mut lists: Vec<model::ChatList> = session
+            .chat_folder_list()
+            .iter::<model::ChatList>()
+            .flatten()
+            .collect();
+        lists.push(session.archive_chat_list());
+
+        let mut out = String::new();
+        for list in lists {
+            let kind = match list.list_type().0 {
+                tdlib::enums::ChatList::Main => "main".to_owned(),
+                tdlib::enums::ChatList::Archive => "archive".to_owned(),
+                tdlib::enums::ChatList::Folder(folder) => folder.chat_folder_id.to_string(),
+            };
+            let with_badge: Vec<String> = list
+                .chats_with_badge()
+                .iter()
+                .map(|chat| chat.id().to_string())
+                .collect();
+            out.push_str(&format!(
+                "{kind}\t{}\t{}\t{}\n",
+                list.title(),
+                list.unread_chat_count(),
+                with_badge.join(",")
+            ));
+        }
+        write_artifact("folders.txt", out.as_bytes());
     }
 
     fn auto_open_chat(&self, chat_id: ChatId) {

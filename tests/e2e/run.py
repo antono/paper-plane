@@ -2299,6 +2299,131 @@ def test_topic_mentions_are_found_when_the_server_lags(app):
     app.assert_all_requests_supported()
 
 
+def folder_rows(app):
+    """The chat lists (main, the folders by id, archive) with the counter
+    each shows and the ids of its rows that show a badge."""
+    path = app.out / "folders.txt"
+    path.unlink(missing_ok=True)
+    app.action("auto-list-folders")
+    app.wait_for("folders.txt", path.exists, 5)
+    lists = {}
+    for line in path.read_text().splitlines():
+        kind, title, counter, chats = line.split("\t")
+        lists[kind] = (title, int(counter), sorted(int(c) for c in chats.split(",") if c))
+    return lists
+
+
+def assert_counters_explained_by_rows(app):
+    """What a chat list shows as its counter is the number of its rows that
+    show a badge."""
+    lists = folder_rows(app)
+    for kind, (title, counter, chats) in lists.items():
+        assert counter == len(chats), (
+            f"the list {kind} {title!r} shows {counter}, but {len(chats)} of its rows "
+            f"have a badge: {chats}"
+        )
+    return lists
+
+
+def unread_of(app, chat_id):
+    return next((int(row[2]) for row in app.chat_rows() if row[0] == str(chat_id)), None)
+
+
+def test_folder_counter_is_explained_by_its_rows(app):
+    """The counter of a chat folder is the number of its chats that show a
+    badge. It used to be the count of TDLib, which counts a forum by the
+    unread count of the chat, while the row of a forum shows the unread
+    messages of its topics: a folder with a forum whose topics were all read
+    showed a counter and no chat with a badge."""
+    app.wait_until_logged_in()
+    app.wait_for(
+        "the folders with their chats",
+        lambda: (l := folder_rows(app)).keys() >= {"main", "2", "3"} and l,
+    )
+    # TDLib counts 2 unread messages in the forum, and its topics have none.
+    assert any(
+        r["request"]["chat_id"] == -1001370 for r in app.wait_for(
+            "the topics of the forum asked for", lambda: app.requests("getForumTopics"),
+        )
+    )
+    app.wait_for("the forum without unread messages", lambda: unread_of(app, -1001370) == 0)
+    lists = assert_counters_explained_by_rows(app)
+    assert lists["2"] == ("Work", 0, []), lists
+    assert lists["3"] == ("Friends", 1, [1003]), lists
+    assert lists["main"][1:] == (1, [1003]), lists
+    app.screenshot("folders")
+
+    # Reading the chat takes it out of the counters.
+    app.open_chat(1003)
+    app.wait_for("Carol's chat read", lambda: unread_of(app, 1003) == 0)
+    lists = assert_counters_explained_by_rows(app)
+    assert lists["3"] == ("Friends", 0, []) and lists["main"][1:] == (0, []), lists
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_forum_badge_is_the_sum_of_its_topics(app):
+    """The row of a forum shows the unread messages of its topics, also when
+    TDLib counts none in the chat. TDLib tells the end of the topics only
+    with an empty page, which the app never asked for unless TDLib counted
+    unread messages in the chat: the forum stayed without a badge while a
+    topic had one."""
+    app.wait_until_logged_in()
+    assert unread_of(app, -1001370) in (None, 0)
+    app.open_chat(-1001370)
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    assert ["3", "Bug Reports", "1", "0", "0"] in topics, topics
+    app.wait_for("the badge of the forum", lambda: unread_of(app, -1001370) == 1)
+    assert_counters_explained_by_rows(app)
+
+    # Reading the topic clears the badge of the forum too.
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the topic read", lambda: ["3", "Bug Reports", "0", "0", "0"] in topic_rows(app),
+    )
+    app.wait_for("the forum without a badge", lambda: unread_of(app, -1001370) == 0)
+    assert_counters_explained_by_rows(app)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_forum_badge_survives_a_failed_topic_load(app):
+    """A forum whose topics were all read loses the badge of the unread
+    count that TDLib keeps for the chat, also when loading the topics fails
+    at first ("Too Many Requests" of a flood wait): the app tries again. It
+    used to give up, and the forum kept a badge that no topic explained."""
+    app.wait_until_logged_in()
+    app.wait_for(
+        "the topics asked for again after the error",
+        lambda: len(app.requests("getForumTopics")) >= 2,
+    )
+    app.wait_for("the forum without a badge", lambda: unread_of(app, -1001370) == 0)
+    assert_counters_explained_by_rows(app)
+    app.open_chat(-1001370)
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    assert all(t[2] == "0" for t in topics), topics
+    app.quit()
+
+
+def test_forum_topics_load_without_a_request_per_topic(app):
+    """Loading the topics of a forum asks for its pages and not for every
+    topic. TDLib announces each topic of a page with updateForumTopic before
+    it answers, and the app fetched every topic it did not know yet again:
+    a burst of requests that Telegram answers with flood waits."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: len(topic_rows(app)) == 4)
+    time.sleep(1)
+    single = [r["request"]["forum_topic_id"] for r in app.requests("getForumTopic")]
+    assert not single, f"topics fetched one by one: {single}"
+    # One page has all the topics the forum counts: no page is asked for
+    # only to learn that the topics have ended.
+    pages = app.requests("getForumTopics")
+    assert len(pages) == 1, pages
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def topic_rows(app):
     """The topics of the open forum (id, name, unread, unread mentions, custom
     emoji of the icon), from state.txt."""
@@ -3037,6 +3162,10 @@ TESTS = [
     ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),
     ("group-made-public-and-private", "new-chats.json", test_group_made_public_and_private),
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
+    ("folder-counter-is-explained-by-its-rows", "folders.json", test_folder_counter_is_explained_by_its_rows),
+    ("forum-badge-is-the-sum-of-its-topics", "forum-unread-topic.json", test_forum_badge_is_the_sum_of_its_topics),
+    ("forum-badge-survives-a-failed-topic-load", "forum-flood.json", test_forum_badge_survives_a_failed_topic_load),
+    ("forum-topics-load-without-a-request-per-topic", "forum.json", test_forum_topics_load_without_a_request_per_topic),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
     ("keep-history-keeps-auto-deleted-messages", "auto-delete.json", test_keep_history_keeps_auto_deleted_messages),

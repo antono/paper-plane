@@ -200,7 +200,7 @@ impl ChatList {
         let chats = self.chats();
         let selected = self.selected_chat();
         match next_position(&chats, selected.as_ref(), delta, |chat| {
-            !unread_only || chat.unread_count() > 0 || chat.is_marked_as_unread()
+            !unread_only || chat.has_unread_badge()
         }) {
             Some(position) => self.open_position(position as u32),
             None => false,

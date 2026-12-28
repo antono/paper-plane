@@ -530,9 +530,11 @@ impl Row {
             let chat = item.chat_();
             let stack = &imp.status_stack;
 
+            // A badge is shown exactly when the chat has one for the
+            // counter of its chat lists.
             if chat.unread_mention_count() > 0 {
                 stack.set_visible_child(&*imp.unread_mention_label);
-            } else if chat.unread_count() > 0 || chat.is_marked_as_unread() {
+            } else if chat.has_unread_badge() {
                 stack.set_visible_child(&*imp.unread_count_label);
             } else if item.is_pinned() {
                 stack.set_visible_child(&*imp.pin_icon);

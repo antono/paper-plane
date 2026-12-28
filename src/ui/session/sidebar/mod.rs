@@ -636,6 +636,8 @@ fn gtk_check_archive_in_primary_menu() {
         assert_eq!(section.n_items(), 1);
         assert_eq!(label().as_deref(), Some("_Archived Chats"));
 
+        // The count of TDLib is not shown: the archive counts its chats
+        // with a badge.
         session.handle_update(tdlib::enums::Update::UnreadChatCount(
             tdlib::types::UpdateUnreadChatCount {
                 chat_list: tdlib::enums::ChatList::Archive,
@@ -646,7 +648,15 @@ fn gtk_check_archive_in_primary_menu() {
                 marked_as_unread_unmuted_count: 0,
             },
         ));
-        assert_eq!(label().as_deref(), Some("_Archived Chats (2)"));
+        assert_eq!(label().as_deref(), Some("_Archived Chats"));
+        session.handle_update(tdlib::enums::Update::ChatReadInbox(
+            tdlib::types::UpdateChatReadInbox {
+                chat_id: 1,
+                last_read_inbox_message_id: 0,
+                unread_count: 2,
+            },
+        ));
+        assert_eq!(label().as_deref(), Some("_Archived Chats (1)"));
 
         // Order 0 takes the chat out of the archive.
         position(0);

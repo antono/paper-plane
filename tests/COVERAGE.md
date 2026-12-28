@@ -408,6 +408,28 @@ setting, on by default): a GIF plays muted and looping once it is downloaded
 and visible, and a click pauses it: `e2e:gifs-autoplay`;
 `e2e:gifs-play-and-pause-on-click` runs with autoplay off.
 
+Unread counters (fix/unread-counters): the counter of a chat list (a folder,
+the archive in the menu, the account in the switcher) is the number of its
+chats that show a badge, counted by the list itself and not taken from
+`updateUnreadChatCount`, which counts a forum by the unread count of the chat
+and not by the one of its topics that the row shows; the badge of a forum is
+the sum of its topics, whose list is always loaded to its end (the end is
+told by the total count, an empty page or a page that repeats topics), also
+after an error, without a request for each topic that TDLib announces, and
+again when TDLib skipped messages:
+`e2e:folder-counter-is-explained-by-its-rows`,
+`e2e:forum-badge-is-the-sum-of-its-topics`,
+`e2e:forum-badge-survives-a-failed-topic-load`,
+`e2e:forum-topics-load-without-a-request-per-topic`,
+`unit:model::chat_list::tests::the_counter_is_the_number_of_chats_with_a_badge`,
+`unit:model::chat_list::tests::a_chat_that_leaves_a_list_it_is_not_in_is_not_added`,
+`unit:model::forum_topic::tests::announced_topics_of_a_running_request_are_not_fetched_again`,
+`unit:model::forum_topic::tests::the_topics_end_without_an_empty_page`,
+`unit:model::forum_topic::tests::a_flood_wait_tells_when_to_try_again`,
+`gtk` (the archive in the primary menu), and the `unread-counters` mutations
+in tests/mutations.py. The fake TDLib pages the topics, announces them and
+counts the unread chats of the folders as TDLib does.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
