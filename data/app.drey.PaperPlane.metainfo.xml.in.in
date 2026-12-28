@@ -43,6 +43,18 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.5.1" date="2026-12-28">
+      <description translate="no">
+        <p>Paper Plane 0.5.1 fixes the unread counters of folders and forums and the chats that opened with only a few messages.</p>
+        <ul>
+          <li>New: Set your own Telegram API credentials in telegram-api.conf.</li>
+          <li>Fixed: The counter of a folder is the number of its chats that show a badge.</li>
+          <li>Fixed: The badge of a forum is the sum of its topics, also in forums with many topics and after a failed load.</li>
+          <li>Fixed: A chat opened again shows its whole history and loads older messages, instead of a few of the last ones.</li>
+          <li>Fixed: The Nix package passes its checks.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-24">
       <description translate="no">
         <p>Paper Plane 0.5.0 adds pinned messages, polls, editable chat folders, a resizable chat list and more group and profile actions.</p>
