@@ -10,6 +10,7 @@ use gtk::subclass::prelude::*;
 
 use crate::expressions;
 use crate::model;
+use crate::speech;
 use crate::types::MessageSenderId;
 use crate::utils;
 
@@ -94,6 +95,9 @@ mod imp {
         /// Whether the user hid the transcript of the voice note.
         #[property(get, set)]
         pub(super) is_transcript_hidden: Cell<bool>,
+        /// What was recognized on this computer in the voice note.
+        #[property(get, set, nullable)]
+        pub(super) local_transcript: RefCell<Option<String>>,
         /// Whether the message is pinned in its chat.
         #[property(get, set)]
         pub(super) is_pinned: Cell<bool>,
@@ -327,6 +331,37 @@ impl Message {
             Some(tdlib::enums::SpeechRecognitionResult::Error(result)) => Err(result.error),
             _ => Ok(()),
         }
+    }
+
+    /// Recognizes the voice note on this computer. The transcript is kept as
+    /// long as the message is.
+    pub(crate) async fn recognize_speech_locally(&self) -> Result<(), String> {
+        if self.is_recognizing_speech() {
+            return Ok(());
+        }
+        let tdlib::enums::MessageContent::MessageVoiceNote(content) = self.content().0 else {
+            return Ok(());
+        };
+
+        self.set_recognizing_speech(true);
+        let result = async {
+            let file = self
+                .chat_()
+                .session_()
+                .download_file(content.voice_note.voice.id)
+                .await
+                .map_err(|e| e.message)?;
+            speech::transcribe(file.local.path)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        .await;
+        // The transcript first, so that there is no moment without both.
+        if let Ok(text) = &result {
+            self.set_local_transcript(Some(text.as_str()));
+        }
+        self.set_recognizing_speech(false);
+        result.map(|_| ())
     }
 
     fn set_recognizing_speech(&self, is_recognizing: bool) {

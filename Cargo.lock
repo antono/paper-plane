@@ -1964,9 +1964,11 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "soup3",
  "tdlib-rs",
  "temp-dir 0.2.0",
  "thiserror",
+ "tinyasr",
  "toml",
  "webkit6",
 ]
@@ -2674,6 +2676,10 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinyvec"

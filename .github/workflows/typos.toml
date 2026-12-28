@@ -22,3 +22,5 @@ criticals = "criticals"
 reate = "reate"
 # "Ершс" typed in the other keyboard layout, in a test of src/search.rs.
 thic = "thic"
+# The code of Bashkir, in the list of speech models.
+ba = "ba"

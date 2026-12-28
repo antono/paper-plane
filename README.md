@@ -39,7 +39,8 @@ However, the following things are already working:
 - Viewing text messages, images, stickers and files.
 - Sending text messages and images.
 - Replying to messages.
-- Playing voice messages and reading their transcripts, which Telegram makes for Premium accounts.
+- Playing voice messages and reading their transcripts, made on your computer or, for Premium accounts, by Telegram.
+- Dictating messages: the speech is recognized on your computer.
 - Searching for groups and persons.
 
 ## Installation Instructions

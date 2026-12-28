@@ -186,6 +186,12 @@ directory.
 - **voice-notes-are-transcribed**: the button of a voice note asks for its
   transcript (`recognizeSpeech`), which shows as it arrives, is hidden and
   shown again without another request; a voice note that is too long says so.
+- **speech-is-recognized-on-this-computer**: without a speech model, the
+  transcript button of a voice note and the microphone of the composer ask
+  before one is downloaded; with one (`auto-fake-speech`: a fixed text instead
+  of a model and a microphone) the voice note is transcribed without Telegram,
+  a dictation is written after the typed text, a message is sent with its last
+  words, and opening another chat ends the dictation.
 - **mcp-tools**: the tools of the MCP server on a forum, a chat with a photo,
   a voice message, a file and a poll, and two folders (`mcp-tools.json`): the
   chats of a folder and page by page, the history of a topic and by date,

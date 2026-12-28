@@ -1621,6 +1621,126 @@ msgstr "Расскажите модераторам, что не так."
 msgid "_Send"
 msgstr "_Отправить"
 
+#: src/speech/dialog.rs
+msgid "The speech model is still being downloaded"
+msgstr "Модель распознавания речи ещё скачивается"
+
+#: src/speech/dialog.rs
+msgid "Languages"
+msgstr "Языки"
+
+#: src/speech/dialog.rs
+msgid "Download Speech Model?"
+msgstr "Скачать модель распознавания речи?"
+
+#: src/speech/dialog.rs
+msgid "_Download"
+msgstr "_Скачать"
+
+#: src/speech/dialog.rs
+msgid "Speech is turned into text on this computer: what is said is not sent anywhere. This needs a model of about {size}, which is downloaded once from Hugging Face."
+msgstr "Речь превращается в текст на этом компьютере: сказанное никуда не отправляется. Для этого нужна модель размером около {size}, она один раз скачивается с Hugging Face."
+
+#: src/speech/dialog.rs
+msgid "Downloading the speech model…"
+msgstr "Модель распознавания речи скачивается…"
+
+#: src/speech/dialog.rs
+msgid "The speech model is ready"
+msgstr "Модель распознавания речи готова"
+
+#: src/speech/dialog.rs
+msgid "Failed to download the speech model: {error}"
+msgstr "Не удалось скачать модель распознавания речи: {error}"
+
+#: src/speech/store.rs
+msgid "Another speech model is being downloaded"
+msgstr "Уже скачивается другая модель распознавания речи"
+
+#: src/speech/store.rs
+msgid "The downloaded file is damaged"
+msgstr "Скачанный файл повреждён"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Failed to recognize speech: {error}"
+msgstr "Не удалось распознать речь: {error}"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Stop Dictation"
+msgstr "Закончить диктовку"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Dictate"
+msgstr "Диктовать"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Listening…"
+msgstr "Говорите…"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Speech Recognition"
+msgstr "Распознавание речи"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Turns voice messages into text and writes messages you dictate. This happens on this computer: what is said is not sent anywhere."
+msgstr "Превращает голосовые сообщения в текст и записывает сообщения под диктовку. Это происходит на этом компьютере: сказанное никуда не отправляется."
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Dictation Language"
+msgstr "Язык диктовки"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Speech Model"
+msgstr "Модель распознавания"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Remove Speech Models"
+msgstr "Удалить модели распознавания"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Automatic"
+msgstr "Автоматически"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Downloading… {percent}%"
+msgstr "Скачивается… {percent} %"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Downloaded"
+msgstr "Скачана"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Not downloaded, about {size}"
+msgstr "Не скачана, около {size}"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Download"
+msgstr "Скачать"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Cancel"
+msgstr "Отмена"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "No speech was recognized"
+msgstr "Речь не распознана"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "Show Transcript"
+msgstr "Показать расшифровку"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "Hide Transcript"
+msgstr "Скрыть расшифровку"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "The voice message is too long to be transcribed"
+msgstr "Голосовое сообщение слишком длинное для расшифровки"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "Failed to transcribe the voice message: {error}"
+msgstr "Не удалось расшифровать голосовое сообщение: {error}"
+
 #~ msgid "A Telegram client optimized for the GNOME desktop"
 #~ msgstr "Клиент Telegram, оптимизированный для рабочего стола GNOME"
 

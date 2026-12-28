@@ -1,0 +1,42 @@
+{
+  "auth": "ready",
+  "no_speech_recognition": true,
+  "me": {
+    "id": 137,
+    "name": "Test User"
+  },
+  "chats": [
+    {
+      "with": {
+        "id": 1001,
+        "name": "Alice Example"
+      },
+      "messages": [
+        {
+          "id": 1,
+          "text": "hello",
+          "ago": 3600
+        },
+        {
+          "id": 2,
+          "voice": 5,
+          "text": "",
+          "ago": 3000
+        }
+      ]
+    },
+    {
+      "with": {
+        "id": 1002,
+        "name": "Bob Example"
+      },
+      "messages": [
+        {
+          "id": 3,
+          "text": "hi",
+          "ago": 3700
+        }
+      ]
+    }
+  ]
+}

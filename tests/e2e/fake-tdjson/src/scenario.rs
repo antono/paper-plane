@@ -76,6 +76,10 @@ pub struct Scenario {
     /// TDLib when it asks the server.
     #[serde(default)]
     pub history_delay_ms: u64,
+    /// Telegram does not transcribe voice notes for the user, as mostly
+    /// without Premium.
+    #[serde(default)]
+    pub no_speech_recognition: bool,
     /// Texts that Telegram refuses: the message is pending first, then
     /// `updateMessageSendFailed` comes.
     #[serde(default)]

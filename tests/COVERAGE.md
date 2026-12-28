@@ -511,6 +511,22 @@ notes that Telegram can transcribe for the user:
 `gtk:voice notes play from their row` (a transcript does not end a download),
 and the `voice-transcripts` mutation in tests/mutations.py.
 
+Speech recognized on this computer (feature/speech-recognition):
+`e2e:speech-is-recognized-on-this-computer` (with a fixed text),
+`unit:speech::store::tests::models_are_downloaded_checked_and_unpacked`,
+`unit:speech::catalog::tests::the_catalog_is_complete`,
+`unit:speech::catalog::tests::the_model_follows_the_locale`,
+`unit:speech::audio::tests::files_are_resampled_to_16_khz_mono`,
+`unit:speech::audio::tests::a_file_without_audio_is_an_error`,
+`unit:speech::engine::tests::words_are_joined_as_the_language_does`,
+`unit:speech::engine::tests::a_guessed_language_gives_way_to_the_one_of_the_user`,
+`unit:speech::engine::tests::the_open_words_of_a_dictation_are_replaced`,
+`gtk:a dictation replaces only its own text`, `gtk:voice notes play from their
+row` (the transcript made here), and the `speech` mutations in
+tests/mutations.py. The models are not in the repository, so
+`unit:speech::engine::tests::real_speech_is_recognized` does nothing unless it
+is told where they are. Not covered: the microphone itself.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
