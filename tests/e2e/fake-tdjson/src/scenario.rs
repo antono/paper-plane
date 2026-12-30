@@ -29,6 +29,10 @@ pub struct Scenario {
     /// which is in no chat list.
     #[serde(default)]
     pub contacts: Vec<Person>,
+    /// The gifts in the profiles of users, by the id of the user, as objects
+    /// of TDLib (`receivedGift`).
+    #[serde(default)]
+    pub gifts: std::collections::HashMap<String, Vec<serde_json::Value>>,
     /// Requests (by `@type`) that fail with the given error.
     #[serde(default)]
     pub fail: std::collections::HashMap<String, Failure>,
@@ -76,6 +80,10 @@ pub struct Scenario {
     /// TDLib when it asks the server.
     #[serde(default)]
     pub history_delay_ms: u64,
+    /// Telegram does not transcribe voice notes for the user, as mostly
+    /// without Premium.
+    #[serde(default)]
+    pub no_speech_recognition: bool,
     /// Texts that Telegram refuses: the message is pending first, then
     /// `updateMessageSendFailed` comes.
     #[serde(default)]
@@ -220,6 +228,9 @@ pub fn topic_of_icon(id: i64) -> Option<i32> {
 pub fn topic_icon_file_id(topic_id: i32) -> i32 {
     800_000 + topic_id
 }
+
+/// The files of the stickers of gifts, animated as an animated emoji.
+pub const GIFT_STICKER_FILES: std::ops::Range<i32> = 900_000..901_000;
 
 /// The sticker of the custom emoji of the icon of a topic, animated as the
 /// one of an animated emoji.
@@ -564,6 +575,8 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         has_protected_content: false,
         is_translatable: false,
         is_marked_as_unread: false,
+        #[cfg(tdlib_1_8_72)]
+        is_marked_as_spam: false,
         view_as_topics: false,
         #[cfg(tdlib_1_8_69)]
         has_welcome_messages: false,
@@ -708,6 +721,8 @@ pub fn forum_supergroup(chat_id: i64, owner: bool, join_by_request: bool) -> typ
         has_forum_tabs: false,
         #[cfg(tdlib_1_8_71)]
         has_forum_sidebar: false,
+        #[cfg(tdlib_1_8_72)]
+        is_hidden_from_chat_lists: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
@@ -1186,6 +1201,8 @@ pub fn channel(person: &Person) -> (types::Supergroup, types::Chat) {
         has_forum_tabs: false,
         #[cfg(tdlib_1_8_71)]
         has_forum_sidebar: false,
+        #[cfg(tdlib_1_8_72)]
+        is_hidden_from_chat_lists: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,

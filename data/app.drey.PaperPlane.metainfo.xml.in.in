@@ -43,6 +43,22 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.6.0" date="2026-12-29">
+      <description translate="no">
+        <p>Paper Plane 0.6.0 turns speech into text on your computer and searches in the open chat.</p>
+        <ul>
+          <li>New: Dictate a message with the microphone of the composer. The speech is recognized on your computer.</li>
+          <li>New: Voice messages are turned into text on your computer, or by Telegram for Premium accounts.</li>
+          <li>New: Search in the open chat or topic with Ctrl+F.</li>
+          <li>New: Move in the history with the keys of the composer.</li>
+          <li>New: Mentions are links, links can be copied from the menu of a message, and tables are drawn.</li>
+          <li>New: The MCP server has tools for folders, files, unread messages and more.</li>
+          <li>Fixed: GIFs without a thumbnail show their first frame.</li>
+          <li>Fixed: The badge of a chat read on another device disappears.</li>
+          <li>Fixed: An account can be registered when Telegram sends no terms of service.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-28">
       <description translate="no">
         <p>Paper Plane 0.5.1 fixes the unread counters of folders and forums and the chats that opened with only a few messages.</p>

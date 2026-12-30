@@ -1105,15 +1105,19 @@ impl Engine {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let id = request["message_id"].as_i64().unwrap_or_default();
                 match self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned() {
-                    Some(message) => self.emit(
-                        client_id,
-                        enums::MessageProperties::MessageProperties(scenario::message_properties(
+                    Some(message) => {
+                        let mut properties = scenario::message_properties(
                             &message,
                             &self.scenario.undeletable_for_all,
                             &self.scenario.uneditable,
-                        )),
-                        extra,
-                    ),
+                        );
+                        properties.can_recognize_speech &= !self.scenario.no_speech_recognition;
+                        self.emit(
+                            client_id,
+                            enums::MessageProperties::MessageProperties(properties),
+                            extra,
+                        )
+                    }
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
             }
@@ -1371,6 +1375,31 @@ impl Engine {
                 self.emit(client_id, enums::Chat::Chat(chat), extra);
             }
             // A group without bots, nor anything else of interest.
+            // As TDLib, with fewer gifts than asked for whenever it likes:
+            // four at a time, so that a profile needs a second page.
+            "getReceivedGifts" => {
+                let owner = request["owner_id"]["user_id"].as_i64().unwrap_or_default();
+                let gifts = self
+                    .scenario
+                    .gifts
+                    .get(&owner.to_string())
+                    .cloned()
+                    .unwrap_or_default();
+                let offset: usize = request["offset"]
+                    .as_str()
+                    .and_then(|offset| offset.parse().ok())
+                    .unwrap_or_default();
+                let limit = request["limit"].as_u64().unwrap_or_default().min(4) as usize;
+                let end = (offset + limit).min(gifts.len());
+                let page = json!({
+                    "@type": "receivedGifts",
+                    "total_count": gifts.len(),
+                    "gifts": gifts.get(offset..end).unwrap_or_default(),
+                    "are_notifications_enabled": false,
+                    "next_offset": if end < gifts.len() { end.to_string() } else { String::new() },
+                });
+                self.emit(client_id, page, extra);
+            }
             "getSupergroupFullInfo" => {
                 let info = enums::SupergroupFullInfo::SupergroupFullInfo(types::SupergroupFullInfo {
                     photo: None,
@@ -1959,7 +1988,8 @@ impl Engine {
     /// of the icon of a topic.
     fn is_sticker_file(&self, file_id: i32) -> bool {
         let topic_icon_files = scenario::topic_icon_file_id(1)..scenario::topic_icon_file_id(10_000);
-        (topic_icon_files.contains(&file_id)
+        scenario::GIFT_STICKER_FILES.contains(&file_id)
+            || (topic_icon_files.contains(&file_id)
             && self.topic_icon(file_id - scenario::topic_icon_file_id(0)).is_some())
             || self.messages
             .values()

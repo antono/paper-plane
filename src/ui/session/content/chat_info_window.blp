@@ -212,6 +212,26 @@ template $PaplChatInfoWindow : Adw.Dialog {
                       valign: start;
                     };
                   }
+
+                  // The gifts a user received and shows in their profile.
+                  Adw.ViewStackPage {
+                    name: "gifts";
+                    title: _("Gifts");
+                    visible: false;
+
+                    child: FlowBox gifts_grid {
+                      styles ["gifts-grid"]
+
+                      homogeneous: true;
+                      min-children-per-line: 3;
+                      max-children-per-line: 4;
+                      column-spacing: 6;
+                      row-spacing: 6;
+                      selection-mode: none;
+                      activate-on-single-click: true;
+                      valign: start;
+                    };
+                  }
                 }
 
                 Label no_results_label {

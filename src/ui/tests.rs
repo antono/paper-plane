@@ -133,6 +133,7 @@ fn gtk() {
     crate::hotkeys::gtk_check();
     super::texture_loader::gtk_check();
     super::components::sticker_gtk_check();
+    super::components::message_entry_gtk_check();
     super::session::gtk_checks();
 }
 

@@ -169,6 +169,14 @@ impl Application {
                 None => log::warn!("auto-open-topic: missing topic id"),
             },
         );
+        self.add_auto_action("auto-focus-chat-list", None, |app, _| {
+            if let Some(list) = app
+                .auto_window()
+                .and_then(|w| descendant::<ui::SidebarChatList>(w.upcast_ref()))
+            {
+                list.focus_chat();
+            }
+        });
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
             "auto-hotkey",
@@ -186,6 +194,16 @@ impl Application {
                 None => log::warn!("auto-composer-text: missing text"),
             },
         );
+        // Sends what is in the composer, as its button does.
+        self.add_auto_action("auto-composer-send", None, |app, _| {
+            let bar = app
+                .auto_window()
+                .and_then(|window| descendant::<ui::ChatActionBar>(window.upcast_ref()));
+            match bar.map(|bar| bar.activate_action("chat-action-bar.send-message", None)) {
+                Some(Ok(())) => (),
+                _ => log::warn!("auto-composer-send: no composer"),
+            }
+        });
         self.add_auto_action("auto-composer-menu", None, |app, _| {
             app.auto_composer_menu()
         });
@@ -452,6 +470,24 @@ impl Application {
             match row.and_then(|row| descendant::<ui::MessageVoiceNote>(row.upcast_ref())) {
                 Some(voice_note) => voice_note.click_transcribe(),
                 None => log::warn!("auto-transcribe: not a shown voice note"),
+            }
+        });
+        // Whether a fixed text is recognized, without a model.
+        self.add_auto_action(
+            "auto-fake-speech",
+            Some(glib::VariantTy::BOOLEAN),
+            |_, p| {
+                crate::speech::set_fake(p.and_then(|p| p.get()).unwrap_or_default());
+            },
+        );
+        // Clicks the dictation button of the composer.
+        self.add_auto_action("auto-dictate", None, |app, _| {
+            let bar = app
+                .auto_window()
+                .and_then(|window| descendant::<ui::ChatActionBar>(window.upcast_ref()));
+            match bar.map(|bar| bar.activate_action("chat-action-bar.dictate", None)) {
+                Some(Ok(())) => (),
+                _ => log::warn!("auto-dictate: no composer"),
             }
         });
         self.add_auto_action(
@@ -962,6 +998,27 @@ impl Application {
             if let Some(chat) = sidebar.selected_chat() {
                 out.push_str(&format!("selected-chat\t{}\n", chat.id()));
             }
+            if let Some(list) = descendant::<ui::SidebarChatFolderBar>(sidebar.upcast_ref())
+                .and_then(|bar| bar.selected_chat_list())
+            {
+                out.push_str(&format!("selected-folder\t{}\n", list.title()));
+            }
+            // The row of the folders or of the chats that has the focus.
+            let row = sidebar
+                .root()
+                .and_then(|root| root.focus())
+                .and_then(|focus| focus.first_child());
+            if let Some(list) = row
+                .and_downcast_ref::<ui::SidebarChatFolderRow>()
+                .and_then(|row| row.chat_list())
+            {
+                out.push_str(&format!("sidebar-focus\tfolder\t{}\n", list.title()));
+            } else if let Some(item) = row
+                .and_downcast_ref::<ui::SidebarRow>()
+                .and_then(|row| row.item())
+            {
+                out.push_str(&format!("sidebar-focus\tchat\t{}\n", item.chat_().id()));
+            }
         }
 
         let history = self
@@ -1010,6 +1067,7 @@ impl Application {
                 .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
             {
                 out.push_str(&format!("action-bar\t{}\n", bar.auto_state()));
+                out.push_str(&format!("dictation\t{}\n", bar.dictation_state()));
             }
             if let Some(notice) = self
                 .auto_window()
@@ -1094,6 +1152,14 @@ impl Application {
                         "poll\t{}\t{}\n",
                         message.id(),
                         poll.automation_state()
+                    ));
+                }
+                // The shown gifts, with their markup in one line.
+                for gift in descendants::<ui::MessageGift>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "message-gift\t{}\t{}\n",
+                        message.id(),
+                        gift.automation_state()
                     ));
                 }
                 // The shown voice notes: the transcript button and the text.
@@ -1261,6 +1327,14 @@ impl Application {
             .and_then(|window| descendant::<adw::AlertDialog>(window.upcast_ref()))
         {
             out.push_str(&format!("alert\t{}\n", alert.heading().unwrap_or_default()));
+        }
+        // The details of a gift, over the chat or the profile.
+        if let Some(window) = self.auto_window() {
+            for dialog in descendants::<adw::Dialog>(window.upcast_ref()) {
+                if dialog.has_css_class("gift-details") {
+                    out.push_str(&format!("gift-details\t{}\n", dialog.title()));
+                }
+            }
         }
         if let Some(dialog) = self.info_dialog() {
             if let Some(chat) = dialog.chat() {

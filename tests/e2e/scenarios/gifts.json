@@ -1,0 +1,1137 @@
+{
+ "auth": "ready",
+ "me": {
+  "id": 137,
+  "name": "Test User"
+ },
+ "chats": [
+  {
+   "with": {
+    "id": 1006,
+    "name": "Frank Example"
+   },
+   "messages": [
+    {
+     "id": 1,
+     "text": "gift",
+     "ago": 3600,
+     "content": {
+      "@type": "messageGift",
+      "gift": {
+       "@type": "gift",
+       "id": "1",
+       "publisher_chat_id": 0,
+       "sticker": {
+        "@type": "sticker",
+        "id": "900001",
+        "set_id": "0",
+        "width": 512,
+        "height": 512,
+        "emoji": "🎁",
+        "format": {
+         "@type": "stickerFormatTgs"
+        },
+        "full_type": {
+         "@type": "stickerFullTypeRegular",
+         "premium_animation": null
+        },
+        "thumbnail": null,
+        "sticker": {
+         "@type": "file",
+         "id": 900001,
+         "size": 1000,
+         "expected_size": 1000,
+         "local": {
+          "@type": "localFile",
+          "path": "",
+          "can_be_downloaded": true,
+          "can_be_deleted": false,
+          "is_downloading_active": false,
+          "is_downloading_completed": false,
+          "download_offset": 0,
+          "downloaded_prefix_size": 0,
+          "downloaded_size": 0
+         },
+         "remote": {
+          "@type": "remoteFile",
+          "id": "remote-900001",
+          "unique_id": "unique-900001",
+          "is_uploading_active": false,
+          "is_uploading_completed": true,
+          "uploaded_size": 1000
+         }
+        }
+       },
+       "star_count": 137,
+       "default_sell_star_count": 137,
+       "upgrade_star_count": 0,
+       "upgrade_variant_count": 0,
+       "has_colors": false,
+       "is_for_birthday": false,
+       "is_premium": false,
+       "is_new": false,
+       "auction_info": null,
+       "next_send_date": 0,
+       "user_limits": null,
+       "overall_limits": null,
+       "background": null,
+       "first_send_date": 0,
+       "last_send_date": 0
+      },
+      "sender_id": {
+       "@type": "messageSenderUser",
+       "user_id": 1006
+      },
+      "receiver_id": {
+       "@type": "messageSenderUser",
+       "user_id": 137
+      },
+      "received_gift_id": "",
+      "text": {
+       "@type": "formattedText",
+       "text": "Happy birthday & <cheers>!",
+       "entities": []
+      },
+      "unique_gift_number": 0,
+      "sell_star_count": 0,
+      "prepaid_upgrade_star_count": 0,
+      "is_upgrade_separate": false,
+      "is_from_auction": false,
+      "is_private": false,
+      "is_saved": true,
+      "is_prepaid_upgrade": false,
+      "can_be_upgraded": false,
+      "can_be_deleted": false,
+      "was_converted": false,
+      "was_upgraded": false,
+      "was_refunded": false,
+      "upgraded_received_gift_id": "",
+      "prepaid_upgrade_hash": ""
+     }
+    },
+    {
+     "id": 2,
+     "text": "collectible",
+     "ago": 3000,
+     "content": {
+      "@type": "messageUpgradedGift",
+      "gift": {
+       "@type": "upgradedGift",
+       "id": "2",
+       "regular_gift_id": "1",
+       "publisher_chat_id": 0,
+       "title": "Desk Calendar",
+       "name": "DeskCalendar-137",
+       "number": 137,
+       "total_upgraded_count": 137,
+       "max_upgraded_count": 1370,
+       "is_burned": false,
+       "is_crafted": false,
+       "is_premium": false,
+       "is_theme_available": false,
+       "used_theme_chat_id": 0,
+       "host_id": null,
+       "owner_id": {
+        "@type": "messageSenderUser",
+        "user_id": 1006
+       },
+       "owner_address": "",
+       "owner_name": "",
+       "gift_address": "",
+       "can_be_ton_wallet_card_background": false,
+       "model": {
+        "@type": "upgradedGiftModel",
+        "name": "Golden Hour",
+        "sticker": {
+         "@type": "sticker",
+         "id": "900002",
+         "set_id": "0",
+         "width": 512,
+         "height": 512,
+         "emoji": "🎁",
+         "format": {
+          "@type": "stickerFormatTgs"
+         },
+         "full_type": {
+          "@type": "stickerFullTypeRegular",
+          "premium_animation": null
+         },
+         "thumbnail": null,
+         "sticker": {
+          "@type": "file",
+          "id": 900002,
+          "size": 1000,
+          "expected_size": 1000,
+          "local": {
+           "@type": "localFile",
+           "path": "",
+           "can_be_downloaded": true,
+           "can_be_deleted": false,
+           "is_downloading_active": false,
+           "is_downloading_completed": false,
+           "download_offset": 0,
+           "downloaded_prefix_size": 0,
+           "downloaded_size": 0
+          },
+          "remote": {
+           "@type": "remoteFile",
+           "id": "remote-900002",
+           "unique_id": "unique-900002",
+           "is_uploading_active": false,
+           "is_uploading_completed": true,
+           "uploaded_size": 1000
+          }
+         }
+        },
+        "rarity": {
+         "@type": "upgradedGiftAttributeRarityPerMille",
+         "per_mille": 15
+        },
+        "is_crafted": false
+       },
+       "symbol": {
+        "@type": "upgradedGiftSymbol",
+        "name": "Comet",
+        "sticker": {
+         "@type": "sticker",
+         "id": "900052",
+         "set_id": "0",
+         "width": 512,
+         "height": 512,
+         "emoji": "🎁",
+         "format": {
+          "@type": "stickerFormatTgs"
+         },
+         "full_type": {
+          "@type": "stickerFullTypeRegular",
+          "premium_animation": null
+         },
+         "thumbnail": null,
+         "sticker": {
+          "@type": "file",
+          "id": 900052,
+          "size": 1000,
+          "expected_size": 1000,
+          "local": {
+           "@type": "localFile",
+           "path": "",
+           "can_be_downloaded": true,
+           "can_be_deleted": false,
+           "is_downloading_active": false,
+           "is_downloading_completed": false,
+           "download_offset": 0,
+           "downloaded_prefix_size": 0,
+           "downloaded_size": 0
+          },
+          "remote": {
+           "@type": "remoteFile",
+           "id": "remote-900052",
+           "unique_id": "unique-900052",
+           "is_uploading_active": false,
+           "is_uploading_completed": true,
+           "uploaded_size": 1000
+          }
+         }
+        },
+        "rarity": {
+         "@type": "upgradedGiftAttributeRarityPerMille",
+         "per_mille": 4
+        }
+       },
+       "backdrop": {
+        "@type": "upgradedGiftBackdrop",
+        "id": 1,
+        "name": "Sapphire",
+        "colors": {
+         "@type": "upgradedGiftBackdropColors",
+         "center_color": 5809120,
+         "edge_color": 2841758,
+         "symbol_color": 1784942,
+         "text_color": 13690623
+        },
+        "rarity": {
+         "@type": "upgradedGiftAttributeRarityRare"
+        }
+       },
+       "original_details": null,
+       "colors": null,
+       "uses_on_chain_resale": false,
+       "resale_parameters": null,
+       "fee_basis_points": 0,
+       "can_send_purchase_offer": false,
+       "min_on_chain_purchase_offer_gram_amount": "0",
+       "craft_probability_per_mille": 0,
+       "value_currency": "",
+       "value_amount": 0,
+       "value_usd_amount": 0
+      },
+      "sender_id": {
+       "@type": "messageSenderUser",
+       "user_id": 1006
+      },
+      "receiver_id": {
+       "@type": "messageSenderUser",
+       "user_id": 137
+      },
+      "origin": {
+       "@type": "upgradedGiftOriginTransfer"
+      },
+      "received_gift_id": "",
+      "text": {
+       "@type": "formattedText",
+       "text": "",
+       "entities": []
+      },
+      "is_private": false,
+      "is_saved": true,
+      "can_be_transferred": false,
+      "was_transferred": false,
+      "transfer_star_count": 0,
+      "drop_original_details_star_count": 0,
+      "next_transfer_date": 0,
+      "next_resale_date": 0,
+      "export_date": 0,
+      "mint_date": 0,
+      "craft_date": 0
+     }
+    },
+    {
+     "id": 3,
+     "text": "premium",
+     "ago": 2400,
+     "content": {
+      "@type": "messageGiftedPremium",
+      "gifter_user_id": 1006,
+      "receiver_user_id": 137,
+      "text": {
+       "@type": "formattedText",
+       "text": "",
+       "entities": []
+      },
+      "currency": "USD",
+      "amount": 1370,
+      "cryptocurrency": "",
+      "cryptocurrency_amount": "0",
+      "month_count": 3,
+      "day_count": 90,
+      "sticker": null
+     }
+    }
+   ]
+  },
+  {
+   "with": {
+    "id": 1001,
+    "name": "Alice Example"
+   },
+   "messages": [
+    {
+     "id": 1,
+     "text": "Hello",
+     "ago": 7200
+    }
+   ]
+  }
+ ],
+ "gifts": {
+  "1006": [
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "1",
+    "sender_id": {
+     "@type": "messageSenderUser",
+     "user_id": 137
+    },
+    "text": {
+     "@type": "formattedText",
+     "text": "",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": false,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftUpgraded",
+     "gift": {
+      "@type": "upgradedGift",
+      "id": "3",
+      "regular_gift_id": "1",
+      "publisher_chat_id": 0,
+      "title": "Desk Calendar",
+      "name": "DeskCalendar-42",
+      "number": 42,
+      "total_upgraded_count": 42,
+      "max_upgraded_count": 1370,
+      "is_burned": false,
+      "is_crafted": false,
+      "is_premium": false,
+      "is_theme_available": false,
+      "used_theme_chat_id": 0,
+      "host_id": null,
+      "owner_id": {
+       "@type": "messageSenderUser",
+       "user_id": 1006
+      },
+      "owner_address": "",
+      "owner_name": "",
+      "gift_address": "",
+      "can_be_ton_wallet_card_background": false,
+      "model": {
+       "@type": "upgradedGiftModel",
+       "name": "Golden Hour",
+       "sticker": {
+        "@type": "sticker",
+        "id": "900003",
+        "set_id": "0",
+        "width": 512,
+        "height": 512,
+        "emoji": "🎁",
+        "format": {
+         "@type": "stickerFormatTgs"
+        },
+        "full_type": {
+         "@type": "stickerFullTypeRegular",
+         "premium_animation": null
+        },
+        "thumbnail": null,
+        "sticker": {
+         "@type": "file",
+         "id": 900003,
+         "size": 1000,
+         "expected_size": 1000,
+         "local": {
+          "@type": "localFile",
+          "path": "",
+          "can_be_downloaded": true,
+          "can_be_deleted": false,
+          "is_downloading_active": false,
+          "is_downloading_completed": false,
+          "download_offset": 0,
+          "downloaded_prefix_size": 0,
+          "downloaded_size": 0
+         },
+         "remote": {
+          "@type": "remoteFile",
+          "id": "remote-900003",
+          "unique_id": "unique-900003",
+          "is_uploading_active": false,
+          "is_uploading_completed": true,
+          "uploaded_size": 1000
+         }
+        }
+       },
+       "rarity": {
+        "@type": "upgradedGiftAttributeRarityPerMille",
+        "per_mille": 15
+       },
+       "is_crafted": false
+      },
+      "symbol": {
+       "@type": "upgradedGiftSymbol",
+       "name": "Comet",
+       "sticker": {
+        "@type": "sticker",
+        "id": "900053",
+        "set_id": "0",
+        "width": 512,
+        "height": 512,
+        "emoji": "🎁",
+        "format": {
+         "@type": "stickerFormatTgs"
+        },
+        "full_type": {
+         "@type": "stickerFullTypeRegular",
+         "premium_animation": null
+        },
+        "thumbnail": null,
+        "sticker": {
+         "@type": "file",
+         "id": 900053,
+         "size": 1000,
+         "expected_size": 1000,
+         "local": {
+          "@type": "localFile",
+          "path": "",
+          "can_be_downloaded": true,
+          "can_be_deleted": false,
+          "is_downloading_active": false,
+          "is_downloading_completed": false,
+          "download_offset": 0,
+          "downloaded_prefix_size": 0,
+          "downloaded_size": 0
+         },
+         "remote": {
+          "@type": "remoteFile",
+          "id": "remote-900053",
+          "unique_id": "unique-900053",
+          "is_uploading_active": false,
+          "is_uploading_completed": true,
+          "uploaded_size": 1000
+         }
+        }
+       },
+       "rarity": {
+        "@type": "upgradedGiftAttributeRarityPerMille",
+        "per_mille": 4
+       }
+      },
+      "backdrop": {
+       "@type": "upgradedGiftBackdrop",
+       "id": 1,
+       "name": "Sapphire",
+       "colors": {
+        "@type": "upgradedGiftBackdropColors",
+        "center_color": 5809120,
+        "edge_color": 2841758,
+        "symbol_color": 1784942,
+        "text_color": 13690623
+       },
+       "rarity": {
+        "@type": "upgradedGiftAttributeRarityRare"
+       }
+      },
+      "original_details": {
+       "@type": "upgradedGiftOriginalDetails",
+       "sender_id": {
+        "@type": "messageSenderUser",
+        "user_id": 137
+       },
+       "receiver_id": {
+        "@type": "messageSenderUser",
+        "user_id": 1006
+       },
+       "text": {
+        "@type": "formattedText",
+        "text": "The first one",
+        "entities": []
+       },
+       "date": 1700000000
+      },
+      "colors": null,
+      "uses_on_chain_resale": false,
+      "resale_parameters": null,
+      "fee_basis_points": 0,
+      "can_send_purchase_offer": false,
+      "min_on_chain_purchase_offer_gram_amount": "0",
+      "craft_probability_per_mille": 0,
+      "value_currency": "",
+      "value_amount": 0,
+      "value_usd_amount": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   },
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "2",
+    "sender_id": {
+     "@type": "messageSenderUser",
+     "user_id": 1001
+    },
+    "text": {
+     "@type": "formattedText",
+     "text": "Enjoy",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": false,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftRegular",
+     "gift": {
+      "@type": "gift",
+      "id": "4",
+      "publisher_chat_id": 0,
+      "sticker": {
+       "@type": "sticker",
+       "id": "900004",
+       "set_id": "0",
+       "width": 512,
+       "height": 512,
+       "emoji": "🎁",
+       "format": {
+        "@type": "stickerFormatTgs"
+       },
+       "full_type": {
+        "@type": "stickerFullTypeRegular",
+        "premium_animation": null
+       },
+       "thumbnail": null,
+       "sticker": {
+        "@type": "file",
+        "id": 900004,
+        "size": 1000,
+        "expected_size": 1000,
+        "local": {
+         "@type": "localFile",
+         "path": "",
+         "can_be_downloaded": true,
+         "can_be_deleted": false,
+         "is_downloading_active": false,
+         "is_downloading_completed": false,
+         "download_offset": 0,
+         "downloaded_prefix_size": 0,
+         "downloaded_size": 0
+        },
+        "remote": {
+         "@type": "remoteFile",
+         "id": "remote-900004",
+         "unique_id": "unique-900004",
+         "is_uploading_active": false,
+         "is_uploading_completed": true,
+         "uploaded_size": 1000
+        }
+       }
+      },
+      "star_count": 137,
+      "default_sell_star_count": 137,
+      "upgrade_star_count": 0,
+      "upgrade_variant_count": 0,
+      "has_colors": false,
+      "is_for_birthday": false,
+      "is_premium": false,
+      "is_new": false,
+      "auction_info": null,
+      "next_send_date": 0,
+      "user_limits": null,
+      "overall_limits": {
+       "@type": "giftPurchaseLimits",
+       "total_count": 1370,
+       "remaining_count": 37
+      },
+      "background": {
+       "@type": "giftBackground",
+       "center_color": 15777888,
+       "edge_color": 12611632,
+       "text_color": 16777215
+      },
+      "first_send_date": 0,
+      "last_send_date": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   },
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "3",
+    "sender_id": null,
+    "text": {
+     "@type": "formattedText",
+     "text": "",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": false,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftRegular",
+     "gift": {
+      "@type": "gift",
+      "id": "5",
+      "publisher_chat_id": 0,
+      "sticker": {
+       "@type": "sticker",
+       "id": "900005",
+       "set_id": "0",
+       "width": 512,
+       "height": 512,
+       "emoji": "🎁",
+       "format": {
+        "@type": "stickerFormatTgs"
+       },
+       "full_type": {
+        "@type": "stickerFullTypeRegular",
+        "premium_animation": null
+       },
+       "thumbnail": null,
+       "sticker": {
+        "@type": "file",
+        "id": 900005,
+        "size": 1000,
+        "expected_size": 1000,
+        "local": {
+         "@type": "localFile",
+         "path": "",
+         "can_be_downloaded": true,
+         "can_be_deleted": false,
+         "is_downloading_active": false,
+         "is_downloading_completed": false,
+         "download_offset": 0,
+         "downloaded_prefix_size": 0,
+         "downloaded_size": 0
+        },
+        "remote": {
+         "@type": "remoteFile",
+         "id": "remote-900005",
+         "unique_id": "unique-900005",
+         "is_uploading_active": false,
+         "is_uploading_completed": true,
+         "uploaded_size": 1000
+        }
+       }
+      },
+      "star_count": 25,
+      "default_sell_star_count": 25,
+      "upgrade_star_count": 0,
+      "upgrade_variant_count": 0,
+      "has_colors": false,
+      "is_for_birthday": false,
+      "is_premium": false,
+      "is_new": false,
+      "auction_info": null,
+      "next_send_date": 0,
+      "user_limits": null,
+      "overall_limits": null,
+      "background": null,
+      "first_send_date": 0,
+      "last_send_date": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   },
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "4",
+    "sender_id": {
+     "@type": "messageSenderUser",
+     "user_id": 1001
+    },
+    "text": {
+     "@type": "formattedText",
+     "text": "",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": true,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftRegular",
+     "gift": {
+      "@type": "gift",
+      "id": "6",
+      "publisher_chat_id": 0,
+      "sticker": {
+       "@type": "sticker",
+       "id": "900006",
+       "set_id": "0",
+       "width": 512,
+       "height": 512,
+       "emoji": "🎁",
+       "format": {
+        "@type": "stickerFormatTgs"
+       },
+       "full_type": {
+        "@type": "stickerFullTypeRegular",
+        "premium_animation": null
+       },
+       "thumbnail": null,
+       "sticker": {
+        "@type": "file",
+        "id": 900006,
+        "size": 1000,
+        "expected_size": 1000,
+        "local": {
+         "@type": "localFile",
+         "path": "",
+         "can_be_downloaded": true,
+         "can_be_deleted": false,
+         "is_downloading_active": false,
+         "is_downloading_completed": false,
+         "download_offset": 0,
+         "downloaded_prefix_size": 0,
+         "downloaded_size": 0
+        },
+        "remote": {
+         "@type": "remoteFile",
+         "id": "remote-900006",
+         "unique_id": "unique-900006",
+         "is_uploading_active": false,
+         "is_uploading_completed": true,
+         "uploaded_size": 1000
+        }
+       }
+      },
+      "star_count": 40,
+      "default_sell_star_count": 40,
+      "upgrade_star_count": 0,
+      "upgrade_variant_count": 0,
+      "has_colors": false,
+      "is_for_birthday": false,
+      "is_premium": false,
+      "is_new": false,
+      "auction_info": null,
+      "next_send_date": 0,
+      "user_limits": null,
+      "overall_limits": null,
+      "background": null,
+      "first_send_date": 0,
+      "last_send_date": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   },
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "5",
+    "sender_id": {
+     "@type": "messageSenderUser",
+     "user_id": 1001
+    },
+    "text": {
+     "@type": "formattedText",
+     "text": "",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": false,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftRegular",
+     "gift": {
+      "@type": "gift",
+      "id": "7",
+      "publisher_chat_id": 0,
+      "sticker": {
+       "@type": "sticker",
+       "id": "900007",
+       "set_id": "0",
+       "width": 512,
+       "height": 512,
+       "emoji": "🎁",
+       "format": {
+        "@type": "stickerFormatTgs"
+       },
+       "full_type": {
+        "@type": "stickerFullTypeRegular",
+        "premium_animation": null
+       },
+       "thumbnail": null,
+       "sticker": {
+        "@type": "file",
+        "id": 900007,
+        "size": 1000,
+        "expected_size": 1000,
+        "local": {
+         "@type": "localFile",
+         "path": "",
+         "can_be_downloaded": true,
+         "can_be_deleted": false,
+         "is_downloading_active": false,
+         "is_downloading_completed": false,
+         "download_offset": 0,
+         "downloaded_prefix_size": 0,
+         "downloaded_size": 0
+        },
+        "remote": {
+         "@type": "remoteFile",
+         "id": "remote-900007",
+         "unique_id": "unique-900007",
+         "is_uploading_active": false,
+         "is_uploading_completed": true,
+         "uploaded_size": 1000
+        }
+       }
+      },
+      "star_count": 50,
+      "default_sell_star_count": 50,
+      "upgrade_star_count": 0,
+      "upgrade_variant_count": 0,
+      "has_colors": false,
+      "is_for_birthday": false,
+      "is_premium": false,
+      "is_new": false,
+      "auction_info": null,
+      "next_send_date": 0,
+      "user_limits": null,
+      "overall_limits": null,
+      "background": null,
+      "first_send_date": 0,
+      "last_send_date": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   },
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "6",
+    "sender_id": {
+     "@type": "messageSenderUser",
+     "user_id": 1001
+    },
+    "text": {
+     "@type": "formattedText",
+     "text": "",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": false,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftRegular",
+     "gift": {
+      "@type": "gift",
+      "id": "8",
+      "publisher_chat_id": 0,
+      "sticker": {
+       "@type": "sticker",
+       "id": "900008",
+       "set_id": "0",
+       "width": 512,
+       "height": 512,
+       "emoji": "🎁",
+       "format": {
+        "@type": "stickerFormatTgs"
+       },
+       "full_type": {
+        "@type": "stickerFullTypeRegular",
+        "premium_animation": null
+       },
+       "thumbnail": null,
+       "sticker": {
+        "@type": "file",
+        "id": 900008,
+        "size": 1000,
+        "expected_size": 1000,
+        "local": {
+         "@type": "localFile",
+         "path": "",
+         "can_be_downloaded": true,
+         "can_be_deleted": false,
+         "is_downloading_active": false,
+         "is_downloading_completed": false,
+         "download_offset": 0,
+         "downloaded_prefix_size": 0,
+         "downloaded_size": 0
+        },
+        "remote": {
+         "@type": "remoteFile",
+         "id": "remote-900008",
+         "unique_id": "unique-900008",
+         "is_uploading_active": false,
+         "is_uploading_completed": true,
+         "uploaded_size": 1000
+        }
+       }
+      },
+      "star_count": 60,
+      "default_sell_star_count": 60,
+      "upgrade_star_count": 0,
+      "upgrade_variant_count": 0,
+      "has_colors": false,
+      "is_for_birthday": false,
+      "is_premium": false,
+      "is_new": false,
+      "auction_info": null,
+      "next_send_date": 0,
+      "user_limits": null,
+      "overall_limits": null,
+      "background": null,
+      "first_send_date": 0,
+      "last_send_date": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   },
+   {
+    "@type": "receivedGift",
+    "received_gift_id": "7",
+    "sender_id": {
+     "@type": "messageSenderUser",
+     "user_id": 1001
+    },
+    "text": {
+     "@type": "formattedText",
+     "text": "",
+     "entities": []
+    },
+    "unique_gift_number": 0,
+    "is_private": false,
+    "is_saved": true,
+    "is_pinned": false,
+    "can_be_upgraded": false,
+    "can_be_transferred": false,
+    "can_be_deleted": false,
+    "was_refunded": false,
+    "date": 1700000000,
+    "gift": {
+     "@type": "sentGiftRegular",
+     "gift": {
+      "@type": "gift",
+      "id": "9",
+      "publisher_chat_id": 0,
+      "sticker": {
+       "@type": "sticker",
+       "id": "900009",
+       "set_id": "0",
+       "width": 512,
+       "height": 512,
+       "emoji": "🎁",
+       "format": {
+        "@type": "stickerFormatTgs"
+       },
+       "full_type": {
+        "@type": "stickerFullTypeRegular",
+        "premium_animation": null
+       },
+       "thumbnail": null,
+       "sticker": {
+        "@type": "file",
+        "id": 900009,
+        "size": 1000,
+        "expected_size": 1000,
+        "local": {
+         "@type": "localFile",
+         "path": "",
+         "can_be_downloaded": true,
+         "can_be_deleted": false,
+         "is_downloading_active": false,
+         "is_downloading_completed": false,
+         "download_offset": 0,
+         "downloaded_prefix_size": 0,
+         "downloaded_size": 0
+        },
+        "remote": {
+         "@type": "remoteFile",
+         "id": "remote-900009",
+         "unique_id": "unique-900009",
+         "is_uploading_active": false,
+         "is_uploading_completed": true,
+         "uploaded_size": 1000
+        }
+       }
+      },
+      "star_count": 70,
+      "default_sell_star_count": 70,
+      "upgrade_star_count": 0,
+      "upgrade_variant_count": 0,
+      "has_colors": false,
+      "is_for_birthday": false,
+      "is_premium": false,
+      "is_new": false,
+      "auction_info": null,
+      "next_send_date": 0,
+      "user_limits": null,
+      "overall_limits": null,
+      "background": null,
+      "first_send_date": 0,
+      "last_send_date": 0
+     }
+    },
+    "collection_ids": [],
+    "sell_star_count": 0,
+    "prepaid_upgrade_star_count": 0,
+    "is_upgrade_separate": false,
+    "transfer_star_count": 0,
+    "drop_original_details_star_count": 0,
+    "next_transfer_date": 0,
+    "next_resale_date": 0,
+    "export_date": 0,
+    "mint_date": 0,
+    "prepaid_upgrade_hash": "",
+    "craft_date": 0
+   }
+  ]
+ }
+}

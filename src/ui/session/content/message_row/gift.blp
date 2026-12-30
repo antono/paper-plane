@@ -1,0 +1,17 @@
+using Gtk 4.0;
+
+template $PaplMessageGift : $PaplMessageBase {
+  layout-manager: BinLayout {};
+
+  $PaplMessageBubble message_bubble {
+    styles ["gift"]
+
+    prefix: $PaplGiftPicture picture {
+      GestureClick {
+        button: 1;
+
+        released => $on_picture_released() swapped;
+      }
+    };
+  }
+}

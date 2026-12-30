@@ -183,6 +183,13 @@ order of the controllers and the text views, Shift+Tab) were checked with
 xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
 which the fake does not have.
 
+The arrows in the folders and the chats of the sidebar
+(feature/folder-arrow-navigation): they show the next and the previous folder,
+go from the folders to the chats and back as they lie on the screen, and move
+along the chats without opening them:
+`e2e:arrows-move-between-folders-and-chats`, and the `folder-arrows` mutations
+in tests/mutations.py. Right-to-left layouts are not covered.
+
 The keys of the composer that move in the history
 (feature/composer-keyboard-navigation): Page Up and Page Down scroll it, Up
 and Down edit the previous and the next own message, without losing a changed
@@ -476,8 +483,9 @@ again when TDLib skipped messages:
 `unit:model::forum_topic::tests::announced_topics_of_a_running_request_are_not_fetched_again`,
 `unit:model::forum_topic::tests::the_topics_end_without_an_empty_page`,
 `unit:model::forum_topic::tests::a_flood_wait_tells_when_to_try_again`,
-`gtk` (the archive in the primary menu), and the `unread-counters` mutations
-in tests/mutations.py. The fake TDLib pages the topics, announces them and
+`gtk` (the archive in the primary menu, and the badge of a row, which goes
+away when the chat is read on another device), and the `unread-counters`
+mutations in tests/mutations.py. The fake TDLib pages the topics, announces them and
 counts the unread chats of the folders as TDLib does.
 
 A history that does not fill the view (fix/chat-history-vanishes): TDLib
@@ -518,6 +526,31 @@ notes that Telegram can transcribe for the user:
 `unit:ui::session::content::message_row::voice::tests::transcripts_are_partial_until_they_are_done`,
 `gtk:voice notes play from their row` (a transcript does not end a download),
 and the `voice-transcripts` mutation in tests/mutations.py.
+
+Speech recognized on this computer (feature/speech-recognition):
+`e2e:speech-is-recognized-on-this-computer` (with a fixed text),
+`unit:speech::store::tests::models_are_downloaded_checked_and_unpacked`,
+`unit:speech::catalog::tests::the_catalog_is_complete`,
+`unit:speech::catalog::tests::the_model_follows_the_locale`,
+`unit:speech::audio::tests::files_are_resampled_to_16_khz_mono`,
+`unit:speech::audio::tests::a_file_without_audio_is_an_error`,
+`unit:speech::engine::tests::words_are_joined_as_the_language_does`,
+`unit:speech::engine::tests::a_guessed_language_gives_way_to_the_one_of_the_user`,
+`unit:speech::engine::tests::the_open_words_of_a_dictation_are_replaced`,
+`gtk:a dictation replaces only its own text`, `gtk:voice notes play from their
+row` (the transcript made here), and the `speech` mutations in
+tests/mutations.py. The models are not in the repository, so
+`unit:speech::engine::tests::real_speech_is_recognized` does nothing unless it
+is told where they are. Not covered: the microphone itself.
+
+Gifts in the chat history and in the profiles of users (feature/gifts):
+`e2e:gifts-in-the-chat-and-the-profile`,
+`unit:ui::session::content::gift::tests::rarity_is_in_percent`,
+`unit:ui::session::content::gift::tests::premium_lasts_months_or_days`,
+`unit:ui::session::content::gift::tests::received_gifts_are_described`,
+`unit:strings::gift_tests::messages_with_gifts_are_described`,
+`gtk:gifts show their backdrop and details`, and the `gifts` mutations in
+tests/mutations.py. Not covered: the stickers of real gifts.
 
 ## Known gaps
 

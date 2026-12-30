@@ -853,6 +853,71 @@ def test_voice_notes_are_transcribed(app):
     app.assert_all_requests_supported()
 
 
+def test_speech_is_recognized_on_this_computer(app):
+    """Without a speech model the user is asked before it is downloaded; with
+    one a voice note is transcribed without Telegram, and a message can be
+    dictated into the composer (with a fixed text instead of a model)."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def voice(id_):
+        return app.state()["voices"].get(id_)
+
+    def text():
+        return app.state().get("composer-text", [None])[0]
+
+    def dictation():
+        return app.state()["dictation"][0]
+
+    # Telegram cannot transcribe it for the user, but this computer can.
+    app.wait_for("the transcript button", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the question", lambda: "Speech Model" in app.state().get("alert", [""])[0])
+    app.screenshot("speech-model-question")
+    app.action("auto-dialog-response", "'cancel'")
+    app.wait_for("the closed question", lambda: "alert" not in app.state())
+    app.action("auto-dictate")
+    app.wait_for("the question again", lambda: "alert" in app.state())
+    app.action("auto-dialog-response", "'cancel'")
+    app.wait_for("the closed question", lambda: "alert" not in app.state())
+    assert voice(2) == ("show", "") and dictation() == "idle"
+
+    app.action("auto-fake-speech", "true")
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the transcript", lambda: voice(2) == ("hide", "Call me at 137"))
+    assert not app.requests("recognizeSpeech")
+
+    # Dictated after what is typed already, and sent with its last words.
+    type_into_composer(app, "Bob:")
+    app.action("auto-dictate")
+    app.wait_for("the dictated text", lambda: text() == "Bob: Call me at")
+    assert dictation() == "listening"
+    app.screenshot("dictation")
+    app.action("auto-dictate")
+    app.wait_for("the last words", lambda: text() == "Bob: Call me at 137.")
+    app.wait_for("the end of the dictation", lambda: dictation() == "idle")
+
+    app.action("auto-dictate")
+    app.wait_for("more text", lambda: text() == "Bob: Call me at 137. Call me at")
+    app.action("auto-composer-send")
+    sent = app.wait_for("the sent message", lambda: app.requests("sendMessage"))
+    sent = sent[0]["request"]["input_message_content"]["text"]["text"]
+    assert sent == "Bob: Call me at 137. Call me at 137.", sent
+    app.wait_for("the empty composer", lambda: text() == "" and dictation() == "idle")
+
+    # Another chat turns the microphone off, and gets none of the text.
+    app.action("auto-dictate")
+    app.wait_for("the dictated text", lambda: text() == "Call me at")
+    app.open_chat(1002)
+    app.wait_for("the other composer", lambda: text() == "")
+    assert dictation() == "idle"
+    time.sleep(0.5)
+    assert text() == "", text()
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_gifs_are_previewed_by_their_thumbnail(app):
     """The preview of a GIF that is not downloaded is the first frame of its
     MPEG4 thumbnail (fix/gif-thumbnail), not the blurred minithumbnail. The
@@ -2636,6 +2701,66 @@ def test_folder_counter_is_explained_by_its_rows(app):
     app.assert_all_requests_supported()
 
 
+def test_arrows_move_between_folders_and_chats(app):
+    """The arrows move along the folders, which shows them, go from the
+    folders to the chats and back as they lie on the screen, and move along
+    the chats without opening them: with the folders above the chats, then
+    on their left."""
+    app.wait_until_logged_in()
+    app.wait_for(
+        "the folders with their chats",
+        lambda: (l := folder_rows(app)).keys() >= {"main", "2", "3"} and l,
+    )
+    main = folder_rows(app)["main"][0]
+
+    def press(keys, focus, folder):
+        """Presses the keys and waits for the focus and the shown folder."""
+        app.action("auto-hotkey", f"'{keys}'")
+
+        def moved():
+            state = app.state()
+            now = (state.get("sidebar-focus"), state.get("selected-folder"))
+            return now == ([focus[0], str(focus[1])], [folder])
+
+        app.wait_for(f"{focus} of {folder} after {keys}", moved, 5)
+
+    def walk(previous, following, to_chats, to_folders):
+        press(following, ("folder", "Work"), "Work")
+        press(following, ("folder", "Friends"), "Friends")
+        # There is no folder after the last one.
+        press(following, ("folder", "Friends"), "Friends")
+        press(previous, ("folder", "Work"), "Work")
+        press(to_chats, ("chat", -1001370), "Work")
+        press("Down", ("chat", 1002), "Work")
+        press("Down", ("chat", 1002), "Work")
+        press("Up", ("chat", -1001370), "Work")
+        press(to_folders, ("folder", "Work"), "Work")
+        press(previous, ("folder", main), main)
+        press(previous, ("folder", main), main)
+
+    # The folders are above: the first chat has the focus, Up goes to them.
+    app.action("auto-focus-chat-list")
+    app.wait_for(
+        "the focus in the chats", lambda: app.state().get("sidebar-focus", [None])[0] == "chat"
+    )
+    press("Up", ("folder", main), main)
+    walk("Left", "Right", "Down", "Up")
+    app.screenshot("arrows-folders-above")
+
+    app.action("auto-set-string", "('chat-folders-position', 'left')")
+    app.action("auto-focus-chat-list")
+    app.wait_for(
+        "the focus in the chats", lambda: app.state().get("sidebar-focus", [None])[0] == "chat"
+    )
+    press("Left", ("folder", main), main)
+    walk("Up", "Down", "Right", "Left")
+    app.screenshot("arrows-folders-on-the-left")
+
+    assert "open-chat" not in app.state(), "an arrow opened a chat"
+    app.assert_all_requests_supported()
+    app.quit()
+
+
 def test_forum_badge_is_the_sum_of_its_topics(app):
     """The row of a forum shows the unread messages of its topics, also when
     TDLib counts none in the chat. TDLib tells the end of the topics only
@@ -2768,6 +2893,72 @@ def test_profile_shared_media_jumps_to_the_message(app):
     # The file is in view, not pushed out by the photos below it.
     state = app.state()
     assert not at_bottom(state), f"the history is at the bottom: {state['scroll']}"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifts_in_the_chat_and_the_profile(app):
+    """Gifts are cards in the chat history, and the profile of a user has a
+    tab with the gifts they received, loaded page by page; a click on a gift
+    shows its details. A user without gifts has no such tab."""
+    app.wait_until_logged_in()
+    app.open_chat(1006)
+
+    def lines(kind):
+        path = app.out / "state.txt"
+        path.unlink(missing_ok=True)
+        app.action("auto-state")
+        text = app.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
+        return [l.split("\t")[1:] for l in text.splitlines() if l.split("\t")[0] == kind]
+
+    shown = app.wait_for(
+        "the gifts of the chat", lambda: len(g := lines("message-gift")) == 3 and g
+    )
+    assert dict(shown) == {
+        "1": "<b>Gift</b>|137 Stars||Happy birthday &amp; &lt;cheers&gt;!",
+        "2": "<b>Desk Calendar #137</b>|Golden Hour",
+        "3": "<b>Telegram Premium</b>|3 months",
+    }, shown
+    time.sleep(1)
+    app.screenshot("gifts-chat")
+
+    # High enough for the first page to leave room, so that the next is loaded.
+    app.action("auto-window-size", "(1000, 780)")
+    time.sleep(1)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    app.wait_for("the tab of the gifts", lambda: lines("profile-page") == [["gifts"]])
+    # The fake answers with four gifts at a time.
+    gifts = app.wait_for("all the gifts", lambda: len(g := lines("gift")) == 7 and g)
+    assert gifts[:4] == [
+        ["Desk Calendar #42", "Golden Hour"],
+        ["Gift", "137 Stars"],
+        ["Gift", "25 Stars"],
+        ["Gift", "Refunded"],
+    ], gifts
+    offsets = [r["request"]["offset"] for r in app.requests("getReceivedGifts")]
+    assert offsets == ["", "4"], offsets
+    time.sleep(1)
+    app.screenshot("gifts-profile")
+
+    app.action("auto-info-activate", "('gifts', 0)")
+    details = app.wait_for("the details of the gift", lambda: lines("gift-details"))
+    assert details == [["Desk Calendar #42"]], details
+    time.sleep(1)
+    app.screenshot("gifts-details")
+
+    # On a phone.
+    app.action("auto-window-size", "(360, 720)")
+    time.sleep(1)
+    app.screenshot("gifts-details-phone")
+
+    # A user without gifts.
+    app.open_chat(1001)
+    time.sleep(1)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    app.wait_for("the profile of Alice", lambda: lines("profile") == [["1001"]])
+    app.wait_for("the gifts of Alice", lambda: len(app.requests("getReceivedGifts")) == 3)
+    time.sleep(0.5)
+    assert lines("gift") == [] and lines("profile-page") != [["gifts"]]
     app.quit()
     app.assert_all_requests_supported()
 
@@ -3846,6 +4037,7 @@ TESTS = [
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
     ("save-to-saved-messages", "selection.json", test_save_to_saved_messages),
+    ("gifts-in-the-chat-and-the-profile", "gifts.json", test_gifts_in_the_chat_and_the_profile),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
@@ -3855,6 +4047,8 @@ TESTS = [
     ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),
     ("group-made-public-and-private", "new-chats.json", test_group_made_public_and_private),
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
+    ("arrows-move-between-folders-and-chats", "folders.json",
+     test_arrows_move_between_folders_and_chats),
     ("folder-counter-is-explained-by-its-rows", "folders.json", test_folder_counter_is_explained_by_its_rows),
     ("forum-badge-is-the-sum-of-its-topics", "forum-unread-topic.json", test_forum_badge_is_the_sum_of_its_topics),
     ("forum-badge-survives-a-failed-topic-load", "forum-flood.json", test_forum_badge_survives_a_failed_topic_load),
@@ -3865,6 +4059,7 @@ TESTS = [
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
     ("mcp-tools", "mcp-tools.json", test_mcp_tools),
     ("voice-notes-are-transcribed", "voice-transcripts.json", test_voice_notes_are_transcribed),
+    ("speech-is-recognized-on-this-computer", "speech.json", test_speech_is_recognized_on_this_computer),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
     ("composer-keys-move-in-the-history", "composer-keys.json",
      test_keys_of_the_composer_move_in_the_history),

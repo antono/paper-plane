@@ -4,6 +4,7 @@ mod bubble;
 mod document;
 mod edit_history;
 mod file_status;
+mod gift;
 mod indicators;
 mod label;
 mod location;
@@ -52,6 +53,7 @@ pub(crate) use self::bubble::MessageBubble;
 pub(crate) use self::document::MessageDocument;
 pub(crate) use self::document::StatusIndicator as MessageDocumentStatusIndicator;
 pub(crate) use self::file_status::FileStatus;
+pub(crate) use self::gift::MessageGift;
 pub(crate) use self::indicators::MessageIndicators;
 pub(crate) use self::label::MessageLabel;
 pub(crate) use self::location::MessageLocation;
@@ -1223,6 +1225,14 @@ impl Row {
                     }
                     MessageVenue(_) => {
                         self.update_specific_content::<_, ui::MessageVenue>(message_);
+                    }
+                    MessageGift(_)
+                    | MessageUpgradedGift(_)
+                    | MessageRefundedUpgradedGift(_)
+                    | MessageGiftedPremium(_)
+                    | MessagePremiumGiftCode(_)
+                    | MessageGiftedStars(_) => {
+                        self.update_specific_content::<_, ui::MessageGift>(message_);
                     }
                     MessagePoll(_) => {
                         self.update_specific_content::<_, ui::MessagePoll>(message_);

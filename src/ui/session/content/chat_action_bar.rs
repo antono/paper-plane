@@ -18,6 +18,7 @@ use super::bot_keyboard::ReplyKeyboard;
 use crate::expressions;
 use crate::i18n::gettext_f;
 use crate::model;
+use crate::speech;
 use crate::strings;
 use crate::types::MessageId;
 use crate::ui;
@@ -213,6 +214,16 @@ mod imp {
         pub(super) message_entry: TemplateChild<ui::MessageEntry>,
         #[template_child]
         pub(super) send_message_button: TemplateChild<gtk::Button>,
+        /// The running dictation; dropping it turns the microphone off.
+        pub(super) dictation: RefCell<Option<speech::Dictation>>,
+        /// Whether the microphone of the running dictation is on already.
+        pub(super) is_dictation_started: Cell<bool>,
+        /// The placeholder of the composer that a dictation replaced.
+        pub(super) silent_placeholder: RefCell<Option<glib::GString>>,
+        /// Closed when the running dictation is over, with its last words.
+        pub(super) dictation_end: RefCell<Option<async_channel::Receiver<()>>>,
+        #[template_child]
+        pub(super) dictate_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) select_file_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -276,11 +287,23 @@ mod imp {
                 "chat-action-bar.send-message",
                 None,
                 |widget, _, _| async move {
+                    let chat = widget.chat();
+                    widget.finish_dictation().await;
+                    if widget.chat() != chat {
+                        return;
+                    }
                     if let ChatActionBarState::Editing(_) = widget.imp().state.get() {
                         widget.edit_message().await;
                     } else {
                         widget.send_text_message().await;
                     }
+                },
+            );
+            klass.install_action_async(
+                "chat-action-bar.dictate",
+                None,
+                |widget, _, _| async move {
+                    widget.toggle_dictation().await;
                 },
             );
             klass.install_action_async(
@@ -470,6 +493,10 @@ mod imp {
             ));
 
             obj.create_signal_groups();
+
+            obj.update_dictate_button();
+            // The microphone is never on unseen.
+            obj.connect_unmap(|obj| obj.cancel_dictation());
         }
 
         fn dispose(&self) {
@@ -631,6 +658,9 @@ impl ChatActionBar {
 
         // If we were editing, reset the message entry
         let was_editing = matches!(imp.state.get(), ChatActionBarState::Editing(_));
+        if was_editing || matches!(state, ChatActionBarState::Editing(_)) {
+            self.cancel_dictation();
+        }
         if was_editing {
             self.imp().message_entry.set_formatted_text(None);
         }
@@ -756,7 +786,169 @@ impl ChatActionBar {
         }
     }
 
+    /// Starts a dictation into the composer, or ends the running one.
+    async fn toggle_dictation(&self) {
+        let imp = self.imp();
+        if let Some(dictation) = &*imp.dictation.borrow() {
+            dictation.stop();
+            self.action_set_enabled("chat-action-bar.dictate", false);
+            return;
+        }
+
+        let chat = self.chat();
+        // The chat may be another one after a long download: the microphone
+        // is not turned on by surprise.
+        let was_ready = speech::is_ready();
+        if !speech::dialog::ensure_model(self).await || !was_ready {
+            return;
+        }
+        if self.chat() != chat || imp.dictation.borrow().is_some() {
+            return;
+        }
+
+        let (dictation, events) = match speech::dictate() {
+            Ok(dictation) => dictation,
+            Err(e) => {
+                self.show_dictation_error(&e);
+                return;
+            }
+        };
+        let (end_sender, end) = async_channel::bounded::<()>(1);
+        imp.dictation.replace(Some(dictation));
+        imp.is_dictation_started.set(false);
+        imp.dictation_end.replace(Some(end.clone()));
+        imp.message_entry.begin_dictation();
+        imp.message_entry.grab_focus();
+        self.update_dictate_button();
+
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                // Dropped at the end, which closes the channel.
+                let _end_sender = end_sender;
+                while let Ok(event) = events.recv().await {
+                    let imp = obj.imp();
+                    // Another dictation may run by now, or none.
+                    let is_current = imp
+                        .dictation_end
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|current| current.same_channel(&end));
+                    if !is_current {
+                        return;
+                    }
+                    match event {
+                        speech::DictationEvent::Started => {
+                            imp.is_dictation_started.set(true);
+                            obj.update_dictate_button();
+                        }
+                        speech::DictationEvent::Text(text) => {
+                            if !imp.message_entry.update_dictation(&text) {
+                                break;
+                            }
+                        }
+                        speech::DictationEvent::Failed(e) => obj.show_dictation_error(&e),
+                    }
+                }
+                let is_current = obj
+                    .imp()
+                    .dictation_end
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|current| current.same_channel(&end));
+                if is_current {
+                    obj.cancel_dictation();
+                }
+            }
+        ));
+    }
+
+    /// Turns the microphone off and waits for the last words.
+    async fn finish_dictation(&self) {
+        let imp = self.imp();
+        let Some(end) = imp.dictation_end.borrow().clone() else {
+            return;
+        };
+        if let Some(dictation) = &*imp.dictation.borrow() {
+            dictation.stop();
+        }
+        self.action_set_enabled("chat-action-bar.dictate", false);
+        // Nothing is sent: the channel is closed.
+        let _ = end.recv().await;
+    }
+
+    /// Turns the microphone off at once. The text dictated so far stays.
+    fn cancel_dictation(&self) {
+        let imp = self.imp();
+        imp.dictation_end.replace(None);
+        if imp.dictation.take().is_some() {
+            imp.message_entry.end_dictation();
+            self.update_dictate_button();
+        }
+    }
+
+    fn show_dictation_error(&self, error: &speech::Error) {
+        log::warn!("Failed to dictate: {error}");
+        if self.ancestor(adw::ToastOverlay::static_type()).is_some() {
+            utils::show_toast(
+                self,
+                gettext_f(
+                    "Failed to recognize speech: {error}",
+                    &[("error", &error.to_string())],
+                ),
+            );
+        }
+    }
+
+    /// Shows whether the microphone is on. The button is off until it is, as
+    /// what is said before gets lost, and while the last words are recognized.
+    fn update_dictate_button(&self) {
+        let imp = self.imp();
+        let button = &*imp.dictate_button;
+        let is_running = imp.dictation.borrow().is_some();
+        let is_listening = is_running && imp.is_dictation_started.get();
+        self.action_set_enabled("chat-action-bar.dictate", is_listening || !is_running);
+
+        let (icon, tooltip) = if is_listening {
+            button.add_css_class("destructive-action");
+            ("media-playback-stop-symbolic", gettext("Stop Dictation"))
+        } else {
+            button.remove_css_class("destructive-action");
+            ("audio-input-microphone-symbolic", gettext("Dictate"))
+        };
+        button.set_icon_name(icon);
+        button.set_tooltip_text(Some(&tooltip));
+        button.update_property(&[gtk::accessible::Property::Label(&tooltip)]);
+
+        // The first words take a moment to show up.
+        if is_listening {
+            let previous = imp.message_entry.placeholder_text();
+            imp.message_entry
+                .set_placeholder_text(Some(&gettext("Listening…")));
+            imp.silent_placeholder.replace(previous);
+        } else if let Some(previous) = imp.silent_placeholder.take() {
+            imp.message_entry.set_placeholder_text(Some(&previous));
+        }
+    }
+
+    /// Whether a dictation runs (`idle`, `starting`, `listening` or
+    /// `finishing`), for the automation.
+    pub(crate) fn dictation_state(&self) -> &'static str {
+        let imp = self.imp();
+        if imp.dictation.borrow().is_none() {
+            "idle"
+        } else if !imp.is_dictation_started.get() {
+            "starting"
+        } else if imp.dictate_button.is_sensitive() {
+            "listening"
+        } else {
+            "finishing"
+        }
+    }
+
     fn reset(&self) {
+        self.cancel_dictation();
         self.set_state(ChatActionBarState::Composing);
         self.imp().message_entry.set_formatted_text(None);
     }
@@ -999,6 +1191,7 @@ impl ChatActionBar {
 
 impl ChatActionBar {
     fn load_draft_message(&self, message: model::BoxedDraftMessage) {
+        self.cancel_dictation();
         let imp = self.imp();
 
         if let Some(tdlib::enums::InputMessageReplyTo::Message(reply_to)) = &message.0.reply_to {
@@ -1136,6 +1329,7 @@ impl ChatActionBar {
         if self.topic().as_ref() == topic {
             return;
         }
+        self.cancel_dictation();
 
         utils::spawn(self.save_message_as_draft());
 
@@ -1158,6 +1352,7 @@ impl ChatActionBar {
         if self.chat().as_ref() == chat {
             return;
         }
+        self.cancel_dictation();
 
         utils::spawn(self.save_message_as_draft());
 
@@ -1225,6 +1420,7 @@ impl ChatActionBar {
     /// Replaces the text of the composer, e.g. with an inline query, and
     /// focuses it.
     pub(crate) fn set_composer_text(&self, text: &str) {
+        self.cancel_dictation();
         let imp = self.imp();
         imp.message_entry
             .set_formatted_text(Some(model::BoxedFormattedText(

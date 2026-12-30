@@ -191,16 +191,39 @@ glib::wrapper! {
 }
 
 impl Bar {
+    /// Shows the folder `delta` folders after the selected one, if there is
+    /// one, and gives the focus to the folder shown.
+    pub(crate) fn focus_relative(&self, delta: i32) -> bool {
+        self.select_relative(delta);
+        self.focus_selected()
+    }
+
+    /// Gives the focus to the selected folder, scrolling to it.
+    pub(crate) fn focus_selected(&self) -> bool {
+        if !self.is_visible() {
+            return false;
+        }
+        let Some(position) = self.selected_position() else {
+            return false;
+        };
+        let list_view = &*self.imp().list_view;
+        list_view.scroll_to(position, gtk::ListScrollFlags::FOCUS, None);
+        list_view.grab_focus()
+    }
+
+    fn selected_position(&self) -> Option<u32> {
+        let selection = &*self.imp().selection;
+        self.selected_chat_list()
+            .map(|list| selection.find_item_position(&list, 0, selection.n_items()))
+            .filter(|&pos| pos != gtk::INVALID_LIST_POSITION)
+    }
+
     /// Shows the folder `delta` folders after the selected one (before it
     /// if negative).
     pub(crate) fn select_relative(&self, delta: i32) -> bool {
         let selection = &*self.imp().selection;
         let n_items = selection.n_items();
-        let current = self
-            .selected_chat_list()
-            .map(|list| selection.find_item_position(&list, 0, n_items))
-            .filter(|&pos| pos != gtk::INVALID_LIST_POSITION)
-            .unwrap_or(0);
+        let current = self.selected_position().unwrap_or(0);
         let target = current as i64 + delta as i64;
         if !self.is_visible() || target < 0 || target >= n_items as i64 {
             return false;

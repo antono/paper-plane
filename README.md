@@ -39,7 +39,8 @@ However, the following things are already working:
 - Viewing text messages, images, stickers and files.
 - Sending text messages and images.
 - Replying to messages.
-- Playing voice messages and reading their transcripts, which Telegram makes for Premium accounts.
+- Playing voice messages and reading their transcripts, made on your computer or, for Premium accounts, by Telegram.
+- Dictating messages: the speech is recognized on your computer.
 - Searching for groups and persons.
 
 ## Installation Instructions
@@ -114,7 +115,7 @@ Paper Plane runs on Android through the experimental Android backend of GTK (4.1
 
 ## Keyboard Shortcuts
 
-The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning), the open chat (going through the messages one by one with Ctrl+Up/Down, scrolling them from the composer with Page Up/Down, editing the previous messages with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
+The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning; the arrows move along the folders and the chats and between them, Enter opens the focused chat), the open chat (going through the messages one by one with Ctrl+Up/Down, scrolling them from the composer with Page Up/Down, editing the previous messages with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
 
 To change them, write `~/.config/paper-plane/hotkeys.toml` (`paper-plane-devel` for the development build; in the Flatpak, `~/.var/app/app.drey.PaperPlane/config/paper-plane/hotkeys.toml`). Each entry replaces the keys of one action, in the syntax of GTK accelerators; an empty list leaves the action without a key, and the actions that are not listed keep their defaults:
 ```toml

@@ -20,6 +20,9 @@ mod imp {
     pub(crate) struct MessageEntry {
         pub(super) chat: glib::WeakRef<model::Chat>,
         pub(super) formatted_text: RefCell<Option<model::BoxedFormattedText>>,
+        /// The marks around the text of a running dictation, and whether it
+        /// follows a word and needs a space.
+        pub(super) dictation: RefCell<Option<(gtk::TextMark, gtk::TextMark, bool)>>,
         #[template_child]
         pub(super) overlay: TemplateChild<gtk::Overlay>,
         #[template_child]
@@ -274,6 +277,59 @@ impl MessageEntry {
         buffer.end_user_action();
     }
 
+    /// Starts a dictation at the cursor, in place of the selected text.
+    pub(crate) fn begin_dictation(&self) {
+        self.end_dictation();
+        let buffer = self.imp().text_view.buffer();
+        buffer.delete_selection(true, true);
+        let cursor = buffer.iter_at_mark(&buffer.get_insert());
+        let mut before = cursor;
+        let follows_word = before.backward_char() && !before.char().is_whitespace();
+        // Both stay before what is typed at the cursor meanwhile.
+        self.imp().dictation.replace(Some((
+            buffer.create_mark(None, &cursor, true),
+            buffer.create_mark(None, &cursor, true),
+            follows_word,
+        )));
+    }
+
+    /// Replaces the dictated text. Gives `false` once the dictation ended,
+    /// for example because another text was put into the entry.
+    pub(crate) fn update_dictation(&self, text: &str) -> bool {
+        let Some((start_mark, end_mark, follows_word)) = self.imp().dictation.borrow().clone()
+        else {
+            return false;
+        };
+        let text_view = &*self.imp().text_view;
+        let buffer = text_view.buffer();
+        let mut start = buffer.iter_at_mark(&start_mark);
+        let mut end = buffer.iter_at_mark(&end_mark);
+        let text = if follows_word && !text.is_empty() {
+            format!(" {text}")
+        } else {
+            text.to_owned()
+        };
+        if buffer.text(&start, &end, false) == text {
+            return true;
+        }
+        buffer.begin_user_action();
+        buffer.delete(&mut start, &mut end);
+        buffer.insert(&mut start, &text);
+        buffer.move_mark(&end_mark, &start);
+        buffer.end_user_action();
+        text_view.scroll_mark_onscreen(&buffer.get_insert());
+        true
+    }
+
+    /// Keeps the dictated text as it is.
+    pub(crate) fn end_dictation(&self) {
+        if let Some((start, end, _)) = self.imp().dictation.take() {
+            let buffer = self.imp().text_view.buffer();
+            buffer.delete_mark(&start);
+            buffer.delete_mark(&end);
+        }
+    }
+
     /// The text as it is typed, with the Markdown marks.
     pub(crate) fn text(&self) -> String {
         let buffer = self.imp().text_view.buffer();
@@ -434,6 +490,7 @@ impl MessageEntry {
     }
 
     pub(crate) fn set_formatted_text(&self, formatted_text: Option<model::BoxedFormattedText>) {
+        self.end_dictation();
         if self.formatted_text() == formatted_text {
             return;
         }
@@ -563,4 +620,40 @@ mod tests {
         assert!(is_scroll_range_stale(28.0, 44));
         assert!(!is_scroll_range_stale(44.0, 44));
     }
+}
+
+/// Checks of the composer that need GTK, see `ui::tests`.
+#[cfg(test)]
+pub(crate) fn gtk_check() {
+    eprintln!("a dictation replaces only its own text");
+
+    let entry = MessageEntry::new();
+    let buffer = entry.imp().text_view.buffer();
+    entry.insert_at_cursor("Hi Bob");
+    buffer.place_cursor(&buffer.iter_at_offset(2));
+
+    entry.begin_dictation();
+    assert!(entry.update_dictation("there"));
+    assert_eq!(entry.text(), "Hi there Bob");
+    // What is typed meanwhile stays.
+    entry.insert_at_cursor("!");
+    assert!(entry.update_dictation("there, 137"));
+    assert_eq!(entry.text(), "Hi there, 137! Bob");
+    assert!(entry.update_dictation(""));
+    assert_eq!(entry.text(), "Hi! Bob");
+    entry.end_dictation();
+    assert!(!entry.update_dictation("late"));
+    assert_eq!(entry.text(), "Hi! Bob");
+
+    // A selection is replaced; another text ends the dictation, also if it is
+    // the same one.
+    entry.set_formatted_text(None);
+    entry.begin_dictation();
+    entry.set_formatted_text(None);
+    assert!(!entry.update_dictation("of the other chat"));
+    entry.insert_at_cursor("old");
+    buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
+    entry.begin_dictation();
+    assert!(entry.update_dictation("new"));
+    assert_eq!(entry.text(), "new");
 }

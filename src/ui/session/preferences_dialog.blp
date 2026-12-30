@@ -190,6 +190,35 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
+      title: _("Speech Recognition");
+      description: _("Turns voice messages into text and writes messages you dictate. This happens on this computer: what is said is not sent anywhere.");
+
+      Adw.ComboRow speech_model_row {
+        title: _("Languages");
+      }
+
+      Adw.ComboRow speech_language_row {
+        title: _("Dictation Language");
+      }
+
+      Adw.ActionRow speech_download_row {
+        title: _("Speech Model");
+
+        Button speech_download_button {
+          valign: center;
+        }
+
+        Button speech_remove_button {
+          icon-name: "user-trash-symbolic";
+          tooltip-text: _("Remove Speech Models");
+          valign: center;
+
+          styles ["flat"]
+        }
+      }
+    }
+
+    Adw.PreferencesGroup {
       title: _("MCP Server");
       description: _("Lets programs on this computer, such as AI assistants, use this Telegram account through the Model Context Protocol. Only the clients added below can connect, through a local socket, and secret chats are never available. What a client reads goes to that program and to the services it uses. With writing allowed, a client can send, edit and delete your messages without asking, and messages of other people may try to trick an assistant into doing so.");
 

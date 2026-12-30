@@ -35,6 +35,7 @@ pub(crate) use self::search::Section as SearchSection;
 pub(crate) use self::search::SectionRow as SearchSectionRow;
 pub(crate) use self::search::SectionType as SearchSectionType;
 pub(crate) use self::selection::Selection;
+use crate::hotkeys;
 use crate::i18n::gettext_f;
 use crate::model;
 use crate::ui;
@@ -330,6 +331,26 @@ mod imp {
             }
             self.update_folder_bar_position();
 
+            // Before the list views, which take the arrows themselves.
+            for (widget, in_folders) in [
+                (self.folder_bar.upcast_ref::<gtk::Widget>(), true),
+                (self.chat_list.upcast_ref(), false),
+            ] {
+                hotkeys::attach(
+                    widget,
+                    hotkeys::Group::Sidebar,
+                    true,
+                    gtk::ShortcutScope::Local,
+                    clone!(
+                        #[weak]
+                        obj,
+                        #[upgrade_or]
+                        false,
+                        move |action, _| obj.handle_focus_key(action, in_folders)
+                    ),
+                );
+            }
+
             // The archive opens from the primary menu, which has it only
             // while it has chats, as in Telegram Desktop.
             if let Some(menu) = self
@@ -516,6 +537,59 @@ impl Sidebar {
             imp.archive_chat_list.get()
         } else {
             imp.chat_list.get()
+        }
+    }
+
+    /// Handles a key that moves the focus in the folders or in the chats:
+    /// along the folders, which shows them at once, along the chats, which
+    /// does not open them, and between the folders and the chats, as they lie
+    /// on the screen.
+    fn handle_focus_key(&self, action: &str, in_folders: bool) -> bool {
+        use gtk::DirectionType as D;
+
+        // The menu of a row is inside of the row, and has its own arrows.
+        let focus_native = self
+            .root()
+            .and_then(|root| root.focus())
+            .and_then(|focus| focus.native());
+        if focus_native.is_none() || focus_native != self.native() {
+            return false;
+        }
+
+        let direction = match action {
+            "sidebar.focus-up" => D::Up,
+            "sidebar.focus-down" => D::Down,
+            "sidebar.focus-left" => D::Left,
+            "sidebar.focus-right" => D::Right,
+            _ => return false,
+        };
+
+        let imp = self.imp();
+        let bar = &*imp.folder_bar;
+        let (start, end) = if self.direction() == gtk::TextDirection::Rtl {
+            (D::Right, D::Left)
+        } else {
+            (D::Left, D::Right)
+        };
+        let (previous, next, to_chats, to_folders) =
+            if bar.orientation() == gtk::Orientation::Vertical {
+                (D::Up, D::Down, end, start)
+            } else {
+                (start, end, D::Down, D::Up)
+            };
+
+        if in_folders {
+            if direction == previous {
+                bar.focus_relative(-1)
+            } else if direction == next {
+                bar.focus_relative(1)
+            } else {
+                direction == to_chats && imp.chat_list.focus_chat()
+            }
+        } else {
+            // Up goes through the chats before it gets to the folders above.
+            (matches!(direction, D::Up | D::Down) && imp.chat_list.move_focus(direction))
+                || (direction == to_folders && bar.focus_selected())
         }
     }
 
