@@ -527,6 +527,15 @@ tests/mutations.py. The models are not in the repository, so
 `unit:speech::engine::tests::real_speech_is_recognized` does nothing unless it
 is told where they are. Not covered: the microphone itself.
 
+Gifts in the chat history and in the profiles of users (feature/gifts):
+`e2e:gifts-in-the-chat-and-the-profile`,
+`unit:ui::session::content::gift::tests::rarity_is_in_percent`,
+`unit:ui::session::content::gift::tests::premium_lasts_months_or_days`,
+`unit:ui::session::content::gift::tests::received_gifts_are_described`,
+`unit:strings::gift_tests::messages_with_gifts_are_described`,
+`gtk:gifts show their backdrop and details`, and the `gifts` mutations in
+tests/mutations.py. Not covered: the stickers of real gifts.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

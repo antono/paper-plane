@@ -29,6 +29,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # (the build must refuse it) or "e2e:<test name>". The commit field may
 # name several commits that the mutation covers.
 MUTATIONS = [
+    ("feature/gifts", "gifts: the next page", "src/ui/session/content/chat_info_window/gifts.rs",
+     "gifts.next_offset = page.next_offset;", "drop(page.next_offset);",
+     "e2e:gifts-in-the-chat-and-the-profile"),
+    ("feature/gifts", "gifts: the backdrop", "src/ui/session/content/gift.rs",
+     "imp.backdrop.set(gift.backdrop);", "imp.backdrop.set(None);", "gtk"),
+    ("feature/gifts", "gifts: refunded", "src/ui/session/content/gift.rs",
+     "if received.was_refunded {", "if false {",
+     "unit:ui::session::content::gift::tests::received_gifts_are_described"),
     ("f966e155", "voice notes: waveform", "src/ui/components/waveform.rs",
      "let decoded = glib::base64_decode(waveform);",
      "let decoded = waveform.as_bytes().to_vec();",

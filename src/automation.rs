@@ -1114,6 +1114,14 @@ impl Application {
                         poll.automation_state()
                     ));
                 }
+                // The shown gifts, with their markup in one line.
+                for gift in descendants::<ui::MessageGift>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "message-gift\t{}\t{}\n",
+                        message.id(),
+                        gift.automation_state()
+                    ));
+                }
                 // The shown voice notes: the transcript button and the text.
                 for voice_note in descendants::<ui::MessageVoiceNote>(row.upcast_ref()) {
                     out.push_str(&format!(
@@ -1279,6 +1287,14 @@ impl Application {
             .and_then(|window| descendant::<adw::AlertDialog>(window.upcast_ref()))
         {
             out.push_str(&format!("alert\t{}\n", alert.heading().unwrap_or_default()));
+        }
+        // The details of a gift, over the chat or the profile.
+        if let Some(window) = self.auto_window() {
+            for dialog in descendants::<adw::Dialog>(window.upcast_ref()) {
+                if dialog.has_css_class("gift-details") {
+                    out.push_str(&format!("gift-details\t{}\n", dialog.title()));
+                }
+            }
         }
         if let Some(dialog) = self.info_dialog() {
             if let Some(chat) = dialog.chat() {

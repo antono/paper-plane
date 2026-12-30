@@ -93,6 +93,7 @@ src/ui/session/content/chat_history.ui
 src/ui/session/content/chat_history_row.rs
 src/ui/session/content/chat_info_window.blp
 src/ui/session/content/chat_info_window.rs
+src/ui/session/content/chat_info_window/gifts.rs
 src/ui/session/content/chat_info_window/members.rs
 src/ui/session/content/chat_info_window/shared_media.rs
 src/ui/session/content/chat_info_window/user_actions.rs
@@ -104,6 +105,7 @@ src/ui/session/content/event_row.rs
 src/ui/session/content/forum_topics_bar.rs
 src/ui/session/content/forum_topics_view.blp
 src/ui/session/content/forum_topics_view.rs
+src/ui/session/content/gift.rs
 src/ui/session/content/media_viewer.blp
 src/ui/session/content/message_menu.blp
 src/ui/session/content/message_row/base.blp
@@ -116,6 +118,8 @@ src/ui/session/content/message_row/document/mod.rs
 src/ui/session/content/message_row/document/status_indicator.blp
 src/ui/session/content/message_row/document/status_indicator.rs
 src/ui/session/content/message_row/edit_history.rs
+src/ui/session/content/message_row/gift.blp
+src/ui/session/content/message_row/gift.rs
 src/ui/session/content/message_row/indicators.blp
 src/ui/session/content/message_row/indicators.rs
 src/ui/session/content/message_row/label.blp

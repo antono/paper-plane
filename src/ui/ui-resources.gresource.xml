@@ -37,6 +37,7 @@
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/bubble.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/document/mod.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/document/status_indicator.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/gift.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/indicators.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/label.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/location.ui</file>

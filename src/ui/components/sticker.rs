@@ -129,6 +129,12 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+impl Default for Sticker {
+    fn default() -> Self {
+        glib::Object::new()
+    }
+}
+
 /// The skin tone of an animated emoji from its `fitzpatrick_type`: TDLib
 /// sends the sticker of the emoji without the modifier and the Fitzpatrick
 /// type of the modifier (2..6) when there is no sticker of its own for the

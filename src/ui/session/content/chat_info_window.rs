@@ -25,6 +25,7 @@ use crate::types::MessageId;
 use crate::ui;
 use crate::utils;
 
+mod gifts;
 mod members;
 mod shared_media;
 mod user_actions;
@@ -77,6 +78,8 @@ mod imp {
         #[template_child]
         pub(super) music_list: TemplateChild<gtk::ListBox>,
         #[template_child]
+        pub(super) gifts_grid: TemplateChild<gtk::FlowBox>,
+        #[template_child]
         pub(super) search_entry: TemplateChild<gtk::SearchEntry>,
         #[template_child]
         pub(super) no_results_label: TemplateChild<gtk::Label>,
@@ -90,6 +93,8 @@ mod imp {
         /// Changes with every new search, so that the pages of an older one
         /// are dropped.
         pub(super) search_generation: Cell<u64>,
+        /// The gifts of a user, and their loading state.
+        pub(super) gifts: RefCell<gifts::Gifts>,
         /// The loading state of the members of a group.
         pub(super) members: RefCell<super::Members>,
         /// What the user may do in the group.
@@ -235,9 +240,11 @@ mod imp {
         fn on_visible_page_changed(&self) {
             let obj = self.obj();
             obj.load_members_if_visible();
-            // The media have nothing to search in that is shown.
-            self.search_entry
-                .set_visible(self.shared_stack.visible_child_name().as_deref() != Some("media"));
+            // The media and the gifts have nothing to search in that is shown.
+            self.search_entry.set_visible(!matches!(
+                self.shared_stack.visible_child_name().as_deref(),
+                Some("media" | "gifts")
+            ));
             obj.update_no_results();
             obj.load_while_searching();
             // The new tab may be shorter than the viewport, in which case
@@ -616,10 +623,14 @@ impl ChatInfoWindow {
 
         // The first page of every tab tells whether the tab has anything at
         // all, as in Telegram, where only the tabs with content are shown.
-        // The members count as a tab too.
+        // The members, and the gifts of a user, count as tabs too.
         let has_members = imp.members.borrow().source != MembersSource::None;
+        let has_gifts = self.setup_gifts();
         imp.first_pages_pending
-            .set(SharedMediaKind::ALL.len() + usize::from(has_members));
+            .set(SharedMediaKind::ALL.len() + usize::from(has_members) + usize::from(has_gifts));
+        if has_gifts {
+            self.load_gifts_page();
+        }
         for index in 0..SharedMediaKind::ALL.len() {
             self.load_section(index);
         }
@@ -751,6 +762,10 @@ impl ChatInfoWindow {
         };
         if name == "members" {
             self.load_members_page();
+            return;
+        }
+        if name == "gifts" {
+            self.load_gifts_page();
             return;
         }
 
@@ -924,6 +939,12 @@ impl ChatInfoWindow {
         });
 
         let Some(first_visible) = first_visible else {
+            if imp.shared_stack.page(&*imp.gifts_grid).is_visible() {
+                imp.shared_stack.set_visible_child_name("gifts");
+                imp.search_entry.set_visible(false);
+                imp.shared_media_box.set_visible(true);
+                return;
+            }
             imp.shared_media_box.set_visible(false);
             return;
         };
@@ -989,6 +1010,14 @@ impl ChatInfoWindow {
                 .map(|row| row.activate())
                 .is_some();
         }
+        if page == "gifts" {
+            imp.shared_stack.set_visible_child_name(page);
+            return imp
+                .gifts_grid
+                .child_at_index(index)
+                .map(|child| child.activate())
+                .is_some();
+        }
         let Some(kind) = SharedMediaKind::ALL
             .iter()
             .copied()
@@ -1038,6 +1067,9 @@ impl ChatInfoWindow {
                 },
                 actions.join(",")
             ));
+        }
+        for gift in imp.gifts.borrow().shown() {
+            out.push_str(&format!("gift\t{}\t{}\n", gift.title, gift.subtitle));
         }
         for member in imp.member_rows.borrow().iter() {
             if !member.row.is_child_visible() {
