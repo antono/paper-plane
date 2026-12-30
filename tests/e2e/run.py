@@ -134,6 +134,15 @@ class App:
         if result.returncode != 0:
             raise Failure(f"activating {name} failed: {result.stderr.strip()}")
 
+    def hotkey(self, keys):
+        """Runs a key through the hotkeys of the focused widget and of its
+        ancestors. Nothing has the focus for some frames after a chat opened,
+        and the key would then be lost: waits for the focus first."""
+        self.wait_for(
+            f"the focus before {keys}", lambda: self.state().get("focus", [""])[0]
+        )
+        self.action("auto-hotkey", f"'{keys}'")
+
     def wait_for(self, what, check, timeout=20):
         deadline = time.monotonic() + timeout
         last = None
@@ -960,7 +969,7 @@ def test_gifs_without_a_thumbnail_show_their_first_frame(app):
     assert before >= 1, "the thumbnail was not asked for"
     # The search hides the history and shows the same rows again, unlike
     # another chat, which makes new rows.
-    app.action("auto-hotkey", "'<Control>f'")
+    app.hotkey("<Control>f")
     app.wait_for("the search", lambda: app.state()["chat-search"][0] == "Results")
     time.sleep(0.5)
     assert attempts() == before, "asked for the thumbnail of a hidden GIF"
@@ -2670,7 +2679,7 @@ def test_arrows_move_between_folders_and_chats(app):
 
     def press(keys, focus, folder):
         """Presses the keys and waits for the focus and the shown folder."""
-        app.action("auto-hotkey", f"'{keys}'")
+        app.hotkey(keys)
 
         def moved():
             state = app.state()
@@ -3637,7 +3646,7 @@ def test_hotkeys_follow_the_config_file(app):
         return app.state().get("action-bar", [None])[0]
 
     def press(keys):
-        app.action("auto-hotkey", f"'{keys}'")
+        app.hotkey(keys)
 
     app.wait_for("Alice's chat", lambda: open_chat() == "1001")
     # The keys move from the selected chat: wait for it and the next one.
@@ -3752,7 +3761,7 @@ def test_search_in_the_open_chat(app):
         app.action("auto-chat-search-key", f"'{name}'")
 
     app.action("auto-composer-text", "''")
-    app.action("auto-hotkey", "'<Control>f'")
+    app.hotkey("<Control>f")
     app.wait_for("the search", lambda: search() == ("Results", "", "", "0"))
     app.wait_for("the focus in the query", lambda: "GtkSearchEntry" in app.state()["focus"][0])
     app.action("auto-chat-search", "'BUILD'")
@@ -3796,7 +3805,7 @@ def test_search_in_the_open_chat(app):
     )
 
     # Nothing is found; another chat ends the search.
-    app.action("auto-hotkey", "'<Control>f'")
+    app.hotkey("<Control>f")
     app.wait_for("another search", lambda: search()[0] == "Results")
     app.action("auto-chat-search", "'nothing like it'")
     app.wait_for("an empty search", lambda: search()[1:3] == ("nothing like it", ""))
@@ -3807,12 +3816,12 @@ def test_search_in_the_open_chat(app):
 
     # A forum: its topics are searched, not the list of them.
     app.wait_for("the topics", lambda: app.state().get("topic"))
-    app.action("auto-hotkey", "'<Control>f'")
+    app.hotkey("<Control>f")
     app.wait_for("no search in the list of topics", lambda: search()[0] == "Off")
     app.action("auto-open-topic", "3")
     app.wait_for("the topic", lambda: app.state().get("open-topic", [None])[0] == "3")
     app.action("auto-composer-text", "''")
-    app.action("auto-hotkey", "'<Control>f'")
+    app.hotkey("<Control>f")
     app.wait_for("the search in the topic", lambda: search()[0] == "Results")
     app.action("auto-chat-search", "'build'")
     app.wait_for("the results of the topic", lambda: results() == [4, 2])
@@ -3842,7 +3851,7 @@ def test_keys_of_the_composer_move_in_the_history(app):
     app.open_chat(1004)
 
     def press(keys):
-        app.action("auto-hotkey", f"'{keys}'")
+        app.hotkey(keys)
 
     def value(key):
         return app.state().get(key, [None])[0]
