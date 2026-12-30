@@ -95,6 +95,9 @@ pub struct Engine {
     announced_topics: std::collections::HashSet<(i64, i32)>,
     /// The drafts of the chats, by chat id.
     drafts: HashMap<i64, types::DraftMessage>,
+    /// The files of `Scenario::files` whose download was asked for, by id,
+    /// and when it is done.
+    downloads: HashMap<i32, (Instant, types::File)>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -132,6 +135,7 @@ impl Engine {
                 poll: None,
                 content: None,
                 pinned: false,
+                album: 0,
             });
             let mut all: Vec<_> = filler.collect();
             all.append(&mut chat.messages);
@@ -209,6 +213,7 @@ impl Engine {
                     }
                     message.interaction_info = scenario::interaction_info(&m.reactions);
                     message.is_pinned = m.pinned;
+                    message.media_album_id = m.album;
                     if m.edited {
                         message.edit_date = message.date + 60;
                     }
@@ -246,6 +251,7 @@ impl Engine {
             failures: HashMap::new(),
             announced_topics: Default::default(),
             drafts: HashMap::new(),
+            downloads: HashMap::new(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -294,6 +300,75 @@ impl Engine {
     /// When the next held object is due, if any.
     pub fn next_held(&self) -> Option<Instant> {
         self.held.iter().map(|(at, _)| *at).min()
+    }
+
+    fn download_file(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let id = request["file_id"].as_i64().unwrap_or_default() as i32;
+        if self.is_failing_thumbnail_file(id) {
+            self.error(client_id, extra, 400, "FILE_REFERENCE_EXPIRED");
+            return;
+        }
+        if let Some(file) = self.finished_download(id) {
+            self.emit(client_id, enums::File::File(file), extra);
+            return;
+        }
+        let content = self.scenario.files.get(&id);
+        let content = content.map(|text| scenario::base64_decode(text));
+        let delay = match &content {
+            Some(_) => Duration::from_millis(self.scenario.download_delay_ms),
+            None => Duration::ZERO,
+        };
+        let (name, data) = if let Some(content) = &content {
+            (format!("{id}.png"), content.as_slice())
+        } else if self.is_sticker_file(id) {
+            (format!("{id}.json"), EMOJI)
+        } else if self.is_animation_file(id) {
+            (format!("{id}.webm"), ANIMATION)
+        } else if self.is_animation_thumbnail_file(id) {
+            (format!("{id}.mp4"), ANIMATION)
+        } else {
+            (format!("{id}.png"), PHOTO)
+        };
+        let path = self.files_dir.join(name);
+        if std::fs::create_dir_all(&self.files_dir)
+            .and_then(|_| std::fs::write(&path, data))
+            .is_err()
+        {
+            self.error(client_id, extra, 500, "fake-tdjson cannot write the file");
+            return;
+        }
+        let file = scenario::file(id, path.to_str(), data.len() as i64);
+        if delay.is_zero() {
+            self.emit(client_id, enums::File::File(file.clone()), extra);
+            self.update(client_id, enums::Update::File(types::UpdateFile { file }));
+            return;
+        }
+        // As TDLib: the answer tells that the download has begun (or,
+        // when asked to wait, that it is done), its end is an update.
+        self.downloads
+            .insert(id, (Instant::now() + delay, file.clone()));
+        if request["synchronous"].as_bool() == Some(true) {
+            self.emit_later(client_id, enums::File::File(file.clone()), extra, delay);
+        } else {
+            let mut active = scenario::file(id, None, file.size);
+            active.local.is_downloading_active = true;
+            self.emit(client_id, enums::File::File(active), extra);
+        }
+        let update = enums::Update::File(types::UpdateFile { file });
+        self.update_later(client_id, update, delay);
+    }
+
+    fn get_file(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let id = request["file_id"].as_i64().unwrap_or_default() as i32;
+        let file = self.finished_download(id);
+        let file = file.unwrap_or_else(|| scenario::file(id, None, 137_000));
+        self.emit(client_id, enums::File::File(file), extra);
+    }
+
+    /// The file with the given id, if its download is done.
+    fn finished_download(&self, id: i32) -> Option<types::File> {
+        let (done_at, file) = self.downloads.get(&id)?;
+        (*done_at <= Instant::now()).then(|| file.clone())
     }
 
     /// Answers a request once `delay` has passed, or at once without one.
@@ -1135,33 +1210,8 @@ impl Engine {
                 enums::Countries::Countries(types::Countries { countries: vec![] }),
                 extra,
             ),
-            "downloadFile" => {
-                let id = request["file_id"].as_i64().unwrap_or_default() as i32;
-                if self.is_failing_thumbnail_file(id) {
-                    self.error(client_id, extra, 400, "FILE_REFERENCE_EXPIRED");
-                    return true;
-                }
-                let (name, data) = if self.is_sticker_file(id) {
-                    (format!("{id}.json"), EMOJI)
-                } else if self.is_animation_file(id) {
-                    (format!("{id}.webm"), ANIMATION)
-                } else if self.is_animation_thumbnail_file(id) {
-                    (format!("{id}.mp4"), ANIMATION)
-                } else {
-                    (format!("{id}.png"), PHOTO)
-                };
-                let path = self.files_dir.join(name);
-                if std::fs::create_dir_all(&self.files_dir)
-                    .and_then(|_| std::fs::write(&path, data))
-                    .is_err()
-                {
-                    self.error(client_id, extra, 500, "fake-tdjson cannot write the file");
-                    return true;
-                }
-                let file = scenario::file(id, path.to_str(), data.len() as i64);
-                self.emit(client_id, enums::File::File(file.clone()), extra);
-                self.update(client_id, enums::Update::File(types::UpdateFile { file }));
-            }
+            "downloadFile" => self.download_file(client_id, request, extra),
+            "getFile" => self.get_file(client_id, request, extra),
             "addMessageReaction" | "removeMessageReaction" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let message_id = request["message_id"].as_i64().unwrap_or_default();

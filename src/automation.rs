@@ -449,6 +449,14 @@ impl Application {
         self.add_auto_action("auto-download-media", None, |app, _| {
             app.auto_download_media()
         });
+        self.add_auto_action(
+            "auto-click-photo",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_click_photo(id),
+                None => log::warn!("auto-click-photo: no message id"),
+            },
+        );
         self.add_auto_action("auto-click-animations", None, |app, _| {
             app.auto_click_animations()
         });
@@ -1195,6 +1203,17 @@ impl Application {
                 }
             }
 
+            // The photos: the message, the width of what is shown in pixels.
+            for tile in descendants::<ui::MediaPhotoTile>(history.upcast_ref()) {
+                if let Some(message) = tile.message() {
+                    out.push_str(&format!(
+                        "photo\t{}\t{}\n",
+                        message.id(),
+                        tile.preview_width()
+                    ));
+                }
+            }
+
             let ids: Vec<String> = history
                 .selection()
                 .ids()
@@ -1225,6 +1244,22 @@ impl Application {
                 }
             });
             out.push_str(&format!("selected-text-view\t{text_views}\n"));
+        }
+
+        // The page of the open media viewer that is on screen: its message,
+        // the width of its picture in pixels, and whether it has the download
+        // button.
+        if let Some((id, page)) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::MediaViewer>(w.upcast_ref()))
+            .filter(|viewer| viewer.is_open())
+            .and_then(|viewer| viewer.shown_page())
+        {
+            out.push_str(&format!(
+                "viewer\t{id}\t{}\t{}\n",
+                page.picture_width(),
+                page.shows_download_button()
+            ));
         }
 
         // What the chat history shows: the pictures with content and the
@@ -1617,6 +1652,20 @@ impl Application {
                 }
             }
         });
+    }
+
+    /// Clicks the photo of the message with the given id, through the click
+    /// gesture of its tile.
+    fn auto_click_photo(&self, message_id: i64) {
+        let tile = self.chat_history().and_then(|history| {
+            descendants::<ui::MediaPhotoTile>(history.upcast_ref())
+                .into_iter()
+                .find(|tile| tile.message().is_some_and(|m| m.id() == message_id))
+        });
+        match tile {
+            Some(tile) => tile.click(),
+            None => log::warn!("auto-click-photo: no photo of message {message_id}"),
+        }
     }
 
     /// Clicks the animations (GIFs) of the chat history, through the click

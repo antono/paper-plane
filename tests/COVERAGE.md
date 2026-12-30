@@ -86,6 +86,16 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+A photo opened from the chat is the one on screen in the media viewer,
+whether the carousel is laid out before or after the idle handlers run, it
+starts with what the chat shows of it, and is downloaded in its full size
+without a click: `gtk:media viewer: the opened photo of an album is the one on
+screen`, `gtk:media viewer: paging to older media and navigation`,
+`e2e:album-photos-open-as-clicked`,
+`e2e:opened-photos-are-downloaded-without-auto-download`, and the
+`opened-photo` mutations in tests/mutations.py. Not covered: a swipe while
+older media is added, and the end of a failed download.
+
 The chat list is resized by dragging the edge of the chat (a handle at the
 left of the content, hidden on a phone), no narrower than before and no wider
 than half of the window; the width is kept in the `sidebar-width` setting for
