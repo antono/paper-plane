@@ -183,6 +183,13 @@ order of the controllers and the text views, Shift+Tab) were checked with
 xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
 which the fake does not have.
 
+The arrows in the folders and the chats of the sidebar
+(feature/folder-arrow-navigation): they show the next and the previous folder,
+go from the folders to the chats and back as they lie on the screen, and move
+along the chats without opening them:
+`e2e:arrows-move-between-folders-and-chats`, and the `folder-arrows` mutations
+in tests/mutations.py. Right-to-left layouts are not covered.
+
 The keys of the composer that move in the history
 (feature/composer-keyboard-navigation): Page Up and Page Down scroll it, Up
 and Down edit the previous and the next own message, without losing a changed
