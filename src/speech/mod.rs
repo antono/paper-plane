@@ -5,6 +5,7 @@
 //! once, when the user agrees to it (see [`dialog`]). The audio never leaves
 //! the computer.
 
+#[cfg_attr(not(feature = "speech"), path = "audio_stub.rs")]
 pub(crate) mod audio;
 pub(crate) mod catalog;
 pub(crate) mod dialog;
@@ -22,6 +23,9 @@ pub(crate) use self::engine::Dictation;
 pub(crate) use self::engine::DictationEvent;
 pub(crate) use self::store::Store;
 use crate::config;
+
+/// Whether this build can recognize speech at all.
+pub(crate) const IS_AVAILABLE: bool = cfg!(feature = "speech");
 
 /// Why there is no text.
 #[derive(Debug, thiserror::Error)]

@@ -908,7 +908,11 @@ impl ChatActionBar {
         let button = &*imp.dictate_button;
         let is_running = imp.dictation.borrow().is_some();
         let is_listening = is_running && imp.is_dictation_started.get();
-        self.action_set_enabled("chat-action-bar.dictate", is_listening || !is_running);
+        button.set_visible(speech::IS_AVAILABLE);
+        self.action_set_enabled(
+            "chat-action-bar.dictate",
+            speech::IS_AVAILABLE && (is_listening || !is_running),
+        );
 
         let (icon, tooltip) = if is_listening {
             button.add_css_class("destructive-action");

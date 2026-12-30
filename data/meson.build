@@ -62,7 +62,10 @@ gschema_file = configure_file(
   output: '@0@.gschema.xml'.format(application_id),
   configuration: gschema_conf,
   install: true,
-  install_dir: datadir / 'glib-2.0' / 'schemas'
+  install_dir: datadir / 'glib-2.0' / 'schemas',
+  # Meson cannot guess the tag of a configured file, and the Android build
+  # installs only the runtime files.
+  install_tag: 'runtime',
 )
 
 # Compiled schema of the build directory, used by the unit tests. It is built

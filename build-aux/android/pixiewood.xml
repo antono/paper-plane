@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Android build of Paper Plane, see README.md next to this file -->
+<app xmlns="https://sp1rit.arpa/pixiewood/" xmlns:xi="http://www.w3.org/2001/XInclude">
+	<metainfo vercalc="sem121010">
+		<xi:include href="metainfo.xml" parse="xml"/>
+	</metainfo>
+	<style>
+		<theme name="adw"/>
+		<icon type="generate">
+			<!-- The icon of the desktop (data/icons), by svg-to-avd.py -->
+			<drawable target="foreground" type="avd" path="src://build-aux/android/icon-foreground.xml"/>
+			<drawable target="monochrome" type="avd" path="src://build-aux/android/icon-monochrome.xml"/>
+			<color target="background">#3584E4</color>
+		</icon>
+	</style>
+	<dependencies>
+		<glib>
+			<patch>hack</patch>
+		</glib>
+		<fontconfig/>
+		<gtk/>
+		<libadwaita/>
+	</dependencies>
+	<build target="paperplane">
+		<configure-options>
+			<option>--cross-file=build-aux/android/android.cross</option>
+			<option>-Dprofile=development</option>
+			<option>-Dtdlib-backend=local-tdlib</option>
+			<option>-Dlocal-tdlib-path=unused</option>
+			<option>-Dsticker-renderer=bundled</option>
+		</configure-options>
+		<architectures>
+			<arch>aarch64</arch>
+			<arch>x86_64</arch>
+		</architectures>
+	</build>
+</app>

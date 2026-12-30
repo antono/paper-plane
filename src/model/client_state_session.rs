@@ -219,6 +219,7 @@ impl ClientStateSession {
     }
 
     /// Whether Telegram vouches for the Mini Apps of the bot.
+    #[cfg_attr(not(feature = "mini-apps"), allow(dead_code))]
     pub(crate) fn is_trusted_mini_app_bot(&self, bot_user_id: UserId) -> bool {
         self.imp()
             .trusted_mini_app_bots
@@ -229,6 +230,7 @@ impl ClientStateSession {
     /// The directory of the data the Mini Apps of a bot keep (cookies, local
     /// storage, cache). It is in the database directory of the session, so
     /// logging out removes it.
+    #[cfg_attr(not(feature = "mini-apps"), allow(dead_code))]
     pub(crate) fn mini_app_dir(&self, bot_user_id: UserId) -> PathBuf {
         utils::data_dir()
             .join(&self.client_().database_info().0.directory_base_name)

@@ -15,6 +15,7 @@ mod media_viewer;
 mod media_viewer_page;
 mod message_row;
 mod message_selection;
+#[cfg_attr(not(feature = "mini-apps"), path = "mini_app_stub.rs")]
 pub(crate) mod mini_app;
 mod pinned;
 mod pinned_bar;

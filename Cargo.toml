@@ -12,7 +12,7 @@ tdjson = "1.8.65"
 [features]
 # A plain `cargo build` makes a self-contained binary; Meson picks the
 # features with --no-default-features (see meson_options.txt).
-default = ["download-tdlib", "tlottie-bundled"]
+default = ["download-tdlib", "tlottie-bundled", "player", "mini-apps", "maps", "speech"]
 # Fetch a prebuilt TDLib binary at build time (requires network).
 download-tdlib = ["tdlib/download-tdlib"]
 # Locate TDLib through pkg-config (offline, requires a system-installed TDLib).
@@ -26,6 +26,18 @@ static-tdlib = ["tdlib/static"]
 tlottie = ["rlt/backend-tlottie"]
 # Render stickers with tlottie built into the binary (from its git repository).
 tlottie-bundled = ["rlt/backend-tlottie-bundled"]
+# The video and audio player (GStreamer, with the GTK sink built in). Without
+# it media cannot be played, as on Android for now.
+player = ["dep:gst", "dep:gst-plugin-gtk4"]
+# Mini Apps of bots, in a WebKitGTK view. Android has no WebKitGTK.
+mini-apps = ["dep:webkit"]
+# Maps of locations and venues (libshumate). Without it a placeholder with
+# the coordinates is shown.
+maps = ["dep:shumate"]
+# Speech recognition on this computer (GStreamer for the audio, libsoup to
+# download the models). Without it dictation is not offered, and voice messages
+# are only transcribed by Telegram.
+speech = ["player", "dep:soup"]
 
 [dependencies]
 adw = { version = "0.9", package = "libadwaita", features = ["v1_8"] }
@@ -34,8 +46,8 @@ async-channel = "2"
 ellipse = "0.2"
 futures = { version = "0.3", default-features = false }
 gettext-rs = { version = "0.8", features = ["gettext-system"] }
-gst = { version = "0.25", package = "gstreamer" }
-gst-plugin-gtk4 = { version = "0.15", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
+gst = { version = "0.25", package = "gstreamer", optional = true }
+gst-plugin-gtk4 = { version = "0.15", optional = true, features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
 gtk = { version = "0.11", package = "gtk4", features = ["gnome_48", "v4_20", "blueprint"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 indexmap = "2"
@@ -51,14 +63,20 @@ rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.12.0", pack
 rusqlite = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-shumate = { version = "0.8", package = "libshumate" }
-soup = { version = "0.9", package = "soup3" }
+shumate = { version = "0.8", package = "libshumate", optional = true }
+soup = { version = "0.9", package = "soup3", optional = true }
 tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 temp-dir = "0.2"
 thiserror = "2"
 tinyasr = { path = "crates/tinyasr" }
 toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde"] }
-webkit = { version = "0.6", package = "webkit6" }
+webkit = { version = "0.6", package = "webkit6", optional = true }
+
+# Android has no system SQLite for the NDK to link
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+# GtkSvg, which draws the SVG files that gdk-pixbuf cannot load there
+gtk = { version = "0.11", package = "gtk4", features = ["v4_22"] }
 
 [build-dependencies]
 # Only the build module, which the build script calls: without the API and

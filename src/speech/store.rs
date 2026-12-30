@@ -10,6 +10,7 @@ use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+#[cfg(feature = "speech")]
 use soup::prelude::*;
 
 use super::catalog::Model;
@@ -18,8 +19,10 @@ use super::catalog::MODELS;
 use crate::utils;
 
 /// How much is read from the network at once.
+#[cfg(feature = "speech")]
 const CHUNK_SIZE: usize = 64 * 1024;
 /// After how many seconds without an answer a download fails.
+#[cfg(feature = "speech")]
 const TIMEOUT_SECONDS: u32 = 30;
 
 /// Why a download failed.
@@ -130,6 +133,19 @@ impl Store {
         result
     }
 
+    /// There is nothing to download with in this build.
+    #[cfg(not(feature = "speech"))]
+    async fn download_missing(
+        &self,
+        _files: &[(ModelFile, String)],
+        _cancellable: &gio::Cancellable,
+    ) -> Result<(), DownloadError> {
+        Err(DownloadError::Failed(
+            "speech recognition is not available in this build".to_owned(),
+        ))
+    }
+
+    #[cfg(feature = "speech")]
     async fn download_missing(
         &self,
         files: &[(ModelFile, String)],
@@ -169,6 +185,7 @@ impl Store {
     }
 
     /// Downloads `url` to `archive` and checks that it is `file`.
+    #[cfg(feature = "speech")]
     async fn download_file(
         &self,
         session: &soup::Session,
@@ -264,6 +281,7 @@ impl Store {
 }
 
 /// The result of `future`, unless `cancellable` is cancelled before.
+#[cfg(feature = "speech")]
 async fn cancelled_by<T>(
     cancellable: &gio::Cancellable,
     future: impl std::future::Future<Output = T>,
@@ -278,6 +296,7 @@ async fn cancelled_by<T>(
 
 /// Unpacks the gzip file `archive` to `path`, which exists only once it is
 /// complete.
+#[cfg(feature = "speech")]
 fn unpack(archive: &Path, path: &Path) -> Result<(), DownloadError> {
     let part = path.with_extension("part");
     let result = (|| {

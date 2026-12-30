@@ -302,6 +302,9 @@ impl MessageVoiceNote {
         }
         imp.message_bubble.set_label(label);
 
+        imp.transcribe_button.set_visible(
+            speech::IS_AVAILABLE || transcript.text.is_some() || message.can_recognize_speech(),
+        );
         imp.transcribe_button.set_sensitive(!is_busy);
         imp.transcribe_stack
             .set_visible_child_name(if is_busy { "spinner" } else { "icon" });

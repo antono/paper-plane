@@ -22,6 +22,7 @@ const ALBUM_SIZE: usize = 10;
 const PHOTO_MAX_DIMENSIONS: i32 = 10000;
 const PHOTO_MAX_RATIO: i32 = 20;
 /// How long the reading of the metadata of a video or an audio file may take.
+#[cfg(feature = "player")]
 const PROBE_TIMEOUT_SECONDS: u64 = 5;
 
 /// What a file is sent as.
@@ -103,9 +104,17 @@ pub(crate) struct MediaInfo {
     performer: String,
 }
 
+/// Without the player there is no GStreamer to read the metadata: the file
+/// is sent without its size, duration and tags.
+#[cfg(not(feature = "player"))]
+fn probe_media(_path: &str) -> MediaInfo {
+    MediaInfo::default()
+}
+
 /// Reads the size, the duration and the tags of a video or an audio file
 /// with GStreamer. Blocks, up to `PROBE_TIMEOUT_SECONDS`; what can not be
 /// read stays empty.
+#[cfg(feature = "player")]
 fn probe_media(path: &str) -> MediaInfo {
     use gst::prelude::*;
 

@@ -70,6 +70,8 @@ mod imp {
         #[template_child]
         pub(super) archive_size_label: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) speech_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
         pub(super) speech_model_row: TemplateChild<adw::ComboRow>,
         #[template_child]
         pub(super) speech_language_row: TemplateChild<adw::ComboRow>,
@@ -742,6 +744,7 @@ impl PreferencesDialog {
     /// and its download.
     fn setup_speech(&self) {
         let imp = self.imp();
+        imp.speech_group.set_visible(speech::IS_AVAILABLE);
         imp.speech_model_row
             .set_model(Some(&speech::dialog::languages_model()));
         imp.speech_model_row

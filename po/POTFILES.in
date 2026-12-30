@@ -2,6 +2,7 @@ data/app.drey.PaperPlane.desktop.in.in
 data/app.drey.PaperPlane.gschema.xml.in
 data/app.drey.PaperPlane.metainfo.xml.in.in
 
+src/android_intl.rs
 src/application.rs
 src/expressions.rs
 src/hotkeys.rs
@@ -152,6 +153,7 @@ src/ui/session/content/message_row/video.rs
 src/ui/session/content/message_row/voice.blp
 src/ui/session/content/message_row/voice.rs
 src/ui/session/content/mini_app/mod.rs
+src/ui/session/content/mini_app_stub.rs
 src/ui/session/content/mod.blp
 src/ui/session/content/mod.rs
 src/ui/session/content/pinned.rs

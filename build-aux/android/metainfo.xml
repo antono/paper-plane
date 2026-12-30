@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The AppStream data pixiewood makes the Android manifest from: the id
+     gives the package (app.drey.paperplane), and the internet requirement
+     the permission to use the network. -->
+<component xmlns="https://specifications.freedesktop.org/metainfo/1.0" type="desktop-application">
+  <id>app.drey.PaperPlane</id>
+  <metadata_license>CC0</metadata_license>
+  <project_license>GPL-3.0+</project_license>
+  <name>Paper Plane</name>
+  <summary>Chat over Telegram on a modern and elegant client</summary>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <branding>
+    <color type="primary" scheme_preference="light">#99c1f1</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
+  <releases>
+    <release version="0.7.0" date="2026-12-30"/>
+  </releases>
+</component>
