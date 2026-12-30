@@ -169,6 +169,14 @@ impl Application {
                 None => log::warn!("auto-open-topic: missing topic id"),
             },
         );
+        self.add_auto_action("auto-focus-chat-list", None, |app, _| {
+            if let Some(list) = app
+                .auto_window()
+                .and_then(|w| descendant::<ui::SidebarChatList>(w.upcast_ref()))
+            {
+                list.focus_chat();
+            }
+        });
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
             "auto-hotkey",
@@ -978,6 +986,27 @@ impl Application {
             }
             if let Some(chat) = sidebar.selected_chat() {
                 out.push_str(&format!("selected-chat\t{}\n", chat.id()));
+            }
+            if let Some(list) = descendant::<ui::SidebarChatFolderBar>(sidebar.upcast_ref())
+                .and_then(|bar| bar.selected_chat_list())
+            {
+                out.push_str(&format!("selected-folder\t{}\n", list.title()));
+            }
+            // The row of the folders or of the chats that has the focus.
+            let row = sidebar
+                .root()
+                .and_then(|root| root.focus())
+                .and_then(|focus| focus.first_child());
+            if let Some(list) = row
+                .and_downcast_ref::<ui::SidebarChatFolderRow>()
+                .and_then(|row| row.chat_list())
+            {
+                out.push_str(&format!("sidebar-focus\tfolder\t{}\n", list.title()));
+            } else if let Some(item) = row
+                .and_downcast_ref::<ui::SidebarRow>()
+                .and_then(|row| row.item())
+            {
+                out.push_str(&format!("sidebar-focus\tchat\t{}\n", item.chat_().id()));
             }
         }
 

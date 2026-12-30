@@ -94,6 +94,8 @@ pub(crate) enum Group {
     Session,
     /// The session, when the focused widget did not handle the key.
     SessionLocal,
+    /// The folders and the chats of the sidebar, when they have the focus.
+    Sidebar,
     /// The open chat, before the focused widget.
     Chat,
     /// The composer, when it has the focus.
@@ -303,6 +305,36 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         S::ChatList,
         NC_("shortcut window", "Previous Folder"),
         &["<Control>Page_Up"],
+    ),
+    // Handled by the sidebar, without actions: what they do depends on
+    // where the folders are.
+    hotkey(
+        "sidebar.focus-up",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat Above"),
+        &["Up"],
+    ),
+    hotkey(
+        "sidebar.focus-down",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat Below"),
+        &["Down"],
+    ),
+    hotkey(
+        "sidebar.focus-left",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat on the Left"),
+        &["Left"],
+    ),
+    hotkey(
+        "sidebar.focus-right",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat on the Right"),
+        &["Right"],
     ),
     hotkey(
         "sidebar.toggle-pin",

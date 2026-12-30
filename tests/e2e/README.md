@@ -138,6 +138,11 @@ directory.
   back (the `focus`, `action-bar` and `composer-text` lines of `auto-state`).
   Then `hotkeys.toml` is written: its key replaces the default at once, and a
   wrong entry is shown in a toast.
+- **arrows-move-between-folders-and-chats**: with the folders above the chats
+  and on their left (`folders.json`), the arrows show the next and the
+  previous folder, go to the chats and back, and move along the chats without
+  opening them (`auto-focus-chat-list`, the `sidebar-focus` and
+  `selected-folder` lines of `auto-state`).
 - **group-members-and-management**: the profile of a forum the user owns
   (`forum-owner.json`) shows its members first, with their roles and the
   actions of their menus (the `member`, `management` and `invite-link`
