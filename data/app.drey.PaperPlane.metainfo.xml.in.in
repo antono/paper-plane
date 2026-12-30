@@ -43,6 +43,19 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.7.0" date="2026-12-30">
+      <description translate="no">
+        <p>Paper Plane 0.7.0 shows gifts, replies with a quote and has a ghost mode for a single contact.</p>
+        <ul>
+          <li>New: Gifts are shown in the chat and in a Gifts tab of the profile.</li>
+          <li>New: Reply with a quote: select a part of a message or caption, open its menu and choose “Reply with Quote”. Replies that quote a part of a message show it.</li>
+          <li>New: Ghost mode for a single contact: read their messages without read receipts, while other chats are read as usual.</li>
+          <li>New: Move between the folders and the chats with the arrow keys.</li>
+          <li>Fixed: Opening a photo from an album shows the photo you clicked.</li>
+          <li>Fixed: Photos that are already in the chat open sharp right away, and previews that are still loading are softly blurred.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-29">
       <description translate="no">
         <p>Paper Plane 0.6.0 turns speech into text on your computer and searches in the open chat.</p>
