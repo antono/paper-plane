@@ -124,6 +124,7 @@ To change them, write `~/.config/paper-plane/hotkeys.toml` (`paper-plane-devel` 
 "session.show-contacts" = []
 "message-row.reply" = "<Shift>r"
 "app.ghost-mode" = "<Control><Alt>g"   # no key by default
+"chat-history.ghost-contact" = "<Alt>g"   # ghost mode for the contact, no key by default
 ```
 The file is read again as soon as it is saved; a wrong entry is shown in a notification and keeps its default keys. The names of the actions are in [src/hotkeys.rs](src/hotkeys.rs).
 
