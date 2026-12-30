@@ -2792,6 +2792,72 @@ def test_profile_shared_media_jumps_to_the_message(app):
     app.assert_all_requests_supported()
 
 
+def test_gifts_in_the_chat_and_the_profile(app):
+    """Gifts are cards in the chat history, and the profile of a user has a
+    tab with the gifts they received, loaded page by page; a click on a gift
+    shows its details. A user without gifts has no such tab."""
+    app.wait_until_logged_in()
+    app.open_chat(1006)
+
+    def lines(kind):
+        path = app.out / "state.txt"
+        path.unlink(missing_ok=True)
+        app.action("auto-state")
+        text = app.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
+        return [l.split("\t")[1:] for l in text.splitlines() if l.split("\t")[0] == kind]
+
+    shown = app.wait_for(
+        "the gifts of the chat", lambda: len(g := lines("message-gift")) == 3 and g
+    )
+    assert dict(shown) == {
+        "1": "<b>Gift</b>|137 Stars||Happy birthday &amp; &lt;cheers&gt;!",
+        "2": "<b>Desk Calendar #137</b>|Golden Hour",
+        "3": "<b>Telegram Premium</b>|3 months",
+    }, shown
+    time.sleep(1)
+    app.screenshot("gifts-chat")
+
+    # High enough for the first page to leave room, so that the next is loaded.
+    app.action("auto-window-size", "(1000, 780)")
+    time.sleep(1)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    app.wait_for("the tab of the gifts", lambda: lines("profile-page") == [["gifts"]])
+    # The fake answers with four gifts at a time.
+    gifts = app.wait_for("all the gifts", lambda: len(g := lines("gift")) == 7 and g)
+    assert gifts[:4] == [
+        ["Desk Calendar #42", "Golden Hour"],
+        ["Gift", "137 Stars"],
+        ["Gift", "25 Stars"],
+        ["Gift", "Refunded"],
+    ], gifts
+    offsets = [r["request"]["offset"] for r in app.requests("getReceivedGifts")]
+    assert offsets == ["", "4"], offsets
+    time.sleep(1)
+    app.screenshot("gifts-profile")
+
+    app.action("auto-info-activate", "('gifts', 0)")
+    details = app.wait_for("the details of the gift", lambda: lines("gift-details"))
+    assert details == [["Desk Calendar #42"]], details
+    time.sleep(1)
+    app.screenshot("gifts-details")
+
+    # On a phone.
+    app.action("auto-window-size", "(360, 720)")
+    time.sleep(1)
+    app.screenshot("gifts-details-phone")
+
+    # A user without gifts.
+    app.open_chat(1001)
+    time.sleep(1)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    app.wait_for("the profile of Alice", lambda: lines("profile") == [["1001"]])
+    app.wait_for("the gifts of Alice", lambda: len(app.requests("getReceivedGifts")) == 3)
+    time.sleep(0.5)
+    assert lines("gift") == [] and lines("profile-page") != [["gifts"]]
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def edit_history(app, message_id):
     """The (text, time) of the versions that the edit history dialog of a
     shown message lists."""
@@ -3865,6 +3931,7 @@ TESTS = [
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
     ("save-to-saved-messages", "selection.json", test_save_to_saved_messages),
+    ("gifts-in-the-chat-and-the-profile", "gifts.json", test_gifts_in_the_chat_and_the_profile),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),

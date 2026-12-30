@@ -29,6 +29,10 @@ pub struct Scenario {
     /// which is in no chat list.
     #[serde(default)]
     pub contacts: Vec<Person>,
+    /// The gifts in the profiles of users, by the id of the user, as objects
+    /// of TDLib (`receivedGift`).
+    #[serde(default)]
+    pub gifts: std::collections::HashMap<String, Vec<serde_json::Value>>,
     /// Requests (by `@type`) that fail with the given error.
     #[serde(default)]
     pub fail: std::collections::HashMap<String, Failure>,
@@ -224,6 +228,9 @@ pub fn topic_of_icon(id: i64) -> Option<i32> {
 pub fn topic_icon_file_id(topic_id: i32) -> i32 {
     800_000 + topic_id
 }
+
+/// The files of the stickers of gifts, animated as an animated emoji.
+pub const GIFT_STICKER_FILES: std::ops::Range<i32> = 900_000..901_000;
 
 /// The sticker of the custom emoji of the icon of a topic, animated as the
 /// one of an animated emoji.

@@ -509,6 +509,12 @@ pub(crate) fn message_content(message: &model::Message) -> String {
             "📊 {question}",
             &[("question", &data.poll.question.text)],
         ),
+        content @ (MessageGift(_)
+        | MessageUpgradedGift(_)
+        | MessageRefundedUpgradedGift(_)
+        | MessageGiftedPremium(_)
+        | MessagePremiumGiftCode(_)
+        | MessageGiftedStars(_)) => message_gift(&content, message.is_outgoing(), &sender),
         content => message_service_event(content, &chat, &sender)
             .unwrap_or_else(|| gettext("Unsupported Message")),
     }
@@ -1094,6 +1100,67 @@ fn message_pin_message(id: MessageId, chat: &model::Chat, sender: &model::Messag
     utils::freplace(string, &[("sender", &sender)])
 }
 
+/// The title and the number of a collectible gift.
+pub(crate) fn upgraded_gift_name(gift: &tdlib::types::UpgradedGift) -> String {
+    format!("{} #{}", gift.title, gift.number)
+}
+
+/// The line of text of a message with a gift.
+fn message_gift(
+    content: &tdlib::enums::MessageContent,
+    is_outgoing: bool,
+    sender: &model::MessageSender,
+) -> String {
+    use tdlib::enums::MessageContent::*;
+    use tdlib::enums::UpgradedGiftOrigin;
+
+    let gift = match content {
+        MessageGift(data) if data.was_refunded => return gettext("The gift was refunded"),
+        MessageRefundedUpgradedGift(_) => return gettext("The gift was refunded"),
+        MessagePremiumGiftCode(_) => return gettext("Telegram Premium Gift Code"),
+        MessageUpgradedGift(data) => {
+            let name = upgraded_gift_name(&data.gift);
+            // The gift was given before, and only became collectible or
+            // changed hands without being given now.
+            if !matches!(
+                data.origin,
+                UpgradedGiftOrigin::Transfer | UpgradedGiftOrigin::Resale(_)
+            ) {
+                return gettext_f("Collectible gift {gift}", &[("gift", &name)]);
+            }
+            name
+        }
+        MessageGiftedPremium(_) => gettext("Telegram Premium"),
+        MessageGiftedStars(data) => ngettext_f(
+            "{num} Star",
+            "{num} Stars",
+            data.star_count.clamp(0, u32::MAX.into()) as u32,
+            &[("num", &data.star_count.to_string())],
+        ),
+        _ if is_outgoing => return gettext("You sent a gift"),
+        _ => {
+            return gettext_f(
+                "{sender} sent you a gift",
+                &[("sender", &message_sender(sender, true))],
+            )
+        }
+    };
+
+    if is_outgoing {
+        gettext_f(
+            // Translators: {gift} is e.g. "Telegram Premium" or "100 Stars"
+            "You sent a gift: {gift}",
+            &[("gift", &gift)],
+        )
+    } else {
+        gettext_f(
+            // Translators: {gift} is e.g. "Telegram Premium" or "100 Stars"
+            "{sender} sent you a gift: {gift}",
+            &[("sender", &message_sender(sender, true)), ("gift", &gift)],
+        )
+    }
+}
+
 fn message_contact_registered(sender: &model::MessageSender) -> String {
     let sender = message_sender(sender, true);
     gettext_f("{sender} joined Telegram", &[("sender", &sender)])
@@ -1240,5 +1307,45 @@ mod tests {
             let message = model::Message::new(&chat, message(ME, 1, DAY, 0, content));
             assert_eq!(message_content(&message), "137\n<b>");
         });
+    }
+}
+
+#[cfg(test)]
+mod gift_tests {
+    use super::*;
+    use crate::model::test_support::*;
+
+    #[test]
+    fn messages_with_gifts_are_described() {
+        isolated(|| {
+            let session = session();
+            add_user(&session, 42);
+            let chat = add_private_chat(&session, 42, 42, "Frank");
+            let sender = model::MessageSender::User(session.user_or_fetch(42));
+            let name = message_sender(&sender, true);
+            drop(chat);
+
+            let contents = ui_test_contents();
+            let line = |index: usize, outgoing| message_gift(&contents[index], outgoing, &sender);
+            assert_eq!(line(0, false), format!("{name} sent you a gift"));
+            assert_eq!(line(0, true), "You sent a gift");
+            assert_eq!(
+                line(1, false),
+                format!("{name} sent you a gift: Desk Calendar #137")
+            );
+            assert_eq!(line(2, true), "You sent a gift: Telegram Premium");
+        });
+    }
+
+    /// The messages with gifts of the end-to-end test.
+    fn ui_test_contents() -> Vec<tdlib::enums::MessageContent> {
+        let scenario: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/e2e/scenarios/gifts.json")).unwrap();
+        scenario["chats"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| serde_json::from_value(message["content"].clone()).unwrap())
+            .collect()
     }
 }
