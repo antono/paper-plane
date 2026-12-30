@@ -405,6 +405,13 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         &["<Alt>i"],
     ),
     hotkey(
+        "chat-history.ghost-contact",
+        G::Chat,
+        S::Chat,
+        NC_("shortcut window", "Ghost Mode for the Contact"),
+        &[],
+    ),
+    hotkey(
         "chat-action-bar.toggle-mute",
         G::Chat,
         S::Chat,

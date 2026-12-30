@@ -99,8 +99,14 @@ Ghost mode (a toggle with a ghost in the header of the chat list, kept in
 the `ghost-mode` setting for all accounts): viewed messages are not reported
 with `viewMessages`, so they stay unread and their senders get no read
 receipt; once it is off, the messages viewed from then on are read:
-`e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutation in
-tests/mutations.py.
+`e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutations in
+tests/mutations.py. Ghost mode of one contact (the same toggle in the header of
+a private or secret chat, on a phone only in its menu, kept in `ghost-mode-users` by the user): only the
+messages of that contact stay unread, also after a restart, the other chats
+are read as usual, and groups do not offer it:
+`e2e:ghost-mode-of-a-contact-spares-the-other-chats`,
+`gtk:ghost mode of a contact: only their chat`,
+`unit:ui::session::content::chat_history::tests::ghost_mode_of_a_contact_keeps_the_others`.
 
 Keeping the history of a chat with auto-delete (the "Keep history" switch
 next to the auto-delete notice above the composer, kept per chat in the

@@ -1293,6 +1293,64 @@ def test_ghost_mode_keeps_viewed_messages_unread(app):
     app.assert_all_requests_supported()
 
 
+def test_ghost_mode_of_a_contact_spares_the_other_chats(app):
+    """Ghost mode of one contact: their messages are shown but stay unread,
+    also after a restart, while the chat of somebody else is read."""
+    # A key file instead of the memory backend, for the restart.
+    app.process.kill()
+    app.process.wait()
+    app.env["GSETTINGS_BACKEND"] = "keyfile"
+    scenario = app.env["FAKE_TDJSON_SCENARIO"]
+    app.restart(scenario)
+
+    def unread(chat_id):
+        return {r[0]: r[2] for r in app.chat_rows()}[str(chat_id)]
+
+    def viewed(chat_id):
+        return [r for r in app.requests("viewMessages") if r["request"]["chat_id"] == chat_id]
+
+    def contact_ghost_mode():
+        state = app.state()
+        assert state["ghost-mode"] == ["false"], state["ghost-mode"]
+        return state.get("contact-ghost-mode")
+
+    app.wait_until_logged_in()
+    # Turned on before the chat is opened, no message is reported yet.
+    gsettings_set(app, "ghost-mode-users", "[int64 1001]")
+    app.quit()
+    app.restart(scenario)
+    app.wait_until_logged_in()
+
+    app.open_chat(1001)
+    app.wait_for("the history of Alice's chat", lambda: history_ids(app, 1001))
+    app.wait_for("ghost mode for Alice", lambda: contact_ghost_mode() == ["true"])
+    # Longer than the delay of the reports of viewed messages.
+    time.sleep(2)
+    assert not viewed(1001), viewed(1001)
+    assert unread(1001) == "1", app.chat_rows()
+    app.action("auto-screenshot", "'ghost-contact'")
+
+    app.open_chat(1002)
+    app.wait_for("Bob's chat read", lambda: viewed(1002) and unread(1002) == "0")
+    assert contact_ghost_mode() == ["false"]
+    assert not viewed(1001), viewed(1001)
+
+    # The toggle of the header turns it off for Alice, and on for Bob.
+    app.action("auto-history-action", "('ghost-contact', int64 0)")
+    app.wait_for("ghost mode for Bob", lambda: contact_ghost_mode() == ["true"])
+    app.open_chat(1001)
+    app.wait_for("ghost mode for Alice", lambda: contact_ghost_mode() == ["true"])
+    app.action("auto-history-action", "('ghost-contact', int64 0)")
+    app.wait_for("no ghost mode for Alice", lambda: contact_ghost_mode() == ["false"])
+    # Opened again, the chat is read.
+    app.open_chat(1002)
+    app.wait_for("ghost mode for Bob", lambda: contact_ghost_mode() == ["true"])
+    app.open_chat(1001)
+    app.wait_for("Alice's chat read", lambda: viewed(1001) and unread(1001) == "0")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_scrolling_loads_older_messages(app):
     """Scrolling to the top of a long chat loads older messages, and the
     scroll-down button brings the view back to the bottom."""
@@ -3852,6 +3910,7 @@ TESTS = [
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
     ("ghost-mode-keeps-viewed-messages-unread", "long-chat.json", test_ghost_mode_keeps_viewed_messages_unread),
+    ("ghost-mode-of-a-contact-spares-the-other-chats", "ghost-contact.json", test_ghost_mode_of_a_contact_spares_the_other_chats),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
     ("search-finds-chats-in-the-other-layout", "search.json", test_search_finds_chats_in_the_other_layout),

@@ -43,6 +43,16 @@
                             <property name="tooltip-text" translatable="yes">Search in the Chat</property>
                           </object>
                         </child>
+                        <!-- Ghost mode for this contact only; on a phone,
+                             where it does not fit, it is in the menu -->
+                        <child type="end">
+                          <object class="GtkToggleButton" id="contact_ghost_button">
+                            <property name="visible">False</property>
+                            <property name="icon-name">ghost-symbolic</property>
+                            <property name="action-name">chat-history.ghost-contact</property>
+                            <property name="tooltip-text" translatable="yes">Ghost Mode for This Contact: Read Without Read Receipts</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child type="overlay">
@@ -560,6 +570,11 @@
       <item>
         <attribute name="label" translatable="yes">View Info</attribute>
         <attribute name="action">chat-history.view-info</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Ghost Mode for This Contact</attribute>
+        <attribute name="action">chat-history.ghost-contact</attribute>
+        <attribute name="hidden-when">action-disabled</attribute>
       </item>
       <item>
         <attribute name="label" translatable="yes">Leave Chat</attribute>
