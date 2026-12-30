@@ -191,6 +191,13 @@ impl MediaAlbum {
     /// Telegram's official clients display the caption of the last message of
     /// the album that has one.
     pub(crate) fn caption(&self) -> String {
+        self.caption_text()
+            .map(|(_, text)| utils::parse_formatted_text(text))
+            .unwrap_or_default()
+    }
+
+    /// The unrendered caption to show, and the message that has it.
+    pub(crate) fn caption_text(&self) -> Option<(MessageId, tdlib::types::FormattedText)> {
         let store = self.store();
         let n = store.n_items();
 
@@ -209,13 +216,13 @@ impl MediaAlbum {
 
                 if let Some(formatted_text) = formatted_text {
                     if !formatted_text.text.is_empty() {
-                        return utils::parse_formatted_text(formatted_text.clone());
+                        return Some((message.id(), formatted_text.clone()));
                     }
                 }
             }
         }
 
-        String::new()
+        None
     }
 }
 

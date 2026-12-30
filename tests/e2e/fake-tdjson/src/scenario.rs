@@ -1118,10 +1118,24 @@ pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::Messa
 }
 
 pub fn reply_to(chat_id: i64, message_id: i64) -> enums::MessageReplyTo {
+    reply_to_quote(chat_id, message_id, &serde_json::Value::Null)
+}
+
+/// A reply with the `inputTextQuote` of the request, or without one if null.
+pub fn reply_to_quote(
+    chat_id: i64,
+    message_id: i64,
+    quote: &serde_json::Value,
+) -> enums::MessageReplyTo {
+    let quote = quote.is_object().then(|| {
+        let mut quote = quote.clone();
+        quote["is_manual"] = true.into();
+        serde_json::from_value(quote).expect("a valid quote")
+    });
     enums::MessageReplyTo::Message(types::MessageReplyToMessage {
         chat_id,
         message_id,
-        quote: None,
+        quote,
         checklist_task_id: 0,
         poll_option_id: String::new(),
         origin: None,

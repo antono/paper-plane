@@ -21,6 +21,7 @@ use crate::hotkeys;
 use crate::i18n::gettext_f;
 use crate::i18n::ngettext_f;
 use crate::model;
+use crate::types::MessageId;
 use crate::ui;
 use crate::utils;
 
@@ -1577,6 +1578,17 @@ impl ChatHistory {
         self.action_set_enabled("chat-history.copy-selected", active);
         self.action_set_enabled("chat-history.forward-selected", active);
         self.action_set_enabled("chat-history.delete-selected", active);
+    }
+
+    /// Replies to the message with a quote of its text.
+    pub(crate) fn reply_with_quote(&self, id: MessageId, quote: tdlib::types::InputTextQuote) {
+        let imp = self.imp();
+        imp.chat_action_bar.reply_with_quote(id, quote);
+        // While selecting, the composer is hidden.
+        if imp.selection.active() {
+            imp.selection.clear();
+        }
+        self.focus_composer();
     }
 
     fn reply_selected(&self) {

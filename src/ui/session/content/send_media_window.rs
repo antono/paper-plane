@@ -356,7 +356,7 @@ mod imp {
         pub(super) files: RefCell<Vec<SendFile>>,
         /// Whether a sending runs: a second one would send the files twice.
         pub(super) is_sending: Cell<bool>,
-        pub(super) reply_to: OnceCell<i64>,
+        pub(super) reply_to: OnceCell<Option<tdlib::enums::InputMessageReplyTo>>,
         /// The forum topic that the photo is sent to, if any.
         pub(super) topic: OnceCell<Option<tdlib::enums::MessageTopic>>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
@@ -471,7 +471,7 @@ impl SendMediaWindow {
         chat: &model::Chat,
         topic: Option<tdlib::enums::MessageTopic>,
         paths: Vec<String>,
-        reply_to: i64,
+        reply_to: Option<tdlib::enums::InputMessageReplyTo>,
     ) -> Self {
         let obj: Self = glib::Object::builder()
             .property("transient-for", parent)
@@ -554,9 +554,6 @@ impl SendMediaWindow {
     }
 
     async fn send_message(&self, send_as_file: bool) {
-        use tdlib::enums::*;
-        use tdlib::types::*;
-
         let imp = self.imp();
         if imp.is_sending.replace(true) {
             return;
@@ -574,15 +571,7 @@ impl SendMediaWindow {
         let chat_id = chat.id();
         let client_id = chat.session_().client_().id();
 
-        let reply_to_message_id = *imp.reply_to.get().unwrap();
-        let reply_to = (reply_to_message_id != 0).then(|| {
-            InputMessageReplyTo::Message(InputMessageReplyToMessage {
-                message_id: reply_to_message_id,
-                quote: None,
-                checklist_task_id: 0,
-                poll_option_id: String::new(),
-            })
-        });
+        let reply_to = imp.reply_to.get().cloned().flatten();
         let topic = imp.topic.get().cloned().flatten();
 
         let mut error = None;

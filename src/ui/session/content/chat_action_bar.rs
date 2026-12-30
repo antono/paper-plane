@@ -160,6 +160,8 @@ mod imp {
         pub(super) state: Cell<ChatActionBarState>,
         /// The text of the edited message as it was put into the composer.
         pub(super) unedited_text: RefCell<String>,
+        /// The quoted part of the message that is being replied to, if any.
+        pub(super) reply_quote: RefCell<Option<tdlib::types::InputTextQuote>>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
         pub(super) chat_signal_group: OnceCell<glib::SignalGroup>,
         pub(super) basic_group_signal_group: OnceCell<glib::SignalGroup>,
@@ -640,8 +642,17 @@ impl ChatActionBar {
     }
 
     fn set_state(&self, state: ChatActionBarState) {
+        self.set_state_with_quote(state, None);
+    }
+
+    /// Sets the state, and for a reply the quoted part of the message.
+    fn set_state_with_quote(
+        &self,
+        state: ChatActionBarState,
+        quote: Option<tdlib::types::InputTextQuote>,
+    ) {
         let imp = self.imp();
-        if imp.state.get() == state {
+        if imp.state.get() == state && *imp.reply_quote.borrow() == quote {
             return;
         }
 
@@ -662,6 +673,7 @@ impl ChatActionBar {
         }
 
         imp.state.set(state);
+        imp.reply_quote.replace(quote);
 
         self.update_top_bar();
         self.update_send_button();
@@ -685,10 +697,17 @@ impl ChatActionBar {
                 // TODO: Use TDLib to retrieve the message if we don't have it locally
                 if let Some(message) = self.chat().and_then(|c| c.message(message_id)) {
                     // TODO: Make these labels auto update
-                    imp.top_bar_title_label
-                        .set_text(Some(&strings::message_sender(&message.sender(), true)));
-                    imp.top_bar_message_label
-                        .set_text(Some(&strings::message_content(&message)));
+                    let sender = strings::message_sender(&message.sender(), true);
+                    let (title, text) = match &*imp.reply_quote.borrow() {
+                        Some(quote) => (
+                            // Translators: Do NOT translate the content between '{' and '}', this is a variable name.
+                            gettext_f("Quote from {name}", &[("name", &sender)]),
+                            quote.text.text.clone(),
+                        ),
+                        None => (sender, strings::message_content(&message)),
+                    };
+                    imp.top_bar_title_label.set_text(Some(&title));
+                    imp.top_bar_message_label.set_text(Some(&text));
                 } else {
                     imp.top_bar_title_label.set_text(Some(&gettext("Unknown")));
                     imp.top_bar_message_label
@@ -1022,14 +1041,8 @@ impl ChatActionBar {
             return;
         }
 
-        ui::SendMediaWindow::new(
-            &parent,
-            &chat,
-            self.message_topic(),
-            paths,
-            self.imp().state.get().replying(),
-        )
-        .present();
+        ui::SendMediaWindow::new(&parent, &chat, self.message_topic(), paths, self.reply_to())
+            .present();
     }
 
     async fn edit_message(&self) {
@@ -1058,22 +1071,7 @@ impl ChatActionBar {
             if let Some(message) = self.compose_text_message().await {
                 let client_id = chat.session_().client_().id();
                 let chat_id = chat.id();
-                let message_id = match self.imp().state.get() {
-                    ChatActionBarState::Replying(id) => id,
-                    _ => 0,
-                };
-                let reply_to = if message_id != 0 {
-                    Some(tdlib::enums::InputMessageReplyTo::Message(
-                        tdlib::types::InputMessageReplyToMessage {
-                            message_id,
-                            quote: None,
-                            checklist_task_id: 0,
-                            poll_option_id: String::new(),
-                        },
-                    ))
-                } else {
-                    None
-                };
+                let reply_to = self.reply_to();
 
                 // Send the message
                 let result = tdlib::functions::send_message(
@@ -1145,11 +1143,7 @@ impl ChatActionBar {
         let chat = self.chat();
         let topic = self.message_topic();
         let text = imp.message_entry.formatted_text().map(|text| text.0);
-        let reply_to_message_id = if let ChatActionBarState::Replying(id) = imp.state.get() {
-            id
-        } else {
-            0
-        };
+        let reply_to = self.reply_to();
 
         async move {
             let Some(chat) = chat else {
@@ -1157,18 +1151,6 @@ impl ChatActionBar {
             };
             let Ok(client_id) = chat.client_id() else {
                 return;
-            };
-            let reply_to = if reply_to_message_id != 0 {
-                Some(tdlib::enums::InputMessageReplyTo::Message(
-                    tdlib::types::InputMessageReplyToMessage {
-                        message_id: reply_to_message_id,
-                        quote: None,
-                        checklist_task_id: 0,
-                        poll_option_id: String::new(),
-                    },
-                ))
-            } else {
-                None
             };
             let text = match text {
                 Some(text) => Some(
@@ -1213,7 +1195,10 @@ impl ChatActionBar {
         let imp = self.imp();
 
         if let Some(tdlib::enums::InputMessageReplyTo::Message(reply_to)) = &message.0.reply_to {
-            self.set_state(ChatActionBarState::Replying(reply_to.message_id));
+            self.set_state_with_quote(
+                ChatActionBarState::Replying(reply_to.message_id),
+                reply_to.quote.clone(),
+            );
         } else {
             self.set_state(ChatActionBarState::Composing);
         }
@@ -1317,7 +1302,7 @@ impl ChatActionBar {
                 &chat,
                 self.message_topic(),
                 vec![path],
-                self.imp().state.get().replying(),
+                self.reply_to(),
             )
             .present();
         }
@@ -1875,6 +1860,24 @@ impl ChatActionBar {
         self.set_state(ChatActionBarState::Replying(id));
     }
 
+    /// Replies to the message with a quote of its text.
+    pub(crate) fn reply_with_quote(&self, id: MessageId, quote: tdlib::types::InputTextQuote) {
+        self.set_state_with_quote(ChatActionBarState::Replying(id), Some(quote));
+    }
+
+    /// What the composed message replies to, with the quote.
+    fn reply_to(&self) -> Option<tdlib::enums::InputMessageReplyTo> {
+        let message_id = self.replying_to();
+        (message_id != 0).then(|| {
+            tdlib::enums::InputMessageReplyTo::Message(tdlib::types::InputMessageReplyToMessage {
+                message_id,
+                quote: self.imp().reply_quote.borrow().clone(),
+                checklist_task_id: 0,
+                poll_option_id: String::new(),
+            })
+        })
+    }
+
     pub(crate) fn edit_message_id(&self, id: MessageId) {
         self.set_state(ChatActionBarState::Editing(id));
     }
@@ -2206,6 +2209,42 @@ pub(crate) fn gtk_check() {
             )),
         );
         assert_eq!(imp.state.get(), ChatActionBarState::Composing);
+
+        eprintln!("the composer keeps the quote of a reply");
+        let quote = tdlib::types::InputTextQuote {
+            text: formatted_text("137"),
+            #[cfg(tdlib_1_8_69)]
+            rich_texts: vec![],
+            position: 5,
+        };
+        let quote_of = |bar: &ChatActionBar| match bar.reply_to() {
+            Some(tdlib::enums::InputMessageReplyTo::Message(reply)) => {
+                Some((reply.message_id, reply.quote))
+            }
+            _ => None,
+        };
+        bar.reply_with_quote(12, quote.clone());
+        assert_eq!(quote_of(&bar), Some((12, Some(quote.clone()))));
+        // A plain reply to the same message has no quote.
+        let draft_reply = bar.reply_to();
+        bar.reply_to_message_id(12);
+        assert_eq!(quote_of(&bar), Some((12, None)));
+        // The quote comes back with the draft.
+        bar.load_draft_message(model::BoxedDraftMessage(tdlib::types::DraftMessage {
+            reply_to: draft_reply,
+            date: 0,
+            content: tdlib::enums::DraftMessageContent::Text(
+                tdlib::types::DraftMessageContentText {
+                    text: formatted_text("draft"),
+                    link_preview_options: None,
+                },
+            ),
+            effect_id: 0,
+            suggested_post_info: None,
+        }));
+        assert_eq!(quote_of(&bar), Some((12, Some(quote))));
+        bar.reset();
+        assert_eq!(quote_of(&bar), None);
 
         // Removing the keyboard restores the composer.
         set_markup(13, None);

@@ -391,6 +391,15 @@ the scrolling drag cancelling the tap, the sticker of a custom emoji from a real
 TDLib (the fake has none, so the picture stays empty) and the narrow layout of
 the menu on a phone.
 
+Replying with a quote of the selected text ("Reply with Quote" in the menu of a
+message): `unit:ui::session::content::message_row::quote::tests::position_is_in_utf16_code_units`,
+`white_space_around_is_left_out`, `selection_ends_with_the_text`,
+`formatting_is_cut_to_the_quote` and `long_quotes_are_refused`,
+`gtk:message menu: reply with a quote of the selected text`,
+`gtk:the composer keeps the quote of a reply` and `e2e:reply-with-quote`, with
+the `quote:` mutations. Not covered: selecting with a real pointer, and the
+check of the quote by Telegram.
+
 Links in messages (mentions are links, nested formatting, the menu items that
 copy a link, a username, an email address or a phone number):
 `unit:utils::tests::mentions_are_links`, `unit:utils::tests::entities_are_nested`,
