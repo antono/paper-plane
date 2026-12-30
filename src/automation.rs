@@ -709,7 +709,15 @@ impl Application {
                 }
             }
         }
-        log::info!("auto-hotkey {keys}: not handled");
+        // A warning, so that a failed test shows it in its log.
+        log::warn!(
+            "auto-hotkey {keys}: not handled{}",
+            if chain.is_empty() {
+                ", nothing has the focus"
+            } else {
+                ""
+            }
+        );
     }
 
     /// The main window, also while it is hidden (running in the background).
