@@ -1026,6 +1026,8 @@ impl Application {
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()));
         if let Some(chat) = history.as_ref().and_then(|h| h.chat()) {
             out.push_str(&format!("open-chat\t{}\t{}\n", chat.id(), chat.title()));
+            let contact_ghost_mode = history.as_ref().is_some_and(|h| h.contact_ghost_mode());
+            out.push_str(&format!("contact-ghost-mode\t{contact_ghost_mode}\n"));
             if let Some(topics) = chat.forum_topics() {
                 for topic in topics.iter::<model::ForumTopic>().flatten() {
                     out.push_str(&format!(

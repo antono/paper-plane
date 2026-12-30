@@ -259,8 +259,12 @@ mod imp {
         pub(super) narrow: Cell<bool>,
         /// Whether ghost mode is on, see `ghost_mode`.
         pub(super) ghost_mode: Cell<bool>,
-        /// The settings, kept to follow `forum-topics-position` and `ghost-mode`. They are
-        /// missing in unit tests, which have no settings schema.
+        /// Whether ghost mode is on for the contact of the open chat, see
+        /// `contact_ghost_mode`.
+        pub(super) contact_ghost_mode: Cell<bool>,
+        /// The settings, kept to follow `forum-topics-position`, `ghost-mode`
+        /// and `ghost-mode-users`. They are missing in unit tests, which have
+        /// no settings schema.
         pub(super) settings: OnceCell<Option<gio::Settings>>,
         #[template_child]
         pub(super) mention_corner: TemplateChild<gtk::Overlay>,
@@ -306,6 +310,8 @@ mod imp {
         pub(super) window_title: TemplateChild<adw::WindowTitle>,
         #[template_child]
         pub(super) title_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) contact_ghost_button: TemplateChild<gtk::ToggleButton>,
         #[template_child]
         pub(super) background: TemplateChild<ui::Background>,
         #[template_child]
@@ -373,6 +379,7 @@ mod imp {
             klass.install_action("chat-history.view-info", None, move |widget, _, _| {
                 widget.open_info_dialog();
             });
+            klass.install_property_action("chat-history.ghost-contact", "contact-ghost-mode");
             klass.install_action("chat-history.scroll-down", None, move |widget, _, _| {
                 widget.handle_scroll_down();
             });
@@ -549,6 +556,9 @@ mod imp {
                     glib::ParamSpecBoolean::builder("ghost-mode")
                         .explicit_notify()
                         .build(),
+                    glib::ParamSpecBoolean::builder("contact-ghost-mode")
+                        .explicit_notify()
+                        .build(),
                 ]
             })
         }
@@ -565,6 +575,7 @@ mod imp {
                 "sticky" => obj.set_sticky(value.get().unwrap()),
                 "narrow" => obj.set_narrow(value.get().unwrap()),
                 "ghost-mode" => obj.set_ghost_mode(value.get().unwrap()),
+                "contact-ghost-mode" => obj.set_contact_ghost_mode(value.get().unwrap()),
                 _ => unimplemented!(),
             }
         }
@@ -580,6 +591,7 @@ mod imp {
                 "is-secret-chat" => obj.is_secret_chat().to_value(),
                 "narrow" => obj.narrow().to_value(),
                 "ghost-mode" => obj.ghost_mode().to_value(),
+                "contact-ghost-mode" => obj.contact_ghost_mode().to_value(),
                 _ => unimplemented!(),
             }
         }
@@ -2209,6 +2221,7 @@ impl ChatHistory {
         }
 
         imp.chat.set(chat);
+        self.update_contact_ghost_mode();
         self.follow_unread_counts();
 
         if let Some(chat) = chat {
@@ -2264,6 +2277,7 @@ impl ChatHistory {
         self.imp().narrow.set(narrow);
         self.update_topics_bars();
         self.update_search_header();
+        self.update_contact_ghost_button();
         self.notify("narrow");
     }
 
@@ -2291,6 +2305,14 @@ impl ChatHistory {
                 .get()
                 .build();
             settings.connect_changed(
+                Some("ghost-mode-users"),
+                clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    move |_, _| obj.update_contact_ghost_mode()
+                ),
+            );
+            settings.connect_changed(
                 Some("forum-topics-position"),
                 clone!(
                     #[weak(rename_to = obj)]
@@ -2303,21 +2325,94 @@ impl ChatHistory {
         self.connect_notify_local(Some("topic"), |obj, _| obj.update_topics_bars());
     }
 
-    /// Whether ghost mode is on: the `ghost-mode` setting, off without a
-    /// settings schema (unit tests).
+    /// Whether ghost mode is on for all chats: the `ghost-mode` setting, off
+    /// without a settings schema (unit tests).
     pub(crate) fn ghost_mode(&self) -> bool {
         self.imp().ghost_mode.get()
     }
 
-    /// Turns ghost mode on or off: viewed messages are then not reported,
-    /// and the background shows ghosts, so that the mode is seen.
+    /// Turns ghost mode on or off for all chats: viewed messages are then not
+    /// reported, and the background shows ghosts, so that the mode is seen.
     pub(crate) fn set_ghost_mode(&self, ghost_mode: bool) {
         let imp = self.imp();
         if imp.ghost_mode.replace(ghost_mode) == ghost_mode {
             return;
         }
-        imp.background.set_ghost(ghost_mode);
+        self.update_ghost_background();
         self.notify("ghost-mode");
+    }
+
+    /// Whether ghost mode is on for the contact of the open chat, whatever
+    /// `ghost_mode` is: the user is in the `ghost-mode-users` setting.
+    pub(crate) fn contact_ghost_mode(&self) -> bool {
+        self.imp().contact_ghost_mode.get()
+    }
+
+    /// Turns ghost mode on or off for the contact of the open chat, and keeps
+    /// it in the settings. Does nothing in a chat without a contact.
+    pub(crate) fn set_contact_ghost_mode(&self, ghost_mode: bool) {
+        let Some(user_id) = self.ghost_contact_id() else {
+            return;
+        };
+        self.apply_contact_ghost_mode(ghost_mode);
+
+        if let Some(settings) = self.imp().settings.get().and_then(Option::as_ref) {
+            let users = with_ghost_user(ghost_users(settings), user_id, ghost_mode);
+            if let Err(e) = settings.set_value("ghost-mode-users", &users.to_variant()) {
+                log::warn!("Could not keep ghost mode of a contact: {e}");
+            }
+        }
+    }
+
+    /// Whether the messages viewed in the open chat are not reported: ghost
+    /// mode is on for all chats or for this contact.
+    pub(crate) fn is_ghost(&self) -> bool {
+        self.ghost_mode() || self.contact_ghost_mode()
+    }
+
+    /// The user ghost mode can be turned on for in the open chat: the other
+    /// side of a private or secret chat, but not the user themselves.
+    fn ghost_contact_id(&self) -> Option<i64> {
+        self.chat()
+            .filter(|chat| !chat.is_own_chat())
+            .and_then(|chat| chat.chat_type().user())
+            .map(|user| user.id())
+    }
+
+    /// Follows the open chat and the `ghost-mode-users` setting.
+    fn update_contact_ghost_mode(&self) {
+        let imp = self.imp();
+        let user_id = self.ghost_contact_id();
+
+        self.update_contact_ghost_button();
+        self.action_set_enabled("chat-history.ghost-contact", user_id.is_some());
+
+        let settings = imp.settings.get().and_then(Option::as_ref);
+        self.apply_contact_ghost_mode(
+            user_id
+                .zip(settings)
+                .is_some_and(|(id, settings)| ghost_users(settings).contains(&id)),
+        );
+    }
+
+    /// Shows the toggle in the header when the chat has a contact and there is
+    /// room; the menu has the item in any case.
+    fn update_contact_ghost_button(&self) {
+        self.imp()
+            .contact_ghost_button
+            .set_visible(!self.narrow() && self.ghost_contact_id().is_some());
+    }
+
+    fn apply_contact_ghost_mode(&self, ghost_mode: bool) {
+        if self.imp().contact_ghost_mode.replace(ghost_mode) == ghost_mode {
+            return;
+        }
+        self.update_ghost_background();
+        self.notify("contact-ghost-mode");
+    }
+
+    fn update_ghost_background(&self) {
+        self.imp().background.set_ghost(self.is_ghost());
     }
 
     /// Shows the other topics of a forum beside the messages of a topic: on
@@ -3547,7 +3642,7 @@ impl ChatHistory {
             // In ghost mode nothing is reported: the messages stay unread and
             // their senders get no read receipt. Messages still on screen once
             // it is turned off are reported with the next change of the view.
-            if self.ghost_mode() {
+            if self.is_ghost() {
                 log::debug!("Ghost mode: viewed messages are not reported to TDLib");
                 return;
             }
@@ -3586,6 +3681,23 @@ impl ChatHistory {
             });
         }
     }
+}
+
+/// The users ghost mode is on for, from the `ghost-mode-users` setting.
+fn ghost_users(settings: &gio::Settings) -> Vec<i64> {
+    settings
+        .value("ghost-mode-users")
+        .get::<Vec<i64>>()
+        .unwrap_or_default()
+}
+
+/// `users` with ghost mode turned on or off for `user_id`, the others kept.
+fn with_ghost_user(mut users: Vec<i64>, user_id: i64, ghost_mode: bool) -> Vec<i64> {
+    users.retain(|id| *id != user_id);
+    if ghost_mode {
+        users.push(user_id);
+    }
+    users
 }
 
 /// Whether a scroll settled: no finger is on the touchscreen (or none was
@@ -3753,6 +3865,7 @@ pub(crate) fn gtk_check() {
     message_tap_gtk_check();
     corner_buttons_gtk_check();
     ghost_background_gtk_check();
+    contact_ghost_mode_gtk_check();
 
     eprintln!("secret chat style in the chat history");
 
@@ -3835,6 +3948,17 @@ mod tests {
         // The edited message is not loaded (any more).
         assert_eq!(edit_candidates(&own, Some(25), true), [1, 0]);
         assert_eq!(edit_candidates(&own, Some(25), false), [2]);
+    }
+
+    /// Ghost mode is turned on and off for one contact, once, and the other
+    /// contacts keep theirs.
+    #[test]
+    fn ghost_mode_of_a_contact_keeps_the_others() {
+        assert_eq!(with_ghost_user(vec![], 137, true), [137]);
+        assert_eq!(with_ghost_user(vec![42], 137, true), [42, 137]);
+        assert_eq!(with_ghost_user(vec![137, 42], 137, true), [42, 137]);
+        assert_eq!(with_ghost_user(vec![42, 137], 137, false), [42]);
+        assert_eq!(with_ghost_user(vec![42], 137, false), [42]);
     }
 
     /// The slide goes from where the view was to the bottom, and never past
@@ -4814,4 +4938,68 @@ fn action_enabled(widget: &gtk::Widget, action: &str) -> bool {
     find(widget, action)
         .unwrap_or_else(|| panic!("a button for {action}"))
         .is_sensitive()
+}
+
+/// Ghost mode of one contact: offered in private and secret chats only, shown
+/// as the global one, and gone in the chat of somebody else.
+#[cfg(test)]
+fn contact_ghost_mode_gtk_check() {
+    use crate::model::test_support::*;
+
+    eprintln!("ghost mode of a contact: only their chat");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        add_user(&session, 43);
+        let alice = add_private_chat(&session, 42, 42, "Alice");
+        let bob = add_private_chat(&session, 43, 43, "Bob");
+        let group = add_basic_group_chat(
+            &session,
+            -137,
+            137,
+            tdlib::enums::ChatMemberStatus::Member(Default::default()),
+        );
+
+        let history = ChatHistory::new();
+        let imp = history.imp();
+        let toggle = || {
+            gtk::prelude::WidgetExt::activate_action(&history, "chat-history.ghost-contact", None)
+        };
+
+        history.set_chat(Some(&alice));
+        assert!(imp.contact_ghost_button.get_visible());
+        assert!(!history.is_ghost());
+        toggle().unwrap();
+        assert!(history.contact_ghost_mode() && history.is_ghost());
+        assert!(!history.ghost_mode());
+        assert!(imp.background.is_ghost());
+
+        // On a phone the button leaves the header, and the mode stays on.
+        history.set_narrow(true);
+        assert!(!imp.contact_ghost_button.get_visible());
+        assert!(history.is_ghost());
+        history.set_narrow(false);
+        assert!(imp.contact_ghost_button.get_visible());
+
+        // The global mode going off does not turn off that of the contact.
+        history.set_ghost_mode(true);
+        history.set_ghost_mode(false);
+        assert!(imp.background.is_ghost());
+        toggle().unwrap();
+        assert!(!history.is_ghost() && !imp.background.is_ghost());
+
+        // The other contact is not concerned.
+        toggle().unwrap();
+        history.set_chat(Some(&bob));
+        assert!(imp.contact_ghost_button.get_visible());
+        assert!(!history.is_ghost() && !imp.background.is_ghost());
+
+        // A group has no single contact.
+        history.set_chat(Some(&group));
+        assert!(!imp.contact_ghost_button.get_visible());
+        history.set_contact_ghost_mode(true);
+        assert!(!history.is_ghost());
+
+        history.set_chat(None);
+    });
 }
