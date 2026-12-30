@@ -474,6 +474,17 @@ impl Application {
             },
         );
         self.add_auto_action(
+            "auto-select-text",
+            Some(glib::VariantTy::new("(xii)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, i32, i32)>()) {
+                Some((id, start, end)) => match app.message_row(id) {
+                    Some(row) => row.select_text(start, end),
+                    None => log::warn!("auto-select-text: message {id} is not shown"),
+                },
+                None => log::warn!("auto-select-text: missing parameters"),
+            },
+        );
+        self.add_auto_action(
             "auto-row-action",
             Some(glib::VariantTy::new("(sx)").unwrap()),
             |app, p| match p.and_then(|p| p.get::<(String, i64)>()) {
@@ -1490,7 +1501,8 @@ impl Application {
             log::warn!("auto-send-file: no open chat");
             return;
         };
-        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, vec![path], 0);
+        let send_window =
+            ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, vec![path], None);
         utils::spawn(async move { send_window.send(as_file).await });
     }
 

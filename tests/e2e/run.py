@@ -1964,6 +1964,51 @@ def test_selection_copy_and_reply(app):
     app.assert_all_requests_supported()
 
 
+def test_reply_with_quote(app):
+    """The menu of a message with selected text offers to reply with a quote:
+    the composer shows it, the request has it with its position, and the sent
+    message shows it. A plain reply to the same message drops the quote."""
+    open_selection_chat(app, 1001, 4)
+    menu = app.out / "message-menu.png"
+
+    def open_menu(name):
+        menu.unlink(missing_ok=True)
+        app.action("auto-message-menu", "int64 3")
+        image = app.wait_for("the menu", lambda: menu.exists() and menu.read_bytes())
+        menu.rename(app.out / f"{name}.png")
+        return image
+
+    plain = open_menu("menu-without-selection")
+    app.action("auto-select-text", "(int64 3, 6, 11)")
+    assert open_menu("menu-with-selection") != plain, "no item for the quote"
+
+    app.action("auto-row-action", "('reply-quote', int64 3)")
+    app.wait_for("the reply", lambda: app.state()["action-bar"] == ["Replying(3)"])
+    time.sleep(0.5)  # The bar above the composer slides in.
+    app.screenshot("reply-with-quote-composer")
+    app.action("auto-send-text", "'With a quote'")
+    sent = app.wait_for("the message", lambda: app.requests("sendMessage"))
+    reply_to = sent[0]["request"]["reply_to"]
+    assert reply_to["message_id"] == 3, reply_to
+    assert reply_to["quote"]["text"]["text"] == "third", reply_to
+    assert reply_to["quote"]["position"] == 6, reply_to
+    app.wait_for(
+        "the quote in the sent message",
+        lambda: any(r.endswith("| third") for r in app.state()["reply"]),
+    )
+    app.screenshot("reply-with-quote-sent")
+
+    app.action("auto-row-action", "('reply-quote', int64 3)")
+    app.action("auto-history-action", "('reply', int64 3)")
+    app.action("auto-send-text", "'Without a quote'")
+    sent = app.wait_for("the second message", lambda: app.requests("sendMessage")[1:])
+    reply_to = sent[0]["request"]["reply_to"]
+    assert reply_to["message_id"] == 3 and not reply_to.get("quote"), reply_to
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_selection_delete(app):
     """Deleting the selection is one request; deleting for everyone is only
     offered if every selected message allows it."""
@@ -3797,6 +3842,7 @@ TESTS = [
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),
     ("quits-although-tdlib-hangs-at-exit", "hang-at-exit.json", test_quits_although_tdlib_hangs_at_exit),
     ("selection-copy-and-reply", "selection.json", test_selection_copy_and_reply),
+    ("reply-with-quote", "selection.json", test_reply_with_quote),
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
     ("save-to-saved-messages", "selection.json", test_save_to_saved_messages),

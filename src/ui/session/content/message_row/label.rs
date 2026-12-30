@@ -436,6 +436,35 @@ impl MessageLabel {
         }
     }
 
+    /// The shown text and the range of its characters that is selected, if
+    /// any. The object replacement character of the indicators comes after the
+    /// text of the message, so the offsets are those of the message.
+    pub(crate) fn selected_range(&self) -> Option<(String, usize, usize)> {
+        let imp = self.imp();
+        let (text, start, end) = if let Some(text_view) = imp.text_view.borrow().as_ref() {
+            let buffer = text_view.buffer();
+            let (start, end) = buffer.selection_bounds()?;
+            let (text_start, text_end) = buffer.bounds();
+            let text = buffer.slice(&text_start, &text_end, true);
+            (text, start.offset(), end.offset())
+        } else {
+            let (start, end) = imp.label.selection_bounds()?;
+            (imp.label.text(), start, end)
+        };
+        Some((text.into(), start as usize, end as usize))
+    }
+
+    /// Selects the characters `start..end`, as a drag of the pointer does.
+    pub(crate) fn select_range(&self, start: i32, end: i32) {
+        let imp = self.imp();
+        if let Some(text_view) = imp.text_view.borrow().as_ref() {
+            let buffer = text_view.buffer();
+            buffer.select_range(&buffer.iter_at_offset(start), &buffer.iter_at_offset(end));
+        } else {
+            imp.label.select_region(start, end);
+        }
+    }
+
     pub(crate) fn set_label(&self, label: String) {
         let imp = self.imp();
         let old = imp.text.replace(label);

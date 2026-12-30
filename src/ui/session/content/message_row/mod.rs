@@ -20,6 +20,7 @@ mod message_link;
 mod photo;
 mod poll;
 mod quick_reactions;
+mod quote;
 mod reaction_icon;
 mod reactions;
 mod reactions_chooser;
@@ -78,6 +79,7 @@ pub(crate) use self::video::MessageVideo;
 pub(crate) use self::voice::MessageVoiceNote;
 use super::bot_keyboard::InlineKeyboard;
 use crate::model;
+use crate::types::MessageId;
 use crate::ui;
 use crate::utils;
 
@@ -118,6 +120,9 @@ mod imp {
         pub(super) save_target: RefCell<Option<model::Message>>,
         /// The kind and the text of the link the menu was opened on.
         pub(super) menu_link: RefCell<Option<(LinkKind, String)>>,
+        /// The message and the part of its text that was selected when the
+        /// menu was opened, for "Reply with Quote".
+        pub(super) menu_quote: RefCell<Option<(MessageId, tdlib::types::InputTextQuote)>>,
         /// Whether the current press may toggle the selection on release.
         pub(super) selection_armed: Cell<bool>,
         /// How often the selection click claimed its sequence.
@@ -139,6 +144,9 @@ mod imp {
 
             klass.install_action("message-row.reply", None, move |widget, _, _| {
                 widget.reply()
+            });
+            klass.install_action("message-row.reply-quote", None, move |widget, _, _| {
+                widget.reply_with_quote()
             });
             klass.install_action("message-row.edit", None, move |widget, _, _| widget.edit());
             klass.install_action("message-row.revoke-delete", None, move |widget, _, _| {
@@ -557,6 +565,55 @@ impl Row {
         }
     }
 
+    /// Replies with the quote of the text that was selected when the menu was
+    /// opened.
+    fn reply_with_quote(&self) {
+        let Some((message_id, quote)) = self.imp().menu_quote.borrow().clone() else {
+            return;
+        };
+        if quote::is_too_long(&quote) {
+            utils::show_toast(self, gettext("The selected text is too long to quote"));
+            return;
+        }
+        if let Some(history) = self
+            .ancestor(ui::ChatHistory::static_type())
+            .and_downcast::<ui::ChatHistory>()
+        {
+            history.reply_with_quote(message_id, quote);
+        }
+    }
+
+    /// The quote of the selected text of the message, and the message that has
+    /// the text.
+    fn selected_quote(&self) -> Option<(MessageId, tdlib::types::InputTextQuote)> {
+        let message = self.message().downcast::<model::Message>().ok()?;
+        // Secret chats have no quotes.
+        if !self.can_reply_to_message()
+            || matches!(message.chat_().chat_type(), model::ChatType::Secret(_))
+        {
+            return None;
+        }
+
+        let (shown, start, end) = self
+            .message_labels()
+            .iter()
+            .find_map(ui::MessageLabel::selected_range)?;
+        let (message_id, text) = quote::quotable_text(&message)?;
+        // The offsets are those of the text only if the label begins with it.
+        if !shown.starts_with(&text.text) {
+            return None;
+        }
+        Some((message_id, quote::quote(&text, start, end)?))
+    }
+
+    /// Selects the characters `start..end` of the text of the message, for the
+    /// automation.
+    pub(crate) fn select_text(&self, start: i32, end: i32) {
+        if let Some(label) = self.message_labels().first() {
+            label.select_range(start, end);
+        }
+    }
+
     fn edit(&self) {
         if let Ok(message) = self.message().downcast::<model::Message>() {
             self.activate_action("chat-history.edit", Some(&message.id().to_variant()))
@@ -934,6 +991,11 @@ impl Row {
         if let Some(message) = self.message().downcast_ref::<model::Message>() {
             message.fetch_properties();
         }
+
+        // The selection is taken now, as opening the menu may clear it.
+        let quote = self.selected_quote();
+        self.action_set_enabled("message-row.reply-quote", quote.is_some());
+        self.imp().menu_quote.replace(quote);
     }
 
     /// Sets the message whose file the menu about to be shown saves.
@@ -1383,6 +1445,46 @@ fn links_and_tables_gtk_check() {
         row.activate_action("message-row.copy-text", None).unwrap();
         let _ = row.activate_action("message-row.copy-link", None);
         assert_eq!(copied(&row), "@user137");
+
+        eprintln!("message menu: reply with a quote of the selected text");
+
+        let quote_of = |row: &Row| {
+            row.selected_quote()
+                .map(|(id, quote)| (id, quote.text.text, quote.position))
+        };
+        let quoted = model::Message::new(&chat, message(ME, 3, DAY, 0, text("a 😀 <b> 137")));
+        let row = Row::new(quoted.upcast_ref());
+        assert_eq!(quote_of(&row), None, "nothing is selected");
+        // The label and the text view of a single selected message.
+        for selectable in [false, true] {
+            row.set_selection_state(selectable, selectable, selectable);
+            assert_eq!(row.active_text_view().is_some(), selectable);
+            row.select_text(4, 11);
+            assert_eq!(quote_of(&row), Some((3, "<b> 137".to_owned(), 5)));
+            // Up to the end, with the room of the time and the ticks.
+            row.select_text(8, 12);
+            assert_eq!(quote_of(&row), Some((3, "137".to_owned(), 9)));
+        }
+
+        // The caption of an album belongs to one of its messages.
+        let album = model::MediaAlbum::new(1);
+        for (id, caption) in [(4, "caption"), (5, "")] {
+            album.add_message(model::Message::new(
+                &chat,
+                message(ME, id, DAY, 1, photo(caption)),
+            ));
+        }
+        let (id, caption) = album.caption_text().unwrap();
+        assert_eq!((id, caption.text.as_str()), (4, "caption"));
+
+        add_user(&session, 137);
+        let secret = add_secret_chat(&session, 1370, 1, 137);
+        let row = Row::new(
+            model::Message::new(&secret, message(1370, 1, DAY, 0, text("secret"))).upcast_ref(),
+        );
+        row.select_text(0, 6);
+        assert!(row.message_labels()[0].selected_text().is_some());
+        assert_eq!(quote_of(&row), None, "secret chats have no quotes");
 
         eprintln!("message rows: tables of rich messages");
 

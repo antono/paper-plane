@@ -2308,7 +2308,10 @@ impl Engine {
             .and_then(|id| scenario::message_topic(id as i32));
         // A reply to a message (message_id 0 is no reply)
         let reply_to = match request["reply_to"]["message_id"].as_i64() {
-            Some(id) if id != 0 => Some(scenario::reply_to(chat_id, id)),
+            Some(id) if id != 0 => {
+                let quote = &request["reply_to"]["quote"];
+                Some(scenario::reply_to_quote(chat_id, id, quote))
+            }
             _ => None,
         };
         let build = |id, sending_state| {

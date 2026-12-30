@@ -1208,6 +1208,19 @@ msgstr "Cкопировано в буфер обмена"
 msgid "_Reply"
 msgstr "_Ответить"
 
+#: src/ui/session/content/message_menu.blp
+msgid "Reply with _Quote"
+msgstr "Ответить с _цитированием"
+
+#: src/ui/session/content/message_row/mod.rs
+msgid "The selected text is too long to quote"
+msgstr "Выделенный текст слишком длинный для цитаты"
+
+#. Translators: Do NOT translate the content between '{' and '}', this is a variable name.
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Quote from {name}"
+msgstr "Цитата: {name}"
+
 #: src/ui/session/content/message_menu.blp:12
 msgid "_Edit"
 msgstr "_Изменить"
