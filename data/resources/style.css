@@ -27,21 +27,6 @@ chatfoldericon .unread-mask {
   padding: 1px;
 }
 
-headerbar .two-line-window-title {
-  padding: 0 9px;
-  margin: -1px 0;
-}
-
-headerbar .unread-label {
-  border-radius: 9999px;
-  background-color: @dark_2;
-  color: @accent_fg_color;
-  padding: 0 4px;
-  font-size: x-small;
-  font-weight: bold;
-  font-feature-settings: "tnum";
-}
-
 chatfoldericon .unread-label {
   border-radius: 9999px;
   background-color: @accent_bg_color;
@@ -300,6 +285,37 @@ messagebubble > box {
   padding: 6px 9px;
 }
 
+/* A table of a rich message */
+richtable {
+  border: 1px solid alpha(currentColor, 0.15);
+  border-radius: 8px;
+}
+
+richtable .cell {
+  padding: 5px 9px;
+  border-bottom: 1px solid alpha(currentColor, 0.15);
+}
+
+richtable.compact .cell {
+  padding: 2px 6px;
+}
+
+richtable .cell.last-row {
+  border-bottom: none;
+}
+
+richtable.bordered .cell:not(.first-column) {
+  border-left: 1px solid alpha(currentColor, 0.15);
+}
+
+richtable.striped .cell.odd {
+  background-color: alpha(currentColor, 0.04);
+}
+
+richtable .cell.header {
+  background-color: alpha(currentColor, 0.08);
+}
+
 messagereactions {
   margin-top: 3px;
 }
@@ -389,6 +405,72 @@ quickreactions > button.expand {
   min-height: 40px;
 }
 
+/* A poll: the question, its kind, the options and their results. */
+messagebubble.poll {
+  min-width: 260px;
+}
+
+messagebubble.poll .poll-body {
+  margin-bottom: 3px;
+}
+
+messagebubble.poll .poll-explanation {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
+
+messagebubble.poll .poll-option {
+  padding: 3px 0;
+}
+
+messagebubble.poll .poll-result {
+  padding: 3px 0;
+}
+
+messagebubble.poll .poll-percentage {
+  font-weight: bold;
+}
+
+messagebubble.poll progressbar.poll-bar > trough,
+messagebubble.poll progressbar.poll-bar > trough > progress {
+  min-height: 3px;
+}
+
+messagebubble.poll progressbar.poll-bar > trough {
+  background: transparent;
+}
+
+messagebubble.poll progressbar.poll-bar.correct > trough > progress,
+messagebubble.poll .poll-mark.correct {
+  color: @success_color;
+  background-color: @success_color;
+}
+
+messagebubble.poll progressbar.poll-bar.wrong > trough > progress,
+messagebubble.poll .poll-mark.wrong {
+  color: @error_color;
+  background-color: @error_color;
+}
+
+messagebubble.poll .poll-mark {
+  border-radius: 999px;
+  padding: 2px;
+  color: white;
+  background-color: @accent_bg_color;
+  -gtk-icon-size: 12px;
+}
+
+messagebubble.poll .poll-mark.correct,
+messagebubble.poll .poll-mark.wrong {
+  color: white;
+}
+
+messagebubble.poll button.poll-vote {
+  margin-top: 3px;
+  font-weight: bold;
+}
+
 messagebubble.location map {
   border-radius: 14px;
 }
@@ -458,6 +540,12 @@ messagebubble.voice {
 
 messagebubble.voice .prefix {
   margin: 3px 0;
+}
+
+messagebubble.voice button.transcribe {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
 }
 
 messagebubble.document {
@@ -541,6 +629,14 @@ mediadownloadbutton:hover {
 
 mediadownloadbutton:active {
   opacity: 0.7;
+}
+
+/* The play button above a GIF or a video that is not playing. */
+.media-play-button {
+  background-color: alpha(black, 0.6);
+  color: white;
+  border-radius: 9999px;
+  padding: 12px;
 }
 
 messagebubble.media mediapicture {
@@ -825,6 +921,20 @@ shared-media-tile .duration {
   font-feature-settings: "tnum";
 }
 
+giftpicture {
+  border-radius: 12px;
+}
+
+messagebubble.gift giftpicture {
+  margin-bottom: 6px;
+}
+
+.chat-info .gifts-grid > flowboxchild {
+  padding: 6px;
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.05);
+}
+
 .chat-info .shared-media-icon {
   opacity: 0.7;
 }
@@ -982,4 +1092,40 @@ forumtopicsbar .topic-badge {
   font-size: x-small;
   padding: 0 4px;
   margin: -4px -6px 0 0;
+}
+
+/* The results of the search in a chat */
+chatsearch .search-scope {
+  padding: 6px 12px;
+}
+
+chatsearch listview > row {
+  padding: 6px 12px;
+}
+
+/* The pinned message bar above the chat history */
+pinnedbar {
+  padding: 3px 6px;
+}
+
+pinnedbar .pinned-message {
+  padding: 3px 6px;
+}
+
+pinnedbar .pinned-line {
+  min-width: 2px;
+  border-radius: 1px;
+  background-color: var(--accent-bg-color);
+}
+
+pinnedbar .pinned-title {
+  color: var(--accent-color);
+}
+
+pinnedbar .pinned-message label {
+  font-weight: normal;
+}
+
+pinnedbar .pinned-message label.pinned-title {
+  font-weight: bold;
 }

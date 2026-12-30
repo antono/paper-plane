@@ -238,6 +238,28 @@ impl ClientStateSession {
             .join(bot_user_id.to_string())
     }
 
+    /// The chat of the user with themselves (the Saved Messages), if TDLib
+    /// has told about it already.
+    pub(crate) fn own_chat(&self) -> Option<model::Chat> {
+        self.try_chat(self.me()?.id())
+            .filter(model::Chat::is_own_chat)
+    }
+
+    /// The Saved Messages, asked from TDLib if it has not told about the chat
+    /// yet (it has none before the first message is saved).
+    pub(crate) async fn saved_messages_chat(&self) -> Result<model::Chat, tdlib::types::Error> {
+        if let Some(chat) = self.own_chat() {
+            return Ok(chat);
+        }
+        let gone = || tdlib::types::Error {
+            code: 500,
+            message: "The Saved Messages are not known".to_owned(),
+        };
+        let (me, client) = self.me().zip(self.client()).ok_or_else(gone)?;
+        tdlib::functions::create_private_chat(me.id(), false, client.id()).await?;
+        self.own_chat().ok_or_else(gone)
+    }
+
     /// Returns the `model::Chat` of the specified id, if present.
     pub(crate) fn try_chat(&self, id: ChatId) -> Option<model::Chat> {
         self.imp().chats.borrow().get(&id).cloned()
@@ -482,6 +504,16 @@ impl ClientStateSession {
         })
     }
 
+    /// The present state of a file, from TDLib. It asks no server.
+    pub(crate) async fn file(
+        &self,
+        file_id: i32,
+    ) -> Result<tdlib::types::File, tdlib::types::Error> {
+        let tdlib::enums::File::File(file) =
+            tdlib::functions::get_file(file_id, self.client_().id()).await?;
+        Ok(file)
+    }
+
     /// Downloads a file of the specified id and calls a closure every time there's an update
     /// about the progress or when the download has completed.
     pub(crate) fn download_file_with_updates<F: Fn(tdlib::types::File) + 'static>(
@@ -524,12 +556,24 @@ impl ClientStateSession {
                             }
                             Err(e) => {
                                 log::warn!("Error downloading a file: {:?}", e);
+                                obj.handle_failed_download(file_id).await;
                             }
                         }
                     }
                 ));
             }
         }
+    }
+
+    /// Tells those waiting for the download of a file that it is over, so
+    /// that they offer it again instead of waiting forever, and a new request
+    /// starts a new download.
+    async fn handle_failed_download(&self, file_id: i32) {
+        if let Ok(mut file) = self.file(file_id).await {
+            file.local.is_downloading_active = false;
+            self.handle_file_update(file);
+        }
+        self.imp().downloading_files.borrow_mut().remove(&file_id);
     }
 
     pub(crate) fn cancel_download_file(&self, file_id: i32) {
@@ -716,12 +760,21 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            MessageIsPinned(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
             MessageMentionRead(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
                 }
             }
+            MessageSendFailed(ref data) => {
+                crate::mcp::message_failed(self.client_().id(), data);
+            }
             MessageSendSucceeded(ref data) => {
+                crate::mcp::message_sent(self.client_().id(), data);
                 if let Some(chat) = self.chat_of_update(data.message.chat_id, &update) {
                     chat.handle_update(update)
                 }
@@ -780,44 +833,9 @@ impl ClientStateSession {
                     }
                 }
             }
-            UnreadChatCount(data) => {
-                use tdlib::enums::ChatList::*;
-
-                match data.chat_list {
-                    Main => {
-                        self.main_chat_list()
-                            .set_unread_chat_count(data.unread_count);
-                    }
-                    Archive => {
-                        self.archive_chat_list()
-                            .set_unread_chat_count(data.unread_count);
-                    }
-                    Folder(data_) => {
-                        self.chat_folder_list()
-                            .get_or_create(data_.chat_folder_id)
-                            .set_unread_chat_count(data.unread_count);
-                    }
-                }
-            }
-            UnreadMessageCount(data) => {
-                use tdlib::enums::ChatList::*;
-
-                match data.chat_list {
-                    Main => {
-                        self.main_chat_list()
-                            .set_unread_message_count(data.unread_count);
-                    }
-                    Archive => {
-                        self.archive_chat_list()
-                            .set_unread_message_count(data.unread_count);
-                    }
-                    Folder(data_) => {
-                        self.chat_folder_list()
-                            .get_or_create(data_.chat_folder_id)
-                            .set_unread_message_count(data.unread_count);
-                    }
-                }
-            }
+            // `updateUnreadChatCount` and `updateUnreadMessageCount` are not
+            // used: a chat list counts its chats with a badge itself, see
+            // the `unread-chat-count` of `model::ChatList`.
             User(data) => {
                 self.upsert_user(data.user);
             }

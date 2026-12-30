@@ -10,6 +10,7 @@ use gtk::subclass::prelude::*;
 
 use crate::expressions;
 use crate::model;
+use crate::speech;
 use crate::types::MessageSenderId;
 use crate::utils;
 
@@ -80,6 +81,26 @@ mod imp {
         pub(super) can_be_deleted_for_all_users: Cell<bool>,
         #[property(get, set)]
         pub(super) can_be_forwarded: Cell<bool>,
+        /// Whether the message can be pinned or unpinned, as TDLib says (the
+        /// rights of the user in the chat included).
+        #[property(get, set)]
+        pub(super) can_be_pinned: Cell<bool>,
+        /// Whether Telegram can transcribe the voice note of the message for
+        /// the user, which mostly needs Premium.
+        #[property(get, set)]
+        pub(super) can_recognize_speech: Cell<bool>,
+        /// Whether a transcript was requested and is not there yet.
+        #[property(get)]
+        pub(super) is_recognizing_speech: Cell<bool>,
+        /// Whether the user hid the transcript of the voice note.
+        #[property(get, set)]
+        pub(super) is_transcript_hidden: Cell<bool>,
+        /// What was recognized on this computer in the voice note.
+        #[property(get, set, nullable)]
+        pub(super) local_transcript: RefCell<Option<String>>,
+        /// Whether the message is pinned in its chat.
+        #[property(get, set)]
+        pub(super) is_pinned: Cell<bool>,
         #[property(get, set, construct_only)]
         pub(super) sending_state: OnceCell<Option<model::BoxedMessageSendingState>>,
         #[property(get, set, construct_only)]
@@ -212,6 +233,7 @@ impl Message {
         imp.content
             .replace(model::BoxedMessageContent(td_message.content));
         imp.is_edited.set(td_message.edit_date > 0);
+        imp.is_pinned.set(td_message.is_pinned);
         imp.reply_markup
             .replace(td_message.reply_markup.map(model::BoxedReplyMarkup));
 
@@ -270,9 +292,81 @@ impl Message {
                 self.set_can_be_deleted_only_for_self(properties.can_be_deleted_only_for_self);
                 self.set_can_be_deleted_for_all_users(properties.can_be_deleted_for_all_users);
                 self.set_can_be_forwarded(properties.can_be_forwarded);
+                self.set_can_be_pinned(properties.can_be_pinned);
+                self.set_can_recognize_speech(properties.can_recognize_speech);
                 self.imp().properties_fetched.set(true);
             }
             Err(e) => log::warn!("Error getting message properties: {e:?}"),
+        }
+    }
+
+    /// What Telegram recognized in the voice note of the message, if it was
+    /// asked to.
+    pub(crate) fn speech_recognition_result(
+        &self,
+    ) -> Option<tdlib::enums::SpeechRecognitionResult> {
+        match self.content().0 {
+            tdlib::enums::MessageContent::MessageVoiceNote(data) => {
+                data.voice_note.speech_recognition_result
+            }
+            _ => None,
+        }
+    }
+
+    /// Asks Telegram for the transcript of the voice note. It arrives as an
+    /// update of the content, in parts if it is long.
+    pub(crate) async fn recognize_speech(&self) -> Result<(), tdlib::types::Error> {
+        if self.is_recognizing_speech() {
+            return Ok(());
+        }
+        let chat = self.chat_();
+        let client_id = chat.client_id()?;
+
+        self.set_recognizing_speech(true);
+        let result = tdlib::functions::recognize_speech(chat.id(), self.id(), client_id).await;
+        self.set_recognizing_speech(false);
+        result?;
+
+        match self.speech_recognition_result() {
+            Some(tdlib::enums::SpeechRecognitionResult::Error(result)) => Err(result.error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Recognizes the voice note on this computer. The transcript is kept as
+    /// long as the message is.
+    pub(crate) async fn recognize_speech_locally(&self) -> Result<(), String> {
+        if self.is_recognizing_speech() {
+            return Ok(());
+        }
+        let tdlib::enums::MessageContent::MessageVoiceNote(content) = self.content().0 else {
+            return Ok(());
+        };
+
+        self.set_recognizing_speech(true);
+        let result = async {
+            let file = self
+                .chat_()
+                .session_()
+                .download_file(content.voice_note.voice.id)
+                .await
+                .map_err(|e| e.message)?;
+            speech::transcribe(file.local.path)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        .await;
+        // The transcript first, so that there is no moment without both.
+        if let Ok(text) = &result {
+            self.set_local_transcript(Some(text.as_str()));
+        }
+        self.set_recognizing_speech(false);
+        result.map(|_| ())
+    }
+
+    fn set_recognizing_speech(&self, is_recognizing: bool) {
+        if self.imp().is_recognizing_speech.replace(is_recognizing) != is_recognizing {
+            self.notify_is_recognizing_speech();
         }
     }
 
@@ -302,14 +396,45 @@ impl Message {
             MessageContent(data) => {
                 let new_content = model::BoxedMessageContent(data.new_content);
                 self.set_content(new_content);
+                // The full version that was shown is not the one of the
+                // edited message.
+                if self.imp().full_rich_message_fetched.replace(false) {
+                    self.fetch_full_rich_message();
+                }
             }
             MessageEdited(data) => {
                 self.set_is_edited(data.edit_date > 0);
                 self.set_reply_markup(data.reply_markup.map(model::BoxedReplyMarkup));
             }
             MessageInteractionInfo(data) => self.interaction_info().update(data.interaction_info),
+            MessageIsPinned(data) => self.set_is_pinned(data.is_pinned),
             _ => {}
         }
+    }
+
+    /// Pins the message in its chat. `disable_notification` pins it silently
+    /// (groups); `only_for_self` pins it only for the current user (private
+    /// chats).
+    pub(crate) async fn pin(
+        &self,
+        disable_notification: bool,
+        only_for_self: bool,
+    ) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::pin_chat_message(
+            chat.id(),
+            self.id(),
+            disable_notification,
+            only_for_self,
+            chat.client_id()?,
+        )
+        .await
+    }
+
+    /// Unpins the message in its chat, for everybody it is pinned for.
+    pub(crate) async fn unpin(&self) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::unpin_chat_message(chat.id(), self.id(), chat.client_id()?).await
     }
 
     /// Deletes the message. A message that is already deleted, and only
@@ -369,10 +494,36 @@ impl Message {
         ));
     }
 
+    /// The poll of this message, if it is one.
+    pub(crate) fn poll(&self) -> Option<tdlib::types::Poll> {
+        match self.content().0 {
+            tdlib::enums::MessageContent::MessagePoll(data) => Some(data.poll),
+            _ => None,
+        }
+    }
+
+    /// Votes in the poll of this message for the options `option_ids`
+    /// (0-based, in the order TDLib sent them), or retracts the vote when
+    /// empty. TDLib updates the content of the message with the result.
+    pub(crate) async fn set_poll_answer(
+        &self,
+        option_ids: Vec<i32>,
+    ) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::set_poll_answer(chat.id(), self.id(), option_ids, chat.client_id()?).await
+    }
+
+    /// Closes the poll of this message: nobody can vote in it anymore.
+    pub(crate) async fn stop_poll(&self) -> Result<(), tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::stop_poll(chat.id(), self.id(), chat.client_id()?).await
+    }
+
     /// Replaces a partial rich message by the full one. TDLib sends long
     /// rich messages cut (`is_full` false); the rest is requested once.
     pub(crate) fn fetch_full_rich_message(&self) {
-        let tdlib::enums::MessageContent::MessageRichMessage(data) = self.content().0 else {
+        let partial = self.content();
+        let tdlib::enums::MessageContent::MessageRichMessage(data) = &partial.0 else {
             return;
         };
         let imp = self.imp();
@@ -393,10 +544,7 @@ impl Message {
                 {
                     Ok(tdlib::enums::RichMessage::RichMessage(message)) => {
                         // The message may have been edited meanwhile.
-                        if matches!(
-                            obj.content().0,
-                            tdlib::enums::MessageContent::MessageRichMessage(_)
-                        ) {
+                        if obj.content() == partial {
                             obj.set_content(model::BoxedMessageContent(
                                 tdlib::enums::MessageContent::MessageRichMessage(
                                     tdlib::types::MessageRichMessage { message },

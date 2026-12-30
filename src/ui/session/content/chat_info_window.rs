@@ -25,13 +25,16 @@ use crate::types::MessageId;
 use crate::ui;
 use crate::utils;
 
+mod gifts;
 mod members;
 mod shared_media;
+mod user_actions;
 
 use members::MemberAction;
 use members::MyRights;
 use shared_media::SharedMediaKind;
 use shared_media::SharedMediaTile;
+use user_actions::UserAction;
 
 mod imp {
     use super::*;
@@ -46,6 +49,12 @@ mod imp {
         pub(super) name_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) subtitle_label: TemplateChild<gtk::Inscription>,
+        #[template_child]
+        pub(super) user_actions_box: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) message_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) user_menu_button: TemplateChild<gtk::MenuButton>,
         #[template_child]
         pub(super) info_list: TemplateChild<gtk::ListBox>,
         #[template_child]
@@ -69,6 +78,8 @@ mod imp {
         #[template_child]
         pub(super) music_list: TemplateChild<gtk::ListBox>,
         #[template_child]
+        pub(super) gifts_grid: TemplateChild<gtk::FlowBox>,
+        #[template_child]
         pub(super) search_entry: TemplateChild<gtk::SearchEntry>,
         #[template_child]
         pub(super) no_results_label: TemplateChild<gtk::Label>,
@@ -82,6 +93,8 @@ mod imp {
         /// Changes with every new search, so that the pages of an older one
         /// are dropped.
         pub(super) search_generation: Cell<u64>,
+        /// The gifts of a user, and their loading state.
+        pub(super) gifts: RefCell<gifts::Gifts>,
         /// The loading state of the members of a group.
         pub(super) members: RefCell<super::Members>,
         /// What the user may do in the group.
@@ -109,6 +122,18 @@ mod imp {
         fn class_init(klass: &mut Self::Class) {
             klass.bind_template();
             klass.bind_template_callbacks();
+
+            for action in [
+                UserAction::Block,
+                UserAction::Unblock,
+                UserAction::ReportSpam,
+            ] {
+                klass.install_action(
+                    &format!("profile.{}", action.name()),
+                    None,
+                    move |obj, _, _| obj.on_user_action(action),
+                );
+            }
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -136,6 +161,11 @@ mod imp {
                     // became, so that it is opened instead. The dialog
                     // closes itself right after.
                     Signal::builder("chat-upgraded")
+                        .param_types([model::Chat::static_type()])
+                        .build(),
+                    // Emitted with the private chat of the profile when the
+                    // Message button is clicked, so that it is opened.
+                    Signal::builder("open-chat")
                         .param_types([model::Chat::static_type()])
                         .build(),
                 ]
@@ -195,6 +225,11 @@ mod imp {
         }
 
         #[template_callback]
+        fn on_message_clicked(&self) {
+            self.obj().open_chat();
+        }
+
+        #[template_callback]
         fn on_edge_reached(&self, pos: gtk::PositionType) {
             if pos == gtk::PositionType::Bottom {
                 self.obj().load_more_of_visible_section();
@@ -205,9 +240,11 @@ mod imp {
         fn on_visible_page_changed(&self) {
             let obj = self.obj();
             obj.load_members_if_visible();
-            // The media have nothing to search in that is shown.
-            self.search_entry
-                .set_visible(self.shared_stack.visible_child_name().as_deref() != Some("media"));
+            // The media and the gifts have nothing to search in that is shown.
+            self.search_entry.set_visible(!matches!(
+                self.shared_stack.visible_child_name().as_deref(),
+                Some("media" | "gifts")
+            ));
             obj.update_no_results();
             obj.load_while_searching();
             // The new tab may be shorter than the viewport, in which case
@@ -323,6 +360,19 @@ impl ChatInfoWindow {
         )
     }
 
+    /// Calls `f` with the private chat of the profile when the user wants to
+    /// write to its user, from the Message button.
+    pub(crate) fn connect_open_chat<F: Fn(&Self, model::Chat) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "open-chat",
+            false,
+            glib::closure_local!(move |obj: &Self, chat: model::Chat| f(obj, chat)),
+        )
+    }
+
     fn setup_window(&self) {
         let imp = self.imp();
         let chat_expression = Self::this_expression("chat");
@@ -349,6 +399,7 @@ impl ChatInfoWindow {
             }
         }
 
+        self.setup_user_actions();
         self.setup_shared_media();
     }
 
@@ -572,10 +623,14 @@ impl ChatInfoWindow {
 
         // The first page of every tab tells whether the tab has anything at
         // all, as in Telegram, where only the tabs with content are shown.
-        // The members count as a tab too.
+        // The members, and the gifts of a user, count as tabs too.
         let has_members = imp.members.borrow().source != MembersSource::None;
+        let has_gifts = self.setup_gifts();
         imp.first_pages_pending
-            .set(SharedMediaKind::ALL.len() + usize::from(has_members));
+            .set(SharedMediaKind::ALL.len() + usize::from(has_members) + usize::from(has_gifts));
+        if has_gifts {
+            self.load_gifts_page();
+        }
         for index in 0..SharedMediaKind::ALL.len() {
             self.load_section(index);
         }
@@ -707,6 +762,10 @@ impl ChatInfoWindow {
         };
         if name == "members" {
             self.load_members_page();
+            return;
+        }
+        if name == "gifts" {
+            self.load_gifts_page();
             return;
         }
 
@@ -880,6 +939,12 @@ impl ChatInfoWindow {
         });
 
         let Some(first_visible) = first_visible else {
+            if imp.shared_stack.page(&*imp.gifts_grid).is_visible() {
+                imp.shared_stack.set_visible_child_name("gifts");
+                imp.search_entry.set_visible(false);
+                imp.shared_media_box.set_visible(true);
+                return;
+            }
             imp.shared_media_box.set_visible(false);
             return;
         };
@@ -945,6 +1010,14 @@ impl ChatInfoWindow {
                 .map(|row| row.activate())
                 .is_some();
         }
+        if page == "gifts" {
+            imp.shared_stack.set_visible_child_name(page);
+            return imp
+                .gifts_grid
+                .child_at_index(index)
+                .map(|child| child.activate())
+                .is_some();
+        }
         let Some(kind) = SharedMediaKind::ALL
             .iter()
             .copied()
@@ -983,6 +1056,21 @@ impl ChatInfoWindow {
             .flatten()
             .unwrap_or_default();
         let mut out = format!("profile-page\t{page}\n");
+        if imp.user_actions_box.is_visible() {
+            let actions: Vec<_> = self.user_actions().iter().map(|a| a.name()).collect();
+            out.push_str(&format!(
+                "profile-actions\t{}\t{}\n",
+                if imp.message_button.is_visible() {
+                    "message"
+                } else {
+                    ""
+                },
+                actions.join(",")
+            ));
+        }
+        for gift in imp.gifts.borrow().shown() {
+            out.push_str(&format!("gift\t{}\t{}\n", gift.title, gift.subtitle));
+        }
         for member in imp.member_rows.borrow().iter() {
             if !member.row.is_child_visible() {
                 continue;
@@ -1042,8 +1130,10 @@ impl ChatInfoWindow {
     /// Does what a management row does, by `what`: `copy-link`,
     /// `create-link`, `reset-link` (not confirmed), `approve` with `arg`
     /// "true" or "false", `username` to make the group public with `arg`
-    /// (private if empty), or `search` for `arg` in the members. Used by the
-    /// automation of the end-to-end tests.
+    /// (private if empty), or `search` for `arg` in the members; in the
+    /// profile of a user, `message` as the Message button does, and `block`,
+    /// `unblock` or `report-spam` as the items of its menu do, confirmations
+    /// included. Used by the automation of the end-to-end tests.
     pub(crate) fn automation_manage(&self, what: &str, arg: &str) -> bool {
         let imp = self.imp();
         match what {
@@ -1074,7 +1164,14 @@ impl ChatInfoWindow {
                 imp.shared_stack.set_visible_child_name("members");
                 imp.search_entry.set_text(arg);
             }
-            _ => return false,
+            "message" if imp.message_button.is_visible() => imp.message_button.emit_clicked(),
+            action => {
+                let Some(action) = self.user_actions().into_iter().find(|a| a.name() == action)
+                else {
+                    return false;
+                };
+                self.on_user_action(action);
+            }
         }
         true
     }

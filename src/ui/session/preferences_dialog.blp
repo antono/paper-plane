@@ -116,6 +116,16 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
       }
 
       Adw.ActionRow {
+        title: _("Autoplay GIFs");
+        subtitle: _("Play GIFs as soon as they are visible");
+        activatable-widget: autoplay_animations_switch;
+
+        Switch autoplay_animations_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
         title: _("Files");
         activatable-widget: auto_download_files_switch;
 
@@ -176,6 +186,35 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
         action-name: "preferences.clear-archive";
         halign: center;
         margin-top: 24;
+      }
+    }
+
+    Adw.PreferencesGroup speech_group {
+      title: _("Speech Recognition");
+      description: _("Turns voice messages into text and writes messages you dictate. This happens on this computer: what is said is not sent anywhere.");
+
+      Adw.ComboRow speech_model_row {
+        title: _("Languages");
+      }
+
+      Adw.ComboRow speech_language_row {
+        title: _("Dictation Language");
+      }
+
+      Adw.ActionRow speech_download_row {
+        title: _("Speech Model");
+
+        Button speech_download_button {
+          valign: center;
+        }
+
+        Button speech_remove_button {
+          icon-name: "user-trash-symbolic";
+          tooltip-text: _("Remove Speech Models");
+          valign: center;
+
+          styles ["flat"]
+        }
       }
     }
 

@@ -1,0 +1,34 @@
+{
+  "auth": "ready",
+  "me": {
+    "id": 137,
+    "name": "Test User"
+  },
+  "chats": [
+    {
+      "with": {
+        "id": 1001,
+        "name": "Alice Example"
+      },
+      "messages": [
+        {
+          "id": 1,
+          "text": "hello",
+          "ago": 3600
+        },
+        {
+          "id": 2,
+          "voice": 5,
+          "text": "",
+          "ago": 3000
+        },
+        {
+          "id": 3,
+          "voice": 137,
+          "text": "Too long",
+          "ago": 2000
+        }
+      ]
+    }
+  ]
+}

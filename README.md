@@ -39,6 +39,8 @@ However, the following things are already working:
 - Viewing text messages, images, stickers and files.
 - Sending text messages and images.
 - Replying to messages.
+- Playing voice messages and reading their transcripts, made on your computer or, for Premium accounts, by Telegram.
+- Dictating messages: the speech is recognized on your computer.
 - Searching for groups and persons.
 
 ## Installation Instructions
@@ -99,7 +101,7 @@ To install it on NixOS, add the flake to the inputs of the system flake and the 
   };
 }
 ```
-The package uses Telegram's test API credentials (see below); set your own with `paper-plane.packages.<system>.default.overrideAttrs (old: { mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dtg_api_id=…" "-Dtg_api_hash=…" ]; })`.
+The package uses Telegram's test API credentials; set your own at run time (see [below](#telegram-api-credentials-at-run-time)), or in the build with `paper-plane.packages.<system>.default.overrideAttrs (old: { mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dtg_api_id=…" "-Dtg_api_hash=…" ]; })`.
 
 Building on the phone itself, or on an x86_64 machine that emulates aarch64 (`boot.binfmt.emulatedSystems = [ "aarch64-linux" ];`), takes long with the release profile (link-time optimization on a single core). `paper-plane-quick` is the same application built without link-time optimization and without running the tests, for trying changes on a device:
 ```shell
@@ -107,9 +109,13 @@ nix build .#packages.aarch64-linux.paper-plane-quick
 ```
 `nix develop` opens a shell with everything the Meson build needs.
 
+### Android (Experimental)
+
+Paper Plane runs on Android through the experimental Android backend of GTK (4.17.4 and later). Support is at an early prototype stage and is not yet in `main`: there are no released APKs, and the media player, Mini Apps, maps and translations are turned off in the Android build, because their libraries have no Android port yet. Expect crashes and missing features.
+
 ## Keyboard Shortcuts
 
-The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning), the open chat (replying to older or newer messages with Ctrl+Up/Down, editing the last message with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
+The main actions have keys: the chat list (next and previous chat, the next unread one, the chats 1 to 9 with Ctrl+1…9, folders, the archive, pinning; the arrows move along the folders and the chats and between them, Enter opens the focused chat), the open chat (going through the messages one by one with Ctrl+Up/Down, scrolling them from the composer with Page Up/Down, editing the previous messages with Up in the empty composer, attaching a file, formatting), and the messages themselves: Shift+Tab goes from the composer to the messages, the arrows move between them, and R, E, F, Delete, Ctrl+C reply to, edit, forward, delete or copy the focused one. Ctrl+? shows all the keys as they are in force.
 
 To change them, write `~/.config/paper-plane/hotkeys.toml` (`paper-plane-devel` for the development build; in the Flatpak, `~/.var/app/app.drey.PaperPlane/config/paper-plane/hotkeys.toml`). Each entry replaces the keys of one action, in the syntax of GTK accelerators; an empty list leaves the action without a key, and the actions that are not listed keep their defaults:
 ```toml
@@ -118,12 +124,29 @@ To change them, write `~/.config/paper-plane/hotkeys.toml` (`paper-plane-devel` 
 "session.show-contacts" = []
 "message-row.reply" = "<Shift>r"
 "app.ghost-mode" = "<Control><Alt>g"   # no key by default
+"chat-history.ghost-contact" = "<Alt>g"   # ghost mode for the contact, no key by default
 ```
 The file is read again as soon as it is saved; a wrong entry is shown in a notification and keeps its default keys. The names of the actions are in [src/hotkeys.rs](src/hotkeys.rs).
 
 ## MCP Server (AI Assistants)
 
-Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** (find chats, groups, supergroups and channels, read and search messages, also those of one person) or to **Read and Write** (also send and reply, edit and delete your own messages, and press the buttons of bots).
+Paper Plane can let programs on the same computer, such as AI assistants, use the Telegram account through the [Model Context Protocol](https://modelcontextprotocol.io). It is off by default: turn it on in Preferences → MCP Server, either to **Read** or to **Read and Write**. The tools are:
+
+| Tools | What they do |
+| --- | --- |
+| `list_chats`, `find_chats`, `get_chat` | Chats, groups, supergroups, channels and bots |
+| `list_folders` | Chat folders; `list_chats` and `read_unread` take a folder |
+| `list_topics` | Topics of a forum, with their unread counts |
+| `read_messages`, `get_message` | Messages of a chat or a topic, also by date, or one by its link |
+| `read_unread` | Everything unread, of all chats or of a folder, in one call |
+| `search_messages`, `search_all_messages` | Search by text, sender, kind and date, in one chat or in all |
+| `download_file` | Downloads the file of a message and returns its path, an image also to look at |
+| `transcribe_voice` | The text of a voice message, recognized by Telegram |
+| **Read and Write only** | |
+| `send_message`, `edit_message`, `delete_messages` | Text messages; only your own are edited and deleted |
+| `send_files` | Photos, videos, music, documents, albums and voice messages |
+| `forward_messages`, `set_reaction`, `vote_poll`, `press_button` | Forwarding, reactions, polls and the buttons of bots |
+| `mark_as_read`, `save_draft` | Reading a chat, and a draft for you to check and send |
 
 Then add a client with the + button of MCP Clients: Paper Plane shows its configuration once, with a token of its own, for example:
 ```json
@@ -139,7 +162,7 @@ Then add a client with the + button of MCP Clients: Paper Plane shows its config
 ```
 `paper-plane --mcp` connects the client to the running Paper Plane, with its window open or in the background, or starts Paper Plane without a window; started that way, it quits a minute after the last client leaves unless its window was opened.
 
-Security: the server listens only on a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600, in a directory of mode 0700), never on a network port. It accepts connections of the same user only, and only with the token of a client added in the preferences; the tokens are stored as SHA-256 hashes, and removing a client disconnects it. Secret chats are never available, and the content of messages that a chat protects from copying is withheld. With writing allowed, a client acts without asking, and messages of other people may try to trick an assistant into acting: allow writing only to clients you trust.
+Security: the server listens only on a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600, in a directory of mode 0700), never on a network port. It accepts connections of the same user only, and only with the token of a client added in the preferences; the tokens are stored as SHA-256 hashes, and removing a client disconnects it. Secret chats are never available, and the content of messages that a chat protects from copying is withheld, as are its files. Files in hidden directories or with hidden names, where keys and passwords usually are, and the database of Paper Plane are never sent. In the Flatpak, only files that the sandbox has access to can be sent. With writing allowed, a client acts without asking, and messages of other people may try to trick an assistant into acting: allow writing only to clients you trust.
 
 ## Telegram API Credentials
 
@@ -197,6 +220,18 @@ sudo ninja -C _build install
 ```
 
 The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json` for the Devel build, `build-aux/app.drey.PaperPlane.json` for the releases) bundles its own TDLib, built from source as a module of the manifest, and links it with `-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app`; tlottie is built into the binary (`-Dsticker-renderer=bundled`).
+
+#### Telegram API credentials at run time
+
+Without a rebuild, your own [credentials](https://my.telegram.org/) can be set in `~/.config/paper-plane/telegram-api.conf` (`paper-plane-devel` for the Devel build). When the file is there, it replaces the credentials of the build:
+
+```ini
+[Telegram API]
+api_id=ID
+api_hash=HASH
+```
+
+`api_id_file` and `api_hash_file` name files that hold the values instead, for example those of a secret manager; relative paths start at the directory of `telegram-api.conf`. The file is read at start. If it is invalid, the error is logged and the credentials of the build are used. The options `--client-id` and `--client-secret` win over the file.
 
 #### Meson options
 

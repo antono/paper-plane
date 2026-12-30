@@ -28,6 +28,8 @@ pub(crate) use self::loading_indicator::LoadingIndicator;
 pub(crate) use self::map::Map;
 pub(crate) use self::map_marker::MapMarker;
 pub(crate) use self::map_window::MapWindow;
+#[cfg(test)]
+pub(crate) use self::message_entry::gtk_check as message_entry_gtk_check;
 pub(crate) use self::message_entry::MessageEntry;
 pub(crate) use self::phone_number_input::PhoneNumberInput;
 pub(crate) use self::scale_revealer::ScaleRevealer;

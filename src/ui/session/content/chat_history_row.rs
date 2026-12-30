@@ -188,6 +188,10 @@ impl ChatHistoryRow {
                                 self.get_or_create_event_row()
                                     .set_label(&strings::message_content(message));
                             }
+                            ref content if strings::is_service_event(content) => {
+                                self.get_or_create_event_row()
+                                    .set_label(&strings::message_content(message));
+                            }
                             _ => self.update_or_create_message_row(message.to_owned().upcast()),
                         }
                     }

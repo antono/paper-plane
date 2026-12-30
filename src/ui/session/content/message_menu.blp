@@ -16,8 +16,38 @@ menu model {
     }
 
     item {
+      label: _("Reply with _Quote");
+      action: "message-row.reply-quote";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("_Edit");
       action: "message-row.edit";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Link");
+      action: "message-row.copy-link";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Username");
+      action: "message-row.copy-username";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Email Address");
+      action: "message-row.copy-email";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Copy _Phone Number");
+      action: "message-row.copy-phone";
       hidden-when: "action-disabled";
     }
 
@@ -35,6 +65,36 @@ menu model {
     item {
       label: _("_Forward");
       action: "message-row.forward";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("Save to Saved _Messages");
+      action: "message-row.save-to-saved-messages";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("_Pin");
+      action: "message-row.pin";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("U_npin");
+      action: "message-row.unpin";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("_Retract Vote");
+      action: "message-row.retract-vote";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("S_top Poll");
+      action: "message-row.stop-poll";
       hidden-when: "action-disabled";
     }
 

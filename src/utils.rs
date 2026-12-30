@@ -81,84 +81,114 @@ pub(crate) fn linkify(text: &str) -> String {
     }
 }
 
-pub(crate) fn convert_to_markup(text: String, entity: &tdlib::enums::TextEntityType) -> String {
+/// The link of a mention. It differs from a `https://t.me/…` link in the text,
+/// so that the menu of a message can offer to copy the username.
+pub(crate) fn username_link(username: &str) -> String {
+    format!("tg://resolve?domain={username}")
+}
+
+/// The link of a mention of a user without a username.
+pub(crate) fn user_link(user_id: i64) -> String {
+    format!("tg://user?id={user_id}")
+}
+
+/// The Pango tags of an entity whose unescaped text is `text`, and whether
+/// they make a link.
+fn entity_tags(
+    text: &str,
+    entity: &tdlib::enums::TextEntityType,
+) -> Option<(String, &'static str, bool)> {
     use tdlib::enums::TextEntityType::*;
 
+    let link = |uri: &str| Some((format!("<a href='{}'>", escape(uri)), "</a>", true));
+    let tag = |open: &str, close| Some((open.to_owned(), close, false));
+
     match entity {
-        Url => format!("<a href='{}'>{}</a>", linkify(&text), text),
-        EmailAddress => format!("<a href='mailto:{text}'>{text}</a>"),
-        PhoneNumber => format!("<a href='tel:{text}'>{text}</a>"),
-        Bold => format!("<b>{text}</b>"),
-        Italic => format!("<i>{text}</i>"),
-        Underline => format!("<u>{text}</u>"),
-        Strikethrough => format!("<s>{text}</s>"),
-        Code | Pre | PreCode(_) => format!("<tt>{text}</tt>"),
-        TextUrl(data) => format!("<a href='{}'>{}</a>", escape(&data.url), text),
-        _ => text,
+        Url => link(&linkify(text)),
+        EmailAddress => link(&format!("mailto:{text}")),
+        PhoneNumber => link(&format!("tel:{text}")),
+        TextUrl(data) => link(&data.url),
+        Mention => link(&username_link(text.trim_start_matches('@'))),
+        MentionName(data) => link(&user_link(data.user_id)),
+        Bold => tag("<b>", "</b>"),
+        Italic => tag("<i>", "</i>"),
+        Underline => tag("<u>", "</u>"),
+        Strikethrough => tag("<s>", "</s>"),
+        Code | Pre | PreCode(_) => tag("<tt>", "</tt>"),
+        _ => None,
     }
 }
 
+/// Renders a text with its entities into Pango markup.
+///
+/// The entities come sorted by their offset, the outer ones first, and may be
+/// nested in each other.
 pub(crate) fn parse_formatted_text(formatted_text: tdlib::types::FormattedText) -> String {
-    let mut entities = formatted_text.entities.iter();
-    let mut entity = entities.next();
-    let mut output = String::new();
-    let mut buffer = String::new();
-    let mut is_inside_entity = false;
-
-    // This is the offset in utf16 code units of the text to parse. We need this variable
-    // because tdlib stores the offset and length parameters as utf16 code units instead
-    // of regular code points.
-    let mut code_units_offset = 0;
-
-    for c in formatted_text.text.chars() {
-        if !is_inside_entity
-            && entity.is_some()
-            && code_units_offset >= entity.unwrap().offset as usize
-        {
-            is_inside_entity = true;
-
-            if !buffer.is_empty() {
-                output.push_str(&escape(&buffer));
-                buffer = String::new();
-            }
-        }
-
-        buffer.push(c);
-        code_units_offset += c.len_utf16();
-
-        if let Some(entity_) = entity {
-            if code_units_offset >= (entity_.offset + entity_.length) as usize {
-                buffer = escape(&buffer);
-
-                entity = loop {
-                    let entity = entities.next();
-
-                    // Handle eventual nested entities
-                    match entity {
-                        Some(entity) => {
-                            if entity.offset == entity_.offset {
-                                buffer = convert_to_markup(buffer, &entity.r#type);
-                            } else {
-                                break Some(entity);
-                            }
-                        }
-                        None => break None,
-                    }
-                };
-
-                output.push_str(&convert_to_markup(buffer, &entity_.r#type));
-                buffer = String::new();
-                is_inside_entity = false;
-            }
-        }
+    struct Open {
+        end: usize,
+        close: &'static str,
+        is_link: bool,
     }
 
-    // Add the eventual leftovers from the buffer to the output
-    if !buffer.is_empty() {
-        output.push_str(&escape(&buffer));
+    let mut entities = formatted_text.entities.iter().peekable();
+    let mut open: Vec<Open> = vec![];
+    let mut output = String::new();
+
+    // TDLib counts the offset and length in UTF-16 code units, not in code
+    // points.
+    let mut offset = 0;
+
+    for (index, c) in formatted_text.text.char_indices() {
+        while let Some(entity) = open.pop_if(|entity| entity.end <= offset) {
+            output.push_str(entity.close);
+        }
+
+        while let Some(entity) = entities.next_if(|entity| entity.offset as usize <= offset) {
+            // Tags can not overlap: an entity ends with the one around it.
+            let end = (entity.offset + entity.length) as usize;
+            let end = open.last().map_or(end, |outer| end.min(outer.end));
+            if end <= offset {
+                continue;
+            }
+
+            let text = utf16_prefix(&formatted_text.text[index..], end - offset);
+            if let Some((tag, close, is_link)) = entity_tags(text, &entity.r#type) {
+                // Pango has no links in links.
+                if is_link && open.iter().any(|outer| outer.is_link) {
+                    continue;
+                }
+                output.push_str(&tag);
+                open.push(Open {
+                    end,
+                    close,
+                    is_link,
+                });
+            }
+        }
+
+        output.push_str(&escape(c.encode_utf8(&mut [0; 4])));
+        offset += c.len_utf16();
+    }
+
+    while let Some(entity) = open.pop() {
+        output.push_str(entity.close);
     }
 
     output
+}
+
+/// The beginning of `text` that is `length` UTF-16 code units long.
+fn utf16_prefix(text: &str, length: usize) -> &str {
+    let mut units = 0;
+    let end = text
+        .char_indices()
+        .find(|(_, c)| {
+            let reached = units >= length;
+            units += c.len_utf16();
+            reached
+        })
+        .map_or(text.len(), |(index, _)| index);
+    &text[..end]
 }
 
 pub(crate) fn human_friendly_duration(mut seconds: i32) -> String {
@@ -357,6 +387,83 @@ pub(crate) fn unparent_children<W: IsA<gtk::Widget>>(widget: &W) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The markup of `text` with entities as (offset, length, type).
+    fn formatted(text: &str, entities: Vec<(i32, i32, tdlib::enums::TextEntityType)>) -> String {
+        let markup = parse_formatted_text(tdlib::types::FormattedText {
+            text: text.to_owned(),
+            entities: entities
+                .into_iter()
+                .map(|(offset, length, r#type)| tdlib::types::TextEntity {
+                    offset,
+                    length,
+                    r#type,
+                })
+                .collect(),
+        });
+        gtk::pango::parse_markup(
+            &markup
+                .replace("<a href", "<span lang")
+                .replace("</a>", "</span>"),
+            '\0',
+        )
+        .expect("valid markup");
+        markup
+    }
+
+    #[test]
+    fn mentions_are_links() {
+        use tdlib::enums::TextEntityType::*;
+
+        assert_eq!(
+            formatted(
+                "hi @user137, Ann & co",
+                vec![
+                    (3, 8, Mention),
+                    (
+                        13,
+                        3,
+                        MentionName(tdlib::types::TextEntityTypeMentionName { user_id: 137 })
+                    ),
+                ]
+            ),
+            "hi <a href='tg://resolve?domain=user137'>@user137</a>, \
+             <a href='tg://user?id=137'>Ann</a> &amp; co"
+        );
+    }
+
+    #[test]
+    fn entities_are_nested() {
+        use tdlib::enums::TextEntityType::*;
+
+        // In the middle and at the end of the outer entity, after an emoji
+        // of two UTF-16 code units, and with the same offset.
+        assert_eq!(
+            formatted(
+                "😀ab cd ef",
+                vec![(2, 8, Bold), (5, 2, Italic), (8, 2, Code)]
+            ),
+            "😀<b>ab <i>cd</i> <tt>ef</tt></b>"
+        );
+        assert_eq!(
+            formatted("abcd", vec![(0, 4, Bold), (0, 2, Italic)]),
+            "<b><i>ab</i>cd</b>"
+        );
+        // An entity without markup does not get in the way of the inner ones.
+        assert_eq!(
+            formatted("a bold z", vec![(0, 8, BlockQuote), (2, 4, Bold)]),
+            "a <b>bold</b> z"
+        );
+        // Neither links in links nor overlapping entities make invalid markup.
+        assert_eq!(
+            formatted("x.org", vec![(0, 5, Url), (0, 5, Url)]),
+            "<a href='http://x.org'>x.org</a>"
+        );
+        assert_eq!(
+            formatted("abcd", vec![(0, 3, Bold), (2, 2, Italic)]),
+            "<b>ab<i>c</i></b>d"
+        );
+    }
 
     fn size(type_: &str, width: i32) -> tdlib::types::PhotoSize {
         tdlib::types::PhotoSize {

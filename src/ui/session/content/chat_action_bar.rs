@@ -18,6 +18,7 @@ use super::bot_keyboard::ReplyKeyboard;
 use crate::expressions;
 use crate::i18n::gettext_f;
 use crate::model;
+use crate::speech;
 use crate::strings;
 use crate::types::MessageId;
 use crate::ui;
@@ -157,6 +158,10 @@ mod imp {
         pub(super) topic: RefCell<Option<model::ForumTopic>>,
         pub(super) chat_action_in_cooldown: Cell<bool>,
         pub(super) state: Cell<ChatActionBarState>,
+        /// The text of the edited message as it was put into the composer.
+        pub(super) unedited_text: RefCell<String>,
+        /// The quoted part of the message that is being replied to, if any.
+        pub(super) reply_quote: RefCell<Option<tdlib::types::InputTextQuote>>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
         pub(super) chat_signal_group: OnceCell<glib::SignalGroup>,
         pub(super) basic_group_signal_group: OnceCell<glib::SignalGroup>,
@@ -209,6 +214,16 @@ mod imp {
         pub(super) message_entry: TemplateChild<ui::MessageEntry>,
         #[template_child]
         pub(super) send_message_button: TemplateChild<gtk::Button>,
+        /// The running dictation; dropping it turns the microphone off.
+        pub(super) dictation: RefCell<Option<speech::Dictation>>,
+        /// Whether the microphone of the running dictation is on already.
+        pub(super) is_dictation_started: Cell<bool>,
+        /// The placeholder of the composer that a dictation replaced.
+        pub(super) silent_placeholder: RefCell<Option<glib::GString>>,
+        /// Closed when the running dictation is over, with its last words.
+        pub(super) dictation_end: RefCell<Option<async_channel::Receiver<()>>>,
+        #[template_child]
+        pub(super) dictate_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) select_file_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -272,11 +287,23 @@ mod imp {
                 "chat-action-bar.send-message",
                 None,
                 |widget, _, _| async move {
+                    let chat = widget.chat();
+                    widget.finish_dictation().await;
+                    if widget.chat() != chat {
+                        return;
+                    }
                     if let ChatActionBarState::Editing(_) = widget.imp().state.get() {
                         widget.edit_message().await;
                     } else {
                         widget.send_text_message().await;
                     }
+                },
+            );
+            klass.install_action_async(
+                "chat-action-bar.dictate",
+                None,
+                |widget, _, _| async move {
+                    widget.toggle_dictation().await;
                 },
             );
             klass.install_action_async(
@@ -466,6 +493,10 @@ mod imp {
             ));
 
             obj.create_signal_groups();
+
+            obj.update_dictate_button();
+            // The microphone is never on unseen.
+            obj.connect_unmap(|obj| obj.cancel_dictation());
         }
 
         fn dispose(&self) {
@@ -611,23 +642,38 @@ impl ChatActionBar {
     }
 
     fn set_state(&self, state: ChatActionBarState) {
+        self.set_state_with_quote(state, None);
+    }
+
+    /// Sets the state, and for a reply the quoted part of the message.
+    fn set_state_with_quote(
+        &self,
+        state: ChatActionBarState,
+        quote: Option<tdlib::types::InputTextQuote>,
+    ) {
         let imp = self.imp();
-        if imp.state.get() == state {
+        if imp.state.get() == state && *imp.reply_quote.borrow() == quote {
             return;
         }
 
         // If we were editing, reset the message entry
-        if let ChatActionBarState::Editing(_) = imp.state.get() {
+        let was_editing = matches!(imp.state.get(), ChatActionBarState::Editing(_));
+        if was_editing || matches!(state, ChatActionBarState::Editing(_)) {
+            self.cancel_dictation();
+        }
+        if was_editing {
             self.imp().message_entry.set_formatted_text(None);
         }
 
         // If the new state is "Editing", save the current
-        // message composition state as draft message first
-        if let ChatActionBarState::Editing(_) = state {
+        // message composition state as draft message first. From one edit to
+        // another the draft is saved already, and the entry is empty.
+        if !was_editing && matches!(state, ChatActionBarState::Editing(_)) {
             utils::block_on(self.save_message_as_draft());
         }
 
         imp.state.set(state);
+        imp.reply_quote.replace(quote);
 
         self.update_top_bar();
         self.update_send_button();
@@ -651,10 +697,17 @@ impl ChatActionBar {
                 // TODO: Use TDLib to retrieve the message if we don't have it locally
                 if let Some(message) = self.chat().and_then(|c| c.message(message_id)) {
                     // TODO: Make these labels auto update
-                    imp.top_bar_title_label
-                        .set_text(Some(&strings::message_sender(&message.sender(), true)));
-                    imp.top_bar_message_label
-                        .set_text(Some(&strings::message_content(&message)));
+                    let sender = strings::message_sender(&message.sender(), true);
+                    let (title, text) = match &*imp.reply_quote.borrow() {
+                        Some(quote) => (
+                            // Translators: Do NOT translate the content between '{' and '}', this is a variable name.
+                            gettext_f("Quote from {name}", &[("name", &sender)]),
+                            quote.text.text.clone(),
+                        ),
+                        None => (sender, strings::message_content(&message)),
+                    };
+                    imp.top_bar_title_label.set_text(Some(&title));
+                    imp.top_bar_message_label.set_text(Some(&text));
                 } else {
                     imp.top_bar_title_label.set_text(Some(&gettext("Unknown")));
                     imp.top_bar_message_label
@@ -722,6 +775,9 @@ impl ChatActionBar {
                             self.imp()
                                 .message_entry
                                 .set_formatted_text(Some(model::BoxedFormattedText(markdown_text)));
+                            self.imp()
+                                .unedited_text
+                                .replace(self.imp().message_entry.text());
                         });
                     }
                     _ => unimplemented!(),
@@ -730,7 +786,173 @@ impl ChatActionBar {
         }
     }
 
+    /// Starts a dictation into the composer, or ends the running one.
+    async fn toggle_dictation(&self) {
+        let imp = self.imp();
+        if let Some(dictation) = &*imp.dictation.borrow() {
+            dictation.stop();
+            self.action_set_enabled("chat-action-bar.dictate", false);
+            return;
+        }
+
+        let chat = self.chat();
+        // The chat may be another one after a long download: the microphone
+        // is not turned on by surprise.
+        let was_ready = speech::is_ready();
+        if !speech::dialog::ensure_model(self).await || !was_ready {
+            return;
+        }
+        if self.chat() != chat || imp.dictation.borrow().is_some() {
+            return;
+        }
+
+        let (dictation, events) = match speech::dictate() {
+            Ok(dictation) => dictation,
+            Err(e) => {
+                self.show_dictation_error(&e);
+                return;
+            }
+        };
+        let (end_sender, end) = async_channel::bounded::<()>(1);
+        imp.dictation.replace(Some(dictation));
+        imp.is_dictation_started.set(false);
+        imp.dictation_end.replace(Some(end.clone()));
+        imp.message_entry.begin_dictation();
+        imp.message_entry.grab_focus();
+        self.update_dictate_button();
+
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                // Dropped at the end, which closes the channel.
+                let _end_sender = end_sender;
+                while let Ok(event) = events.recv().await {
+                    let imp = obj.imp();
+                    // Another dictation may run by now, or none.
+                    let is_current = imp
+                        .dictation_end
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|current| current.same_channel(&end));
+                    if !is_current {
+                        return;
+                    }
+                    match event {
+                        speech::DictationEvent::Started => {
+                            imp.is_dictation_started.set(true);
+                            obj.update_dictate_button();
+                        }
+                        speech::DictationEvent::Text(text) => {
+                            if !imp.message_entry.update_dictation(&text) {
+                                break;
+                            }
+                        }
+                        speech::DictationEvent::Failed(e) => obj.show_dictation_error(&e),
+                    }
+                }
+                let is_current = obj
+                    .imp()
+                    .dictation_end
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|current| current.same_channel(&end));
+                if is_current {
+                    obj.cancel_dictation();
+                }
+            }
+        ));
+    }
+
+    /// Turns the microphone off and waits for the last words.
+    async fn finish_dictation(&self) {
+        let imp = self.imp();
+        let Some(end) = imp.dictation_end.borrow().clone() else {
+            return;
+        };
+        if let Some(dictation) = &*imp.dictation.borrow() {
+            dictation.stop();
+        }
+        self.action_set_enabled("chat-action-bar.dictate", false);
+        // Nothing is sent: the channel is closed.
+        let _ = end.recv().await;
+    }
+
+    /// Turns the microphone off at once. The text dictated so far stays.
+    fn cancel_dictation(&self) {
+        let imp = self.imp();
+        imp.dictation_end.replace(None);
+        if imp.dictation.take().is_some() {
+            imp.message_entry.end_dictation();
+            self.update_dictate_button();
+        }
+    }
+
+    fn show_dictation_error(&self, error: &speech::Error) {
+        log::warn!("Failed to dictate: {error}");
+        if self.ancestor(adw::ToastOverlay::static_type()).is_some() {
+            utils::show_toast(
+                self,
+                gettext_f(
+                    "Failed to recognize speech: {error}",
+                    &[("error", &error.to_string())],
+                ),
+            );
+        }
+    }
+
+    /// Shows whether the microphone is on. The button is off until it is, as
+    /// what is said before gets lost, and while the last words are recognized.
+    fn update_dictate_button(&self) {
+        let imp = self.imp();
+        let button = &*imp.dictate_button;
+        let is_running = imp.dictation.borrow().is_some();
+        let is_listening = is_running && imp.is_dictation_started.get();
+        button.set_visible(speech::IS_AVAILABLE);
+        self.action_set_enabled(
+            "chat-action-bar.dictate",
+            speech::IS_AVAILABLE && (is_listening || !is_running),
+        );
+
+        let (icon, tooltip) = if is_listening {
+            button.add_css_class("destructive-action");
+            ("media-playback-stop-symbolic", gettext("Stop Dictation"))
+        } else {
+            button.remove_css_class("destructive-action");
+            ("audio-input-microphone-symbolic", gettext("Dictate"))
+        };
+        button.set_icon_name(icon);
+        button.set_tooltip_text(Some(&tooltip));
+        button.update_property(&[gtk::accessible::Property::Label(&tooltip)]);
+
+        // The first words take a moment to show up.
+        if is_listening {
+            let previous = imp.message_entry.placeholder_text();
+            imp.message_entry
+                .set_placeholder_text(Some(&gettext("Listening…")));
+            imp.silent_placeholder.replace(previous);
+        } else if let Some(previous) = imp.silent_placeholder.take() {
+            imp.message_entry.set_placeholder_text(Some(&previous));
+        }
+    }
+
+    /// Whether a dictation runs (`idle`, `starting`, `listening` or
+    /// `finishing`), for the automation.
+    pub(crate) fn dictation_state(&self) -> &'static str {
+        let imp = self.imp();
+        if imp.dictation.borrow().is_none() {
+            "idle"
+        } else if !imp.is_dictation_started.get() {
+            "starting"
+        } else if imp.dictate_button.is_sensitive() {
+            "listening"
+        } else {
+            "finishing"
+        }
+    }
+
     fn reset(&self) {
+        self.cancel_dictation();
         self.set_state(ChatActionBarState::Composing);
         self.imp().message_entry.set_formatted_text(None);
     }
@@ -823,14 +1045,8 @@ impl ChatActionBar {
             return;
         }
 
-        ui::SendMediaWindow::new(
-            &parent,
-            &chat,
-            self.message_topic(),
-            paths,
-            self.imp().state.get().replying(),
-        )
-        .present();
+        ui::SendMediaWindow::new(&parent, &chat, self.message_topic(), paths, self.reply_to())
+            .present();
     }
 
     async fn edit_message(&self) {
@@ -859,22 +1075,7 @@ impl ChatActionBar {
             if let Some(message) = self.compose_text_message().await {
                 let client_id = chat.session_().client_().id();
                 let chat_id = chat.id();
-                let message_id = match self.imp().state.get() {
-                    ChatActionBarState::Replying(id) => id,
-                    _ => 0,
-                };
-                let reply_to = if message_id != 0 {
-                    Some(tdlib::enums::InputMessageReplyTo::Message(
-                        tdlib::types::InputMessageReplyToMessage {
-                            message_id,
-                            quote: None,
-                            checklist_task_id: 0,
-                            poll_option_id: String::new(),
-                        },
-                    ))
-                } else {
-                    None
-                };
+                let reply_to = self.reply_to();
 
                 // Send the message
                 let result = tdlib::functions::send_message(
@@ -946,11 +1147,7 @@ impl ChatActionBar {
         let chat = self.chat();
         let topic = self.message_topic();
         let text = imp.message_entry.formatted_text().map(|text| text.0);
-        let reply_to_message_id = if let ChatActionBarState::Replying(id) = imp.state.get() {
-            id
-        } else {
-            0
-        };
+        let reply_to = self.reply_to();
 
         async move {
             let Some(chat) = chat else {
@@ -958,18 +1155,6 @@ impl ChatActionBar {
             };
             let Ok(client_id) = chat.client_id() else {
                 return;
-            };
-            let reply_to = if reply_to_message_id != 0 {
-                Some(tdlib::enums::InputMessageReplyTo::Message(
-                    tdlib::types::InputMessageReplyToMessage {
-                        message_id: reply_to_message_id,
-                        quote: None,
-                        checklist_task_id: 0,
-                        poll_option_id: String::new(),
-                    },
-                ))
-            } else {
-                None
             };
             let text = match text {
                 Some(text) => Some(
@@ -1010,10 +1195,14 @@ impl ChatActionBar {
 
 impl ChatActionBar {
     fn load_draft_message(&self, message: model::BoxedDraftMessage) {
+        self.cancel_dictation();
         let imp = self.imp();
 
         if let Some(tdlib::enums::InputMessageReplyTo::Message(reply_to)) = &message.0.reply_to {
-            self.set_state(ChatActionBarState::Replying(reply_to.message_id));
+            self.set_state_with_quote(
+                ChatActionBarState::Replying(reply_to.message_id),
+                reply_to.quote.clone(),
+            );
         } else {
             self.set_state(ChatActionBarState::Composing);
         }
@@ -1117,7 +1306,7 @@ impl ChatActionBar {
                 &chat,
                 self.message_topic(),
                 vec![path],
-                self.imp().state.get().replying(),
+                self.reply_to(),
             )
             .present();
         }
@@ -1144,6 +1333,7 @@ impl ChatActionBar {
         if self.topic().as_ref() == topic {
             return;
         }
+        self.cancel_dictation();
 
         utils::spawn(self.save_message_as_draft());
 
@@ -1166,6 +1356,7 @@ impl ChatActionBar {
         if self.chat().as_ref() == chat {
             return;
         }
+        self.cancel_dictation();
 
         utils::spawn(self.save_message_as_draft());
 
@@ -1233,6 +1424,7 @@ impl ChatActionBar {
     /// Replaces the text of the composer, e.g. with an inline query, and
     /// focuses it.
     pub(crate) fn set_composer_text(&self, text: &str) {
+        self.cancel_dictation();
         let imp = self.imp();
         imp.message_entry
             .set_formatted_text(Some(model::BoxedFormattedText(
@@ -1647,8 +1839,47 @@ impl ChatActionBar {
         self.imp().state.get().replying()
     }
 
+    /// The message that is being edited, if there is one.
+    pub(crate) fn editing(&self) -> Option<MessageId> {
+        match self.imp().state.get() {
+            ChatActionBarState::Editing(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether nothing would be lost by editing another message: the composer
+    /// is empty, or has the text of the edited message as it was.
+    pub(crate) fn can_change_edit(&self) -> bool {
+        let imp = self.imp();
+        match imp.state.get() {
+            ChatActionBarState::Composing => imp.message_entry.is_empty(),
+            ChatActionBarState::Replying(_) => false,
+            ChatActionBarState::Editing(_) => {
+                imp.message_entry.text() == *imp.unedited_text.borrow()
+            }
+        }
+    }
+
     pub(crate) fn reply_to_message_id(&self, id: MessageId) {
         self.set_state(ChatActionBarState::Replying(id));
+    }
+
+    /// Replies to the message with a quote of its text.
+    pub(crate) fn reply_with_quote(&self, id: MessageId, quote: tdlib::types::InputTextQuote) {
+        self.set_state_with_quote(ChatActionBarState::Replying(id), Some(quote));
+    }
+
+    /// What the composed message replies to, with the quote.
+    fn reply_to(&self) -> Option<tdlib::enums::InputMessageReplyTo> {
+        let message_id = self.replying_to();
+        (message_id != 0).then(|| {
+            tdlib::enums::InputMessageReplyTo::Message(tdlib::types::InputMessageReplyToMessage {
+                message_id,
+                quote: self.imp().reply_quote.borrow().clone(),
+                checklist_task_id: 0,
+                poll_option_id: String::new(),
+            })
+        })
     }
 
     pub(crate) fn edit_message_id(&self, id: MessageId) {
@@ -1982,6 +2213,42 @@ pub(crate) fn gtk_check() {
             )),
         );
         assert_eq!(imp.state.get(), ChatActionBarState::Composing);
+
+        eprintln!("the composer keeps the quote of a reply");
+        let quote = tdlib::types::InputTextQuote {
+            text: formatted_text("137"),
+            #[cfg(tdlib_1_8_69)]
+            rich_texts: vec![],
+            position: 5,
+        };
+        let quote_of = |bar: &ChatActionBar| match bar.reply_to() {
+            Some(tdlib::enums::InputMessageReplyTo::Message(reply)) => {
+                Some((reply.message_id, reply.quote))
+            }
+            _ => None,
+        };
+        bar.reply_with_quote(12, quote.clone());
+        assert_eq!(quote_of(&bar), Some((12, Some(quote.clone()))));
+        // A plain reply to the same message has no quote.
+        let draft_reply = bar.reply_to();
+        bar.reply_to_message_id(12);
+        assert_eq!(quote_of(&bar), Some((12, None)));
+        // The quote comes back with the draft.
+        bar.load_draft_message(model::BoxedDraftMessage(tdlib::types::DraftMessage {
+            reply_to: draft_reply,
+            date: 0,
+            content: tdlib::enums::DraftMessageContent::Text(
+                tdlib::types::DraftMessageContentText {
+                    text: formatted_text("draft"),
+                    link_preview_options: None,
+                },
+            ),
+            effect_id: 0,
+            suggested_post_info: None,
+        }));
+        assert_eq!(quote_of(&bar), Some((12, Some(quote))));
+        bar.reset();
+        assert_eq!(quote_of(&bar), None);
 
         // Removing the keyboard restores the composer.
         set_markup(13, None);

@@ -1,0 +1,147 @@
+{
+  "auth": "ready",
+  "me": {
+    "id": 137,
+    "name": "Test User"
+  },
+  "refused_texts": [
+    "Refuse this"
+  ],
+  "folders": [
+    {
+      "id": 2,
+      "name": "Work",
+      "chats": [
+        -1001370,
+        1002
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Friends",
+      "chats": [
+        1003
+      ]
+    }
+  ],
+  "chats": [
+    {
+      "with": {
+        "id": -1001370,
+        "name": "Paper Plane Forum"
+      },
+      "forum": {
+        "author": {
+          "id": 1001,
+          "name": "Alice Example"
+        },
+        "topics": [
+          {
+            "id": 1,
+            "name": "General"
+          },
+          {
+            "id": 2,
+            "name": "Announcements"
+          },
+          {
+            "id": 3,
+            "name": "Bug Reports",
+            "unread": 1
+          }
+        ]
+      },
+      "unread": 1,
+      "messages": [
+        {
+          "id": 1,
+          "text": "Welcome to the forum",
+          "ago": 864000
+        },
+        {
+          "id": 2,
+          "topic": 2,
+          "text": "Version 137 is out",
+          "ago": 7200
+        },
+        {
+          "id": 3,
+          "topic": 3,
+          "text": "An older report",
+          "ago": 5000
+        },
+        {
+          "id": 4,
+          "topic": 3,
+          "text": "The counters are off",
+          "ago": 3600
+        }
+      ]
+    },
+    {
+      "with": {
+        "id": 1002,
+        "name": "Bob Example"
+      },
+      "messages": [
+        {
+          "id": 1,
+          "text": "Bob says hello",
+          "ago": 864000
+        },
+        {
+          "id": 2,
+          "photo": true,
+          "text": "The beach",
+          "ago": 6000
+        },
+        {
+          "id": 3,
+          "voice": 5,
+          "text": "",
+          "ago": 5900
+        },
+        {
+          "id": 4,
+          "document": "report-137.pdf",
+          "text": "The report",
+          "ago": 5800
+        },
+        {
+          "id": 5,
+          "text": "Lunch?",
+          "ago": 5700,
+          "poll": {
+            "options": [
+              "Pizza",
+              "Soup"
+            ],
+            "votes": [
+              3,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "with": {
+        "id": 1003,
+        "name": "Carol Example"
+      },
+      "unread": 1,
+      "messages": [
+        {
+          "id": 1,
+          "text": "Carol says hello",
+          "ago": 86400
+        },
+        {
+          "id": 2,
+          "text": "Did you see the report?",
+          "ago": 600
+        }
+      ]
+    }
+  ]
+}

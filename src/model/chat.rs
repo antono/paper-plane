@@ -35,6 +35,38 @@ pub(crate) struct FilteredSearchPage {
     pub(crate) next_from_message_id: MessageId,
 }
 
+/// Where the next page of a search of a chat starts, see
+/// `Chat::search_messages`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChatSearchOffset {
+    /// The message to start from, or 0 for the newest one.
+    Message(MessageId),
+    /// Secret chats have a search of their own, with offsets that only TDLib
+    /// understands; empty for the first page.
+    Secret(String),
+}
+
+impl ChatSearchOffset {
+    /// The offset of the first page of a search of `chat`.
+    pub(crate) fn start(chat: &Chat) -> Self {
+        match chat.chat_type() {
+            ChatType::Secret(_) => Self::Secret(String::new()),
+            _ => Self::Message(0),
+        }
+    }
+}
+
+/// A page of the messages of a chat found by a text, as returned by
+/// `Chat::search_messages`.
+pub(crate) struct ChatSearchPage {
+    /// The found messages, in reverse chronological order.
+    pub(crate) messages: Vec<model::Message>,
+    /// About how many messages there are in all pages, if TDLib knows.
+    pub(crate) total_count: Option<u32>,
+    /// Where the next page starts, or `None` if there are no more messages.
+    pub(crate) next: Option<ChatSearchOffset>,
+}
+
 #[derive(Clone, Debug, glib::Boxed)]
 #[boxed_type(name = "ChatType")]
 pub(crate) enum ChatType {
@@ -142,6 +174,14 @@ mod imp {
         pub(super) unread_count: Cell<i32>,
         /// The unread count reported by TDLib.
         pub(super) reported_unread_count: Cell<i32>,
+        /// Whether the chat shows a badge in the chat list: it has unread
+        /// messages or mentions, or is marked as unread. The counter of a
+        /// chat list is the number of its chats with a badge, see
+        /// [`model::ChatList`].
+        #[property(get)]
+        pub(super) has_unread_badge: Cell<bool>,
+        /// The newest message that an update told of as a new one.
+        pub(super) newest_announced_message_id: Cell<MessageId>,
         /// The time in seconds after which the new messages of the chat are
         /// deleted, or 0 if they aren't deleted automatically.
         #[property(get)]
@@ -163,6 +203,9 @@ mod imp {
         /// The topics of the chat, if it is a forum. They are created when
         /// they are first needed.
         pub(super) forum_topics: OnceCell<model::ForumTopicList>,
+        /// The pinned messages of the chat, created when they are first
+        /// needed.
+        pub(super) pinned_messages: OnceCell<model::PinnedMessages>,
         /// The message whose reply keyboard (or reply request) the composer
         /// shows. Only loaded once `load_reply_markup_message` asks for it.
         #[property(get)]
@@ -254,6 +297,7 @@ impl Chat {
         imp.unread_mention_count.set(td_chat.unread_mention_count);
         imp.unread_count.set(td_chat.unread_count);
         imp.reported_unread_count.set(td_chat.unread_count);
+        imp.has_unread_badge.set(obj.shows_unread_badge());
         imp.message_auto_delete_time
             .set(td_chat.message_auto_delete_time);
         imp.draft_message
@@ -296,7 +340,22 @@ impl Chat {
             }
             ChatIsMarkedAsUnread(update) => self.set_marked_as_unread(update.is_marked_as_unread),
             ChatLastMessage(update) => {
+                let skipped_messages = update.last_message.as_ref().is_some_and(|message| {
+                    message.id > imp.newest_announced_message_id.get()
+                        && self
+                            .last_message()
+                            .is_some_and(|last_message| message.id > last_message.id())
+                });
                 self.set_last_message(update.last_message.map(|m| self.insert_message(m)));
+                // A newer last message that no `updateNewMessage` brought:
+                // TDLib skipped messages (after a long time offline it only
+                // fetches the newest ones of a supergroup), and nothing
+                // tells which topics they are in.
+                if skipped_messages {
+                    if let Some(topics) = imp.forum_topics.get() {
+                        topics.reload();
+                    }
+                }
             }
             ChatNotificationSettings(update) => {
                 self.set_notification_settings(model::BoxedChatNotificationSettings(
@@ -344,6 +403,9 @@ impl Chat {
                     }
                 } else {
                     drop(messages);
+                    if let Some(pinned) = imp.pinned_messages.get() {
+                        pinned.handle_deleted(&data.message_ids);
+                    }
                     self.handle_deleted_messages(data.message_ids, data.is_permanent);
                 }
             }
@@ -368,11 +430,21 @@ impl Chat {
                     message.handle_update(update);
                 }
             }
+            MessageIsPinned(ref data) => {
+                let (message_id, is_pinned) = (data.message_id, data.is_pinned);
+                if let Some(message) = self.message(message_id) {
+                    message.handle_update(update);
+                }
+                if let Some(pinned) = imp.pinned_messages.get() {
+                    pinned.handle_is_pinned(message_id, is_pinned);
+                }
+            }
             MessageSendSucceeded(data) => {
                 let old_message = self.message(data.old_message_id);
                 imp.messages.borrow_mut().remove(&data.old_message_id);
 
                 let message = self.insert_message(data.message);
+                self.announce_message(&message);
 
                 if let Some(old_message) = old_message {
                     self.emit_by_name::<()>("deleted-message", &[&old_message]);
@@ -384,6 +456,7 @@ impl Chat {
             }
             NewMessage(data) => {
                 let message = self.insert_message(data.message);
+                self.announce_message(&message);
 
                 self.emit_by_name::<()>("new-message", &[&message]);
                 if let Some(topics) = imp.forum_topics.get() {
@@ -513,6 +586,26 @@ impl Chat {
         }
         self.imp().is_marked_as_unread.set(is_marked_as_unread);
         self.notify_is_marked_as_unread();
+        self.update_unread_badge();
+    }
+
+    /// Remembers that an update told of `message` as a new one.
+    fn announce_message(&self, message: &model::Message) {
+        let newest = &self.imp().newest_announced_message_id;
+        newest.set(newest.get().max(message.id()));
+    }
+
+    /// What `has-unread-badge` is to be.
+    fn shows_unread_badge(&self) -> bool {
+        self.unread_mention_count() > 0 || self.unread_count() > 0 || self.is_marked_as_unread()
+    }
+
+    fn update_unread_badge(&self) {
+        let has_unread_badge = self.shows_unread_badge();
+        if self.has_unread_badge() != has_unread_badge {
+            self.imp().has_unread_badge.set(has_unread_badge);
+            self.notify_has_unread_badge();
+        }
     }
 
     fn set_last_message(&self, last_message: Option<model::Message>) {
@@ -529,6 +622,7 @@ impl Chat {
         }
         self.imp().unread_mention_count.set(unread_mention_count);
         self.notify_unread_mention_count();
+        self.update_unread_badge();
     }
 
     /// Updates the unread count of the chat.
@@ -536,7 +630,9 @@ impl Chat {
     /// A forum is read topic by topic, and TDLib doesn't follow these reads
     /// in the unread count of the chat: it stays as the server last sent it,
     /// also once every topic was read. So once all its topics are loaded,
-    /// the unread count of a forum is the sum of theirs.
+    /// the unread count of a forum is the sum of theirs. Until then it is
+    /// the count of TDLib, and a topic list that has any topic is always
+    /// loaded to its end (see [`model::ForumTopicList::load_all`]).
     pub(crate) fn update_unread_count(&self) {
         let imp = self.imp();
         let count = imp
@@ -563,7 +659,8 @@ impl Chat {
             return;
         }
         self.imp().unread_count.set(unread_count);
-        self.notify_unread_count()
+        self.notify_unread_count();
+        self.update_unread_badge();
     }
 
     fn set_draft_message(&self, draft_message: Option<model::BoxedDraftMessage>) {
@@ -869,6 +966,22 @@ impl Chat {
         Ok(())
     }
 
+    /// The pinned messages of the chat. They are loaded on the first call.
+    pub(crate) fn pinned_messages(&self) -> model::PinnedMessages {
+        let pinned = self
+            .imp()
+            .pinned_messages
+            .get_or_init(|| model::PinnedMessages::new(self))
+            .clone();
+        pinned.load();
+        pinned
+    }
+
+    /// Unpins all the pinned messages of the chat.
+    pub(crate) async fn unpin_all_messages(&self) -> Result<(), tdlib::types::Error> {
+        tdlib::functions::unpin_all_chat_messages(self.id(), self.client_id()?).await
+    }
+
     /// Returns the `Message` of the specified id, if present in the cache.
     pub(crate) fn message(&self, id: MessageId) -> Option<model::Message> {
         self.imp()
@@ -1155,6 +1268,71 @@ impl Chat {
                 .into_iter()
                 .map(|m| self.insert_message(m))
                 .collect(),
+        })
+    }
+
+    /// Searches for the messages of this chat, or of its forum topic `topic`,
+    /// that match `query`, in reverse chronological order. A page may have
+    /// fewer messages than `limit`, or none, and still be followed by another.
+    pub(crate) async fn search_messages(
+        &self,
+        topic: Option<&model::ForumTopic>,
+        query: &str,
+        offset: &ChatSearchOffset,
+        limit: i32,
+    ) -> Result<ChatSearchPage, tdlib::types::Error> {
+        let client_id = self.client_id()?;
+        let (messages, total_count, next) = match offset {
+            ChatSearchOffset::Message(from_id) => {
+                let result = tdlib::functions::search_chat_messages(
+                    self.id(),
+                    topic.map(|topic| topic.message_topic()),
+                    query.to_owned(),
+                    None,
+                    *from_id,
+                    0,
+                    limit,
+                    None,
+                    client_id,
+                )
+                .await;
+                let tdlib::enums::FoundChatMessages::FoundChatMessages(data) = result?;
+                let next = data.next_from_message_id;
+                (
+                    data.messages,
+                    data.total_count,
+                    (next != 0).then_some(ChatSearchOffset::Message(next)),
+                )
+            }
+            ChatSearchOffset::Secret(offset) => {
+                let result = tdlib::functions::search_secret_messages(
+                    self.id(),
+                    query.to_owned(),
+                    offset.clone(),
+                    limit,
+                    None,
+                    client_id,
+                )
+                .await;
+                let tdlib::enums::FoundMessages::FoundMessages(data) = result?;
+                let next = data.next_offset;
+                (
+                    data.messages,
+                    data.total_count,
+                    (!next.is_empty()).then_some(ChatSearchOffset::Secret(next)),
+                )
+            }
+        };
+        // The session may have gone while waiting for the answer.
+        self.client_id()?;
+
+        Ok(ChatSearchPage {
+            messages: messages
+                .into_iter()
+                .map(|m| self.insert_message(m))
+                .collect(),
+            total_count: u32::try_from(total_count).ok(),
+            next,
         })
     }
 

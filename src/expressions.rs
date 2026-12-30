@@ -32,6 +32,13 @@ pub(crate) fn chat_display_name(chat_expression: &gtk::Expression) -> gtk::Expre
     .upcast()
 }
 
+/// The display name of the chat as it is now, see [`chat_display_name`].
+pub(crate) fn chat_display_name_of(chat: &model::Chat) -> String {
+    chat_display_name(&gtk::ConstantExpression::new(chat))
+        .evaluate_as::<String, glib::Object>(None)
+        .unwrap_or_else(|| chat.title())
+}
+
 /// Creates an expression that produces the full name of an user, binding both the
 /// first-name and last-name property together.
 pub(crate) fn user_display_name(user_expression: &gtk::Expression) -> gtk::Expression {

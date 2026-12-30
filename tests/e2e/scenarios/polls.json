@@ -1,0 +1,40 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1001, "name": "Alice Example" },
+      "messages": [
+        {
+          "id": 1, "text": "Where do we eat?", "ago": 3600,
+          "poll": { "options": ["Pizza", "Sushi", "Soup"], "votes": [3, 1, 0] }
+        },
+        {
+          "id": 2, "text": "Which days work?", "ago": 3000,
+          "poll": { "options": ["Monday", "Tuesday", "Wednesday"], "votes": [2, 2, 1], "multiple": true, "public": true }
+        },
+        {
+          "id": 3, "text": "What is 137 in binary?", "ago": 2400,
+          "poll": {
+            "options": ["10001001", "10010001", "11001000"], "votes": [4, 2, 1],
+            "correct": 0, "explanation": "128 + 8 + 1"
+          }
+        },
+        {
+          "id": 4, "text": "Keep the Friday call?", "ago": 1800,
+          "poll": { "options": ["Yes", "No"], "votes": [5, 2], "closed": true }
+        },
+        {
+          "id": 5, "outgoing": true, "text": "Coffee or tea?", "ago": 600,
+          "poll": { "options": ["Coffee", "Tea"], "votes": [1, 1] }
+        }
+      ]
+    },
+    {
+      "with": { "id": 1002, "name": "Bob Example" },
+      "messages": [
+        { "id": 1, "text": "Bob says hello", "ago": 86400 }
+      ]
+    }
+  ]
+}

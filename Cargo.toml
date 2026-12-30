@@ -1,6 +1,6 @@
 [package]
 name = "paper-plane"
-version = "0.4.3"
+version = "0.7.0"
 authors = ["Marco Melorio <marco.melorio@protonmail.com>", "Marcus Behrendt <marcus.behrendt.86@gmail.com>"]
 edition = "2021"
 # gtk-rs 0.11 and gstreamer-rs 0.25 require Rust 1.92
@@ -12,7 +12,7 @@ tdjson = "1.8.65"
 [features]
 # A plain `cargo build` makes a self-contained binary; Meson picks the
 # features with --no-default-features (see meson_options.txt).
-default = ["download-tdlib", "tlottie-bundled", "player", "mini-apps", "maps"]
+default = ["download-tdlib", "tlottie-bundled", "player", "mini-apps", "maps", "speech"]
 # Fetch a prebuilt TDLib binary at build time (requires network).
 download-tdlib = ["tdlib/download-tdlib"]
 # Locate TDLib through pkg-config (offline, requires a system-installed TDLib).
@@ -34,6 +34,10 @@ mini-apps = ["dep:webkit"]
 # Maps of locations and venues (libshumate). Without it a placeholder with
 # the coordinates is shown.
 maps = ["dep:shumate"]
+# Speech recognition on this computer (GStreamer for the audio, libsoup to
+# download the models). Without it dictation is not offered, and voice messages
+# are only transcribed by Telegram.
+speech = ["player", "dep:soup"]
 
 [dependencies]
 adw = { version = "0.9", package = "libadwaita", features = ["v1_8"] }
@@ -60,9 +64,11 @@ rusqlite = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shumate = { version = "0.8", package = "libshumate", optional = true }
+soup = { version = "0.9", package = "soup3", optional = true }
 tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 temp-dir = "0.2"
 thiserror = "2"
+tinyasr = { path = "crates/tinyasr" }
 toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde"] }
 webkit = { version = "0.6", package = "webkit6", optional = true }
 
@@ -102,6 +108,10 @@ opt-level = 3
 [profile.dev.package.simd-adler32]
 opt-level = 3
 [profile.dev.package.crc32fast]
+opt-level = 3
+
+# Speech recognition without optimization is slower than speech.
+[profile.dev.package.tinyasr]
 opt-level = 3
 
 # tdlib-rs 1.5.0 of the fork of Paper Plane (not on crates.io yet), as

@@ -66,6 +66,11 @@
       <summary>Maximum File Size</summary>
       <description>The maximum size (in bytes) of a file that should be downloaded automatically. Files larger than this will be shown as a preview with a download button.</description>
     </key>
+    <key name="autoplay-animations" type="b">
+      <default>true</default>
+      <summary>Autoplay GIFs</summary>
+      <description>Whether to play GIFs muted and in a loop as soon as they are downloaded and visible in the chat. When this is false, a GIF is played by clicking its play button.</description>
+    </key>
     <key name="keep-deleted-messages" type="b">
       <default>true</default>
       <summary>Keep Deleted Messages and Edits</summary>
@@ -86,6 +91,12 @@
       <summary>Chat Folders Position</summary>
       <description>Where the chat folders are shown in the list of chats: "top" shows them in a row above the chats, "left" in a column beside them.</description>
     </key>
+    <key name="sidebar-width" type="i">
+      <range min="0" max="10000"/>
+      <default>0</default>
+      <summary>Chat List Width</summary>
+      <description>The width in pixels the list of chats was resized to by dragging its edge, at most half of the window. 0 gives the automatic width.</description>
+    </key>
     <key name="forum-topics-position" type="s">
       <choices>
         <choice value="auto"/>
@@ -102,6 +113,16 @@
       <summary>Ghost Mode</summary>
       <description>Whether messages are read without telling Telegram: the messages that are viewed stay unread, and their senders get no read receipt.</description>
     </key>
+    <key name="ghost-mode-users" type="ax">
+      <default>[]</default>
+      <summary>Ghost Mode for Single Contacts</summary>
+      <description>The identifiers of the users whose messages are read without telling Telegram while ghost mode is off for the others.</description>
+    </key>
+    <key name="hidden-pinned-messages" type="a{xx}">
+      <default>{}</default>
+      <summary>Hidden Pinned Messages</summary>
+      <description>The chats whose pinned message bar was hidden by a user who cannot unpin messages there, with the pinned message that was shown. The bar shows up again when another message is pinned.</description>
+    </key>
     <key name="mcp-mode" type="s">
       <choices>
         <choice value="off"/>
@@ -116,6 +137,16 @@
       <default>[]</default>
       <summary>MCP Clients</summary>
       <description>The clients allowed to connect to the MCP server: their name, the SHA-256 hash of their token and the time it was created. The tokens themselves are not stored.</description>
+    </key>
+    <key name="speech-model" type="s">
+      <default>''</default>
+      <summary>Speech Recognition Model</summary>
+      <description>The model that recognizes speech on this computer, named by its languages, as "en-ru-uk". Empty for the one that knows the languages of the system.</description>
+    </key>
+    <key name="speech-language" type="s">
+      <default>''</default>
+      <summary>Dictation Language</summary>
+      <description>The code of the language messages are dictated in, as "ru", if the model knows it. Empty to find it out from the speech.</description>
     </key>
   </schema>
 </schemalist>

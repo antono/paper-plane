@@ -2,18 +2,22 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
+use gettextrs::gettext;
 use glib::clone;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
+use tdlib::enums::SpeechRecognitionResult;
 use ui::MessageBaseExt;
 
 use super::FileStatus;
 use super::MediaDownloadButton;
 use super::MediaLoader;
+use crate::i18n::gettext_f;
 use crate::model;
 use crate::model::MediaType;
+use crate::speech;
 use crate::ui;
 use crate::ui::session::playback_manager;
 use crate::ui::session::player_stream::PlayerStream;
@@ -26,7 +30,10 @@ mod imp {
     #[template(resource = "/app/drey/paper-plane/ui/session/content/message_row/voice.ui")]
     pub(crate) struct MessageVoiceNote {
         pub(super) message: glib::WeakRef<model::Message>,
-        pub(super) handler_id: RefCell<Option<glib::SignalHandlerId>>,
+        /// The handlers of the message: its content and its transcript.
+        pub(super) handler_ids: RefCell<Vec<glib::SignalHandlerId>>,
+        /// The file of the voice note the loader is bound to.
+        pub(super) voice_file_id: Cell<Option<i32>>,
         pub(super) loader_handler_id: RefCell<Option<glib::SignalHandlerId>>,
         /// The handlers of the shared media stream and of the playback
         /// manager that keep the play button and the waveform progress in
@@ -52,6 +59,12 @@ mod imp {
         pub(super) play_image: TemplateChild<gtk::Image>,
         #[template_child]
         pub(super) download_button: TemplateChild<MediaDownloadButton>,
+        #[template_child]
+        pub(super) transcribe_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) transcribe_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) transcribe_image: TemplateChild<gtk::Image>,
         #[template_child]
         pub(super) click: TemplateChild<gtk::GestureClick>,
     }
@@ -119,6 +132,12 @@ mod imp {
                 }
             ));
 
+            self.transcribe_button.connect_clicked(clone!(
+                #[weak]
+                obj,
+                move |_| obj.toggle_transcript()
+            ));
+
             obj.connect_map(|obj| obj.connect_playback());
             obj.connect_unmap(|obj| obj.disconnect_playback());
         }
@@ -156,24 +175,44 @@ impl MessageBaseExt for MessageVoiceNote {
         }
 
         if let Some(old_message) = old_message {
-            let handler_id = imp.handler_id.take().unwrap();
-            old_message.disconnect(handler_id);
+            for handler_id in imp.handler_ids.take() {
+                old_message.disconnect(handler_id);
+            }
         }
 
         imp.message_bubble.update_from_message(message, true);
-        imp.message_bubble.add_message_label_class("caption");
-        imp.message_bubble.add_message_label_class("dim-label");
-
         // Update the message.
-        let handler_id = message.connect_content_notify(clone!(
+        let mut handler_ids = vec![message.connect_content_notify(clone!(
             #[weak(rename_to = obj)]
             self,
             move |message| {
                 obj.update_row(message);
             }
-        ));
-        imp.handler_id.replace(Some(handler_id));
+        ))];
+        handler_ids.extend(
+            [
+                "can-recognize-speech",
+                "is-recognizing-speech",
+                "is-transcript-hidden",
+                "local-transcript",
+            ]
+            .map(|property| {
+                message.connect_notify_local(
+                    Some(property),
+                    clone!(
+                        #[weak(rename_to = obj)]
+                        self,
+                        move |message, _| obj.update_transcript(message)
+                    ),
+                )
+            }),
+        );
+        imp.handler_ids.replace(handler_ids);
+        imp.voice_file_id.set(None);
         self.update_row(message);
+        // Whether the voice note can be transcribed. TDLib knows it without
+        // asking the server.
+        message.fetch_properties();
 
         imp.message.set(Some(message));
         self.sync_playback_ui();
@@ -212,8 +251,14 @@ impl MessageVoiceNote {
                 imp.waveform.set_waveform(&voice_note.waveform);
                 imp.duration_label
                     .set_text(&format_duration(voice_note.duration));
-                imp.message_bubble
-                    .set_label(utils::parse_formatted_text(td_message.caption));
+                self.update_transcript(message);
+
+                // The content changes with the transcript too: that must not
+                // end a download or the wish to play the voice note after it.
+                if imp.voice_file_id.replace(Some(voice_note.voice.id)) == Some(voice_note.voice.id)
+                {
+                    return;
+                }
 
                 imp.play_when_downloaded.set(false);
                 imp.loader.bind(
@@ -227,6 +272,115 @@ impl MessageVoiceNote {
             }
             _ => unreachable!(),
         }
+    }
+
+    /// Shows the caption and, below it, the transcript of the voice note, and
+    /// what the button of the transcript does.
+    fn update_transcript(&self, message: &model::Message) {
+        let imp = self.imp();
+        let tdlib::enums::MessageContent::MessageVoiceNote(content) = message.content().0 else {
+            return;
+        };
+        let transcript = Transcript::of(message);
+
+        let is_busy = message.is_recognizing_speech() || transcript.is_pending;
+        let is_shown = transcript.text.is_some() && !message.is_transcript_hidden();
+
+        let mut label = utils::parse_formatted_text(content.caption);
+        for class in ["caption", "dim-label"] {
+            if is_shown {
+                imp.message_bubble.remove_message_label_class(class);
+            } else {
+                imp.message_bubble.add_message_label_class(class);
+            }
+        }
+        if let Some(text) = transcript.text.as_ref().filter(|_| is_shown) {
+            if !label.is_empty() {
+                label.push('\n');
+            }
+            label.push_str(&glib::markup_escape_text(text));
+        }
+        imp.message_bubble.set_label(label);
+
+        imp.transcribe_button.set_visible(
+            speech::IS_AVAILABLE || transcript.text.is_some() || message.can_recognize_speech(),
+        );
+        imp.transcribe_button.set_sensitive(!is_busy);
+        imp.transcribe_stack
+            .set_visible_child_name(if is_busy { "spinner" } else { "icon" });
+        imp.transcribe_image.set_icon_name(Some(if is_shown {
+            "pan-up-symbolic"
+        } else {
+            "transcribe-symbolic"
+        }));
+        let tooltip = if is_shown {
+            gettext("Hide Transcript")
+        } else {
+            gettext("Show Transcript")
+        };
+        imp.transcribe_button.set_tooltip_text(Some(&tooltip));
+        imp.transcribe_button
+            .update_property(&[gtk::accessible::Property::Label(&tooltip)]);
+    }
+
+    /// Shows or hides the transcript, which is made first: on this computer
+    /// if there is a speech model, else by Telegram if it does that for the
+    /// user. The user is offered the model if neither can.
+    fn toggle_transcript(&self) {
+        let Some(message) = self.imp().message.upgrade() else {
+            return;
+        };
+        if Transcript::of(&message).text.is_some() {
+            message.set_is_transcript_hidden(!message.is_transcript_hidden());
+            return;
+        }
+
+        message.set_is_transcript_hidden(false);
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let result = if !speech::is_ready() && message.can_recognize_speech() {
+                    message.recognize_speech().await.map_err(|e| e.message)
+                } else if speech::dialog::ensure_model(&obj).await {
+                    message.recognize_speech_locally().await
+                } else {
+                    return;
+                };
+                let Err(e) = result else {
+                    return;
+                };
+                log::warn!("Failed to transcribe a voice note: {e}");
+                // The row may be gone by now.
+                if obj.ancestor(adw::ToastOverlay::static_type()).is_some() {
+                    utils::show_toast(&obj, transcript_error(&e));
+                }
+            }
+        ));
+    }
+
+    /// What the transcript button offers (`none`, `show`, `hide` or `busy`)
+    /// and the text below the voice note, for the automation.
+    pub(crate) fn automation_state(&self) -> String {
+        let imp = self.imp();
+        let button = if !imp.transcribe_button.get_visible() {
+            "none"
+        } else if !imp.transcribe_button.is_sensitive() {
+            "busy"
+        } else if imp.transcribe_image.icon_name().as_deref() == Some("pan-up-symbolic") {
+            "hide"
+        } else {
+            "show"
+        };
+        format!(
+            "{button}\t{}",
+            imp.message_bubble.label_text().replace('\n', " / ")
+        )
+    }
+
+    /// Clicks the transcript button, as the user does.
+    pub(crate) fn click_transcribe(&self) {
+        self.imp().transcribe_button.emit_clicked();
     }
 
     /// Updates the widgets according to the status of the loader.
@@ -418,6 +572,65 @@ impl MessageVoiceNote {
     }
 }
 
+/// The transcript of a voice note, as far as it is there.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Transcript {
+    text: Option<String>,
+    is_pending: bool,
+}
+
+impl Transcript {
+    /// The transcript of Telegram, or else the one made on this computer.
+    fn of(message: &model::Message) -> Self {
+        let transcript = Self::new(message.speech_recognition_result().as_ref());
+        match message.local_transcript() {
+            Some(text) if transcript.text.is_none() => Self {
+                text: Some(shown_text(&text)),
+                is_pending: false,
+            },
+            _ => transcript,
+        }
+    }
+
+    fn new(result: Option<&SpeechRecognitionResult>) -> Self {
+        match result {
+            Some(SpeechRecognitionResult::Text(result)) => Self {
+                text: Some(shown_text(&result.text)),
+                is_pending: false,
+            },
+            Some(SpeechRecognitionResult::Pending(result)) => Self {
+                text: Some(&result.partial_text)
+                    .filter(|text| !text.is_empty())
+                    .map(|text| format!("{text}…")),
+                is_pending: true,
+            },
+            // After an error Telegram can be asked again.
+            Some(SpeechRecognitionResult::Error(_)) | None => Self::default(),
+        }
+    }
+}
+
+/// The recognized `text`, or that there is none.
+fn shown_text(text: &str) -> String {
+    if text.trim().is_empty() {
+        gettext("No speech was recognized")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Why there is no transcript, for the user.
+fn transcript_error(error: &str) -> String {
+    if error == "MSG_VOICE_TOO_LONG" {
+        gettext("The voice message is too long to be transcribed")
+    } else {
+        gettext_f(
+            "Failed to transcribe the voice message: {error}",
+            &[("error", error)],
+        )
+    }
+}
+
 fn format_duration(seconds: i32) -> String {
     let minutes = seconds / 60;
     let seconds = seconds % 60;
@@ -427,7 +640,7 @@ fn format_duration(seconds: i32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_duration;
+    use super::*;
 
     #[test]
     fn formats_minutes_and_seconds() {
@@ -435,6 +648,39 @@ mod tests {
         assert_eq!(format_duration(7), "00:07");
         assert_eq!(format_duration(137), "02:17");
         assert_eq!(format_duration(3600), "60:00");
+    }
+
+    #[test]
+    fn transcripts_are_partial_until_they_are_done() {
+        use tdlib::types;
+
+        let new = |result| {
+            let transcript = Transcript::new(Some(&result));
+            (transcript.text, transcript.is_pending)
+        };
+        let pending = |text: &str| {
+            SpeechRecognitionResult::Pending(types::SpeechRecognitionResultPending {
+                partial_text: text.to_owned(),
+            })
+        };
+        let done = |text: &str| {
+            SpeechRecognitionResult::Text(types::SpeechRecognitionResultText {
+                text: text.to_owned(),
+            })
+        };
+        assert_eq!(Transcript::new(None), Transcript::default());
+        assert_eq!(new(pending("")), (None, true));
+        assert_eq!(new(pending("Call")), (Some("Call…".to_owned()), true));
+        assert_eq!(new(done("Call 137")), (Some("Call 137".to_owned()), false));
+        assert!(new(done(" ")).0.is_some_and(|text| !text.trim().is_empty()));
+        // Telegram can be asked again.
+        let error = SpeechRecognitionResult::Error(types::SpeechRecognitionResultError {
+            error: types::Error {
+                code: 400,
+                message: "MSG_VOICE_TOO_LONG".to_owned(),
+            },
+        });
+        assert_eq!(new(error), (None, false));
     }
 }
 
@@ -488,6 +734,37 @@ pub(crate) fn gtk_check() {
         row.handle_click();
         assert!(imp.play_when_downloaded.get());
         assert!(matches!(imp.loader.status(), FileStatus::Downloading(_)));
+
+        // A transcript that arrives in between does not end the download.
+        assert_eq!(row.automation_state(), "show\t");
+        // The one made on this computer shows until Telegram has one.
+        message.set_local_transcript(Some("2 < 137"));
+        assert_eq!(row.automation_state(), "hide\t2 &lt; 137");
+        assert!(imp.play_when_downloaded.get());
+        message.set_local_transcript(Some(" "));
+        assert!(row.automation_state().len() > "hide\t ".len());
+        let mut content = message.content().0;
+        if let tdlib::enums::MessageContent::MessageVoiceNote(data) = &mut content {
+            data.voice_note.speech_recognition_result = Some(SpeechRecognitionResult::Text(
+                tdlib::types::SpeechRecognitionResultText {
+                    text: "1 < 137".to_owned(),
+                },
+            ));
+        }
+        message.handle_update(tdlib::enums::Update::MessageContent(
+            tdlib::types::UpdateMessageContent {
+                chat_id: ME,
+                message_id: 1,
+                new_content: content,
+            },
+        ));
+        assert_eq!(row.automation_state(), "hide\t1 &lt; 137");
+        assert!(imp.play_when_downloaded.get());
+        assert!(matches!(imp.loader.status(), FileStatus::Downloading(_)));
+        row.click_transcribe();
+        assert_eq!(row.automation_state(), "show\t");
+        row.click_transcribe();
+        assert_eq!(row.automation_state(), "hide\t1 &lt; 137");
 
         // ...and plays it as soon as the download is done.
         let mut downloaded = voice;

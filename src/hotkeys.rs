@@ -94,6 +94,8 @@ pub(crate) enum Group {
     Session,
     /// The session, when the focused widget did not handle the key.
     SessionLocal,
+    /// The folders and the chats of the sidebar, when they have the focus.
+    Sidebar,
     /// The open chat, before the focused widget.
     Chat,
     /// The composer, when it has the focus.
@@ -304,6 +306,36 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         NC_("shortcut window", "Previous Folder"),
         &["<Control>Page_Up"],
     ),
+    // Handled by the sidebar, without actions: what they do depends on
+    // where the folders are.
+    hotkey(
+        "sidebar.focus-up",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat Above"),
+        &["Up"],
+    ),
+    hotkey(
+        "sidebar.focus-down",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat Below"),
+        &["Down"],
+    ),
+    hotkey(
+        "sidebar.focus-left",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat on the Left"),
+        &["Left"],
+    ),
+    hotkey(
+        "sidebar.focus-right",
+        G::Sidebar,
+        S::ChatList,
+        NC_("shortcut window", "Go to the Folder or Chat on the Right"),
+        &["Right"],
+    ),
     hotkey(
         "sidebar.toggle-pin",
         G::Session,
@@ -348,18 +380,33 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         &["<Control>e"],
     ),
     hotkey(
+        "chat-history.focus-prev",
+        G::Chat,
+        S::Chat,
+        NC_("shortcut window", "Go to the Older Message"),
+        &["<Control>Up"],
+    ),
+    hotkey(
+        "chat-history.focus-next",
+        G::Chat,
+        S::Chat,
+        NC_("shortcut window", "Go to the Newer Message"),
+        &["<Control>Down"],
+    ),
+    // No keys: R replies to the focused message.
+    hotkey(
         "chat-history.reply-prev",
         G::Chat,
         S::Chat,
         NC_("shortcut window", "Reply to an Older Message"),
-        &["<Control>Up"],
+        &[],
     ),
     hotkey(
         "chat-history.reply-next",
         G::Chat,
         S::Chat,
         NC_("shortcut window", "Reply to a Newer Message"),
-        &["<Control>Down"],
+        &[],
     ),
     hotkey(
         "chat-history.scroll-down",
@@ -376,11 +423,25 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         &["<Alt>2"],
     ),
     hotkey(
+        "chat-history.search",
+        G::Session,
+        S::Chat,
+        NC_("shortcut window", "Search in the Chat"),
+        &["<Control>f"],
+    ),
+    hotkey(
         "chat-history.view-info",
         G::Chat,
         S::Chat,
         NC_("shortcut window", "Chat Info"),
         &["<Alt>i"],
+    ),
+    hotkey(
+        "chat-history.ghost-contact",
+        G::Chat,
+        S::Chat,
+        NC_("shortcut window", "Ghost Mode for the Contact"),
+        &[],
     ),
     hotkey(
         "chat-action-bar.toggle-mute",
@@ -401,8 +462,29 @@ pub(crate) static HOTKEYS: &[Hotkey] = &[
         "chat-action-bar.edit-last",
         G::Composer,
         S::Composer,
-        NC_("shortcut window", "Edit the Last Message (Empty Composer)"),
+        NC_("shortcut window", "Edit the Previous Message"),
         &["Up"],
+    ),
+    hotkey(
+        "chat-action-bar.edit-next",
+        G::Composer,
+        S::Composer,
+        NC_("shortcut window", "Edit the Next Message"),
+        &["Down"],
+    ),
+    hotkey(
+        "chat-history.page-up",
+        G::Composer,
+        S::Composer,
+        NC_("shortcut window", "Scroll the Messages Up"),
+        &["Page_Up", "KP_Page_Up"],
+    ),
+    hotkey(
+        "chat-history.page-down",
+        G::Composer,
+        S::Composer,
+        NC_("shortcut window", "Scroll the Messages Down"),
+        &["Page_Down", "KP_Page_Down"],
     ),
     hotkey(
         "chat-action-bar.cancel-action",
@@ -805,7 +887,7 @@ fn flatten<'a>(table: &'a toml::Table, prefix: &str, entries: &mut Vec<(String, 
 /// The path of `hotkeys.toml`.
 pub(crate) fn config_path() -> PathBuf {
     glib::user_config_dir()
-        .join(crate::data_dir_name(crate::config::PROFILE))
+        .join(crate::app_dir_name(crate::config::PROFILE))
         .join("hotkeys.toml")
 }
 

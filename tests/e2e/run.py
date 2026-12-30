@@ -9,11 +9,12 @@ UI shows (state.txt, chats.txt, screenshots) and what the application asked
 
 It needs a display and a session bus, so run it through run.sh, or as
 
-    dbus-run-session -- xvfb-run -a python3 tests/e2e/run.py \
+    dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" python3 tests/e2e/run.py \
         --app PREFIX/bin/paper-plane --fake-lib PATH/libtdjson.so [--artifacts DIR]
 """
 
 import argparse
+import base64
 import json
 import os
 import pathlib
@@ -133,6 +134,15 @@ class App:
         if result.returncode != 0:
             raise Failure(f"activating {name} failed: {result.stderr.strip()}")
 
+    def hotkey(self, keys):
+        """Runs a key through the hotkeys of the focused widget and of its
+        ancestors. Nothing has the focus for some frames after a chat opened,
+        and the key would then be lost: waits for the focus first."""
+        self.wait_for(
+            f"the focus before {keys}", lambda: self.state().get("focus", [""])[0]
+        )
+        self.action("auto-hotkey", f"'{keys}'")
+
     def wait_for(self, what, check, timeout=20):
         deadline = time.monotonic() + timeout
         last = None
@@ -158,7 +168,7 @@ class App:
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
         state = {
             "messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {},
-            "archive": {}, "gifs": {},
+            "archive": {}, "gifs": {}, "polls": {}, "voices": {},
         }
         for line in text.splitlines():
             fields = line.split("\t")
@@ -168,17 +178,27 @@ class App:
                 state[fields[0]][int(fields[1])] = fields[2]
             elif fields[0] == "animation":
                 state["animations"][int(fields[1])] = fields[2]
+            elif fields[0] == "photo":
+                state.setdefault("photo-width", {})[int(fields[1])] = int(fields[2])
             elif fields[0] == "gif":
                 state["gifs"][int(fields[1])] = fields[2]
                 state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
                 state.setdefault("gif-shown", {})[int(fields[1])] = fields[4]
                 state.setdefault("gif-preview-width", {})[int(fields[1])] = int(fields[5])
+            elif fields[0] == "voice":
+                # the transcript button and the text below the voice note
+                state["voices"][int(fields[1])] = (fields[2], fields[3])
+            elif fields[0] == "poll":
+                # kind, footer, mode and the options as <text>:<percentage>:<marks>
+                state["polls"][int(fields[1])] = tuple(fields[2:6])
             elif fields[0] == "archive":
                 state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
                 state.setdefault("search-results", []).append(fields[1])
+            elif fields[0] == "chat-search-result":
+                state.setdefault("chat-search-results", []).append((int(fields[1]), *fields[2:]))
             elif fields[0] == "contact":
                 state.setdefault("contacts", []).append(fields[1])
             elif fields[0] == "member":
@@ -456,6 +476,10 @@ def test_login_with_phone_number(app):
         "the login screen",
         lambda: app.state().get("client-state", [""])[0] == "ClientStateAuth",
     )
+    # Telegram names the session after the device model in the list of
+    # active sessions of the account.
+    params = app.requests("setTdlibParameters")
+    assert params and params[0]["request"]["device_model"] == "Paper Plane", params
     app.action("auto-submit-phone", "'9996612345'")
     app.wait_for("the code request", lambda: app.requests("setAuthenticationPhoneNumber"))
     app.action("auto-submit-code", "'00000'")
@@ -468,6 +492,43 @@ def test_login_with_phone_number(app):
     )
     app.quit()
     app.assert_all_requests_supported()
+
+
+def test_telegram_api_credentials_of_the_user(app):
+    """The credentials in telegram-api.conf replace those of the build; a
+    broken file is reported and leaves those of the build in place."""
+
+    def credentials(start):
+        params = app.wait_for(
+            f"the tdlib parameters of start {start}",
+            lambda: (p := app.requests("setTdlibParameters")) and len(p) == start and p,
+        )
+        request = params[-1]["request"]
+        return request["api_id"], request["api_hash"]
+
+    app.wait_for("the application on the bus", app._registered)
+    builtin = credentials(1)
+    assert builtin[0] != 137, builtin
+    app.quit()
+
+    conf = app.root / "config/paper-plane-devel/telegram-api.conf"
+    conf.parent.mkdir(exist_ok=True)
+    (conf.parent / "hash").write_text("0123456789abcdef0123456789abcdef\n")
+    conf.write_text("[Telegram API]\napi_id=137\napi_hash_file=hash\n")
+    app.restart(app.env["FAKE_TDJSON_SCENARIO"])
+    app.wait_for("the application on the bus", app._registered)
+    assert credentials(2) == (137, "0123456789abcdef0123456789abcdef")
+    app.quit()
+
+    conf.write_text("[Telegram API]\napi_id=137\n")
+    app.restart(app.env["FAKE_TDJSON_SCENARIO"])
+    app.wait_for("the application on the bus", app._registered)
+    assert credentials(3) == builtin
+    app.stderr.flush()
+    assert "Using the builtin Telegram API credentials" in app.stderr_path.read_text(
+        errors="replace"
+    )
+    app.quit()
 
 
 def test_survives_failing_view_messages(app):
@@ -624,12 +685,17 @@ def test_gifs_play_and_pause_on_click(app):
     (fix/gif-playback): the tile keeps its click handler once its stream is
     created, and counts as visible although the chat is scrolled. Before
     the click, the first frame of its MPEG4 thumbnail is the preview, not
-    the blurred minithumbnail (fix/gif-thumbnail)."""
+    the blurred minithumbnail (fix/gif-thumbnail). Autoplay is off, as
+    it would play the GIF before the click."""
     app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('autoplay-animations', false)")
     app.open_chat(1005)
     app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
-    scroll = app.state()["scroll"]
-    assert float(scroll[0]) > 0, f"the chat is not scrolled: {scroll}"
+    # The GIF is in the history before the messages fill the view, which is
+    # scrolled to the bottom only then.
+    state, _ = history_filled(app, 1005, 32)
+    assert float(state["scroll"][0]) > 0, f"the chat is not scrolled: {state['scroll']}"
+
     def downloaded():
         return {d["request"]["file_id"] for d in app.requests("downloadFile")}
 
@@ -669,6 +735,329 @@ def test_gifs_play_and_pause_on_click(app):
     app.wait_for("the GIF playing again after the third click", lambda: gif() == "playing")
     assert shown() == "stream", "the blurred preview hides the playing GIF"
 
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_polls_vote_retract_and_stop(app):
+    """Polls show as the official clients do: before a vote their options
+    are buttons, after it (or once closed) their results. A click on an
+    option of a single answer poll votes (setPollAnswer); a poll with
+    multiple answers votes with its Vote button; a wrong answer of a quiz
+    shows the correct one; "Retract Vote" takes the vote back and "Stop
+    Poll" closes the own poll after the confirmation."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for("the five polls", lambda: len(app.state()["polls"]) == 5)
+
+    def poll(id_):
+        return app.state()["polls"][id_]
+
+    assert poll(1) == ("Anonymous Poll", "4 votes", "vote", "Pizza:0:;Sushi:0:;Soup:0:"), poll(1)
+    assert poll(2)[:3] == ("Public Poll", "5 votes", "vote"), poll(2)
+    assert poll(3)[:3] == ("Anonymous Quiz", "7 answers", "vote"), poll(3)
+    assert poll(4) == ("Final Results", "7 votes", "results", "Yes:71:;No:28:"), poll(4)
+    app.screenshot("polls-before-voting")
+
+    # A single answer poll votes on the click.
+    app.action("auto-poll-click", "(int64 1, 0)")
+    app.wait_for("the results of the first poll", lambda: poll(1)[2] == "results")
+    assert poll(1) == ("Anonymous Poll", "5 votes", "results", "Pizza:80:c;Sushi:20:;Soup:0:"), poll(1)
+    assert app.requests("setPollAnswer")[-1]["request"]["option_ids"] == [0]
+
+    # A poll with multiple answers votes with the Vote button.
+    app.action("auto-poll-click", "(int64 2, 0)")
+    app.action("auto-poll-click", "(int64 2, 2)")
+    app.action("auto-poll-vote", "int64 2")
+    app.wait_for("the results of the second poll", lambda: poll(2)[2] == "results")
+    assert app.requests("setPollAnswer")[-1]["request"]["option_ids"] == [0, 2]
+    assert poll(2)[3] == "Monday:42:c;Tuesday:28:;Wednesday:28:c", poll(2)
+
+    # A wrong answer of a quiz shows the correct one.
+    app.action("auto-poll-click", "(int64 3, 1)")
+    app.wait_for("the results of the quiz", lambda: poll(3)[2] == "results")
+    assert poll(3)[3] == "10001001:50:r;10010001:37:c;11001000:12:", poll(3)
+    app.screenshot("polls-after-voting")
+
+    # The vote of the first poll is taken back.
+    app.action("auto-row-action", "('retract-vote', int64 1)")
+    app.wait_for("the first poll open again", lambda: poll(1)[2] == "vote")
+    assert app.requests("setPollAnswer")[-1]["request"]["option_ids"] == []
+    assert poll(1)[1] == "4 votes", poll(1)
+
+    # The own poll is stopped after the confirmation.
+    app.action("auto-fetch-properties", "int64 5")
+    time.sleep(0.5)  # The properties of the message reach the row.
+    app.action("auto-row-action", "('stop-poll', int64 5)")
+    time.sleep(0.5)  # The dialog is presented.
+    app.action("auto-dialog-response", "'stop'")
+    app.wait_for("the own poll closed", lambda: poll(5)[0] == "Final Results")
+    assert len(app.requests("stopPoll")) == 1
+    assert poll(5)[2] == "results", poll(5)
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_links_and_tables(app):
+    """Mentions are links, the menu opened on a link copies it apart from the
+    text, and the tables of rich messages are drawn as tables, on a phone
+    too."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    time.sleep(1)  # The messages are laid out.
+    app.screenshot("links-and-tables")
+
+    menu = app.out / "message-menu.png"
+
+    def menu_of(action, id_):
+        menu.unlink(missing_ok=True)
+        app.action(action, f"int64 {id_}")
+        image = app.wait_for("the menu", lambda: menu.exists() and menu.read_bytes())
+        menu.rename(app.out / f"{action}-{id_}.png")
+        return image
+
+    # The menu has one item more on a link than elsewhere on the message, and
+    # another one on a mention than on a link.
+    plain = menu_of("auto-message-menu", 1)
+    mention = menu_of("auto-link-menu", 1)
+    link = menu_of("auto-link-menu", 2)
+    assert len({plain, mention, link}) == 3
+    menu_of("auto-link-menu", 3)
+    app.action("auto-row-action", "('copy-username', int64 3)")
+    app.wait_for("the username copied", lambda: "Copied to clipboard" in app.state().get("toast", []))
+
+    app.action("auto-window-size", "(360, 720)")
+    time.sleep(0.5)  # The layout of the phone settles.
+    app.screenshot("links-and-tables-phone")
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_voice_notes_are_transcribed(app):
+    """The button of a voice note asks Telegram for its transcript, which
+    shows below it as it arrives, can be hidden and shown again without
+    another request; a refusal is told."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def voice(id_):
+        return app.state()["voices"].get(id_)
+
+    app.wait_for("the transcript button", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the partial transcript", lambda: voice(2) == ("busy", "Call me…"))
+    app.wait_for("the transcript", lambda: voice(2) == ("hide", "Call me at 137"))
+    app.screenshot("voice-transcript")
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the hidden transcript", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the transcript again", lambda: voice(2) == ("hide", "Call me at 137"))
+    assert len(app.requests("recognizeSpeech")) == 1
+
+    app.action("auto-transcribe", "int64 3")
+    app.wait_for("the refusal", lambda: any("too long" in t for t in app.state().get("toast", [])))
+    assert voice(3) == ("show", "Too long"), voice(3)
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_speech_is_recognized_on_this_computer(app):
+    """Without a speech model the user is asked before it is downloaded; with
+    one a voice note is transcribed without Telegram, and a message can be
+    dictated into the composer (with a fixed text instead of a model)."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+
+    def voice(id_):
+        return app.state()["voices"].get(id_)
+
+    def text():
+        return app.state().get("composer-text", [None])[0]
+
+    def dictation():
+        return app.state()["dictation"][0]
+
+    # Telegram cannot transcribe it for the user, but this computer can.
+    app.wait_for("the transcript button", lambda: voice(2) == ("show", ""))
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the question", lambda: "Speech Model" in app.state().get("alert", [""])[0])
+    app.screenshot("speech-model-question")
+    app.action("auto-dialog-response", "'cancel'")
+    app.wait_for("the closed question", lambda: "alert" not in app.state())
+    app.action("auto-dictate")
+    app.wait_for("the question again", lambda: "alert" in app.state())
+    app.action("auto-dialog-response", "'cancel'")
+    app.wait_for("the closed question", lambda: "alert" not in app.state())
+    assert voice(2) == ("show", "") and dictation() == "idle"
+
+    app.action("auto-fake-speech", "true")
+    app.action("auto-transcribe", "int64 2")
+    app.wait_for("the transcript", lambda: voice(2) == ("hide", "Call me at 137"))
+    assert not app.requests("recognizeSpeech")
+
+    # Dictated after what is typed already, and sent with its last words.
+    type_into_composer(app, "Bob:")
+    app.action("auto-dictate")
+    app.wait_for("the dictated text", lambda: text() == "Bob: Call me at")
+    assert dictation() == "listening"
+    app.screenshot("dictation")
+    app.action("auto-dictate")
+    app.wait_for("the last words", lambda: text() == "Bob: Call me at 137.")
+    app.wait_for("the end of the dictation", lambda: dictation() == "idle")
+
+    app.action("auto-dictate")
+    app.wait_for("more text", lambda: text() == "Bob: Call me at 137. Call me at")
+    app.action("auto-composer-send")
+    sent = app.wait_for("the sent message", lambda: app.requests("sendMessage"))
+    sent = sent[0]["request"]["input_message_content"]["text"]["text"]
+    assert sent == "Bob: Call me at 137. Call me at 137.", sent
+    app.wait_for("the empty composer", lambda: text() == "" and dictation() == "idle")
+
+    # Another chat turns the microphone off, and gets none of the text.
+    app.action("auto-dictate")
+    app.wait_for("the dictated text", lambda: text() == "Call me at")
+    app.open_chat(1002)
+    app.wait_for("the other composer", lambda: text() == "")
+    assert dictation() == "idle"
+    time.sleep(0.5)
+    assert text() == "", text()
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_are_previewed_by_their_thumbnail(app):
+    """The preview of a GIF that is not downloaded is the first frame of its
+    MPEG4 thumbnail (fix/gif-thumbnail), not the blurred minithumbnail. The
+    GIF itself, whose first frame would do as well, must not be there."""
+    app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('auto-download-videos', false)")
+    app.open_chat(1005)
+    app.wait_for(
+        "the frame of the thumbnail as the preview",
+        lambda: app.state().get("gif-preview-width", {}).get(32) == 64,
+    )
+    downloaded = {d["request"]["file_id"] for d in app.requests("downloadFile")}
+    assert 105032 not in downloaded, "the GIF was downloaded"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_without_a_thumbnail_show_their_first_frame(app):
+    """A GIF whose thumbnail is missing, or could not be downloaded, is
+    previewed by the first frame of its own video, not by the blurred
+    minithumbnail (fix/gif-test-flake). A failed download is tried again
+    when the GIF is shown again."""
+    app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('autoplay-animations', false)")
+    app.open_chat(1005)
+
+    def widths():
+        return app.state().get("gif-preview-width", {})
+
+    # The minithumbnail is 4 pixels wide, the video 64.
+    app.wait_for("the frame of the GIF without a thumbnail", lambda: widths().get(31) == 64)
+    app.wait_for("the frame of the GIF whose thumbnail failed", lambda: widths().get(32) == 64)
+    assert app.state()["gifs"][31] == "none", "played before a click"
+    app.screenshot("gif-first-frame")
+
+    def attempts():
+        return sum(d["request"]["file_id"] == 1105032 for d in app.requests("downloadFile"))
+
+    before = attempts()
+    assert before >= 1, "the thumbnail was not asked for"
+    # The search hides the history and shows the same rows again, unlike
+    # another chat, which makes new rows.
+    app.hotkey("<Control>f")
+    app.wait_for("the search", lambda: app.state()["chat-search"][0] == "Results")
+    time.sleep(0.5)
+    assert attempts() == before, "asked for the thumbnail of a hidden GIF"
+    app.action("auto-chat-search-key", "'Escape'")
+    app.wait_for("another try to download the thumbnail", lambda: attempts() > before)
+    app.wait_for("the frame after coming back", lambda: widths().get(32) == 64)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_autoplay(app):
+    """With autoplay on (the default), a GIF plays muted and looping once it
+    is downloaded and visible, with no click; a click pauses it."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+
+    def gif():
+        return app.state()["gifs"].get(32)
+
+    app.wait_for("the GIF playing by itself", lambda: gif() == "playing", 30)
+    assert app.state()["gif-shown"][32] == "stream", "the preview hides the playing GIF"
+    app.action("auto-click-animations")
+    app.wait_for("the GIF paused by a click", lambda: gif() == "paused")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_album_photos_open_as_clicked(app):
+    """A click on a photo of an album opens this photo, sharp and without a
+    download button, however often the viewer is opened, and its preview is
+    never worse than what the album shows. The chat shows the size `x` (565
+    pixels), the viewer the size `y` (904), another file."""
+    app.wait_until_logged_in()
+    app.open_chat(1010)
+    album = [11, 12, 13, 14]
+    app.wait_for(
+        "the photos of the album, sharp",
+        lambda: all(app.state().get("photo-width", {}).get(id) == 565 for id in album),
+    )
+    app.screenshot("album")
+
+    def viewer():
+        shown = app.state().get("viewer")
+        return shown and (int(shown[0]), int(shown[1]), shown[2])
+
+    for photo in [14, 11, 13, 12, 14, 12, 11, 14]:
+        app.action("auto-click-photo", f"int64 {photo}")
+        first = app.wait_for("the media viewer", viewer)
+        assert first[0] == photo, f"photo {photo} was clicked, {first[0]} is shown"
+        assert first[1] >= 565, f"a blurred preview of {first[1]} pixels"
+        app.wait_for(
+            f"photo {photo} in its full size, without a download button",
+            lambda: viewer() == (photo, 904, "false"),
+        )
+        # The older photo of the chat was added before the album.
+        time.sleep(0.3)
+        assert viewer() == (photo, 904, "false"), viewer()
+        app.screenshot(f"viewer-{photo}")
+        app.action("auto-hotkey", "'Escape'")
+        app.wait_for("the media viewer closed", lambda: not viewer())
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_opened_photos_are_downloaded_without_auto_download(app):
+    """With automatic downloads off, a photo opened from the chat is
+    downloaded in the size of the viewer: opening it asks for it."""
+    app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('auto-download-media', false)")
+    app.open_chat(1010)
+    app.wait_for(
+        "the photos offering a download",
+        lambda: int(app.state().get("download-offers", ["0"])[0]) >= 4,
+    )
+    # The minithumbnail is shown smoothly enlarged, not in blocks.
+    assert app.state()["photo-width"][14] == 28 * 4, app.state()["photo-width"]
+    app.screenshot("album-previews")
+    app.action("auto-download-media")
+    app.wait_for("the photo in the chat", lambda: app.state()["photo-width"][14] == 565)
+    app.action("auto-click-photo", "int64 14")
+    app.wait_for(
+        "the photo in its full size",
+        lambda: app.state().get("viewer") == ["14", "904", "false"],
+    )
+    ids = [r["request"]["file_id"] for r in app.requests("downloadFile")]
+    assert 3014 in ids and 3013 not in ids, ids
     app.quit()
     app.assert_all_requests_supported()
 
@@ -772,6 +1161,42 @@ def test_sending_reveals_the_message(app):
     app.assert_all_requests_supported()
 
 
+def test_sending_a_photo_reveals_it(app):
+    """A photo sent in a long chat opened at its bottom ends up in view at
+    the bottom of the history, as a text message does, also once its upload
+    is over and the pending photo is replaced by the sent one."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    before = app.wait_for(
+        "the history of Erin's chat at the bottom",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1005"
+        and "scroll" in s and float(s["scroll"][2]) > float(s["scroll"][1])
+        and at_bottom(s) and s,
+    )
+    newest = max(id_ for id_, _ in before["messages"])
+
+    picture = png_file(app.out)
+    app.action("auto-send-file", f"('{picture}', false)")
+    time.sleep(0.3)
+    app.screenshot("photo-pending")
+    app.wait_for(
+        "the sent photo at the bottom of the view",
+        lambda: (s := app.state())
+        and any(id_ > newest and 1 << 30 <= id_ < 1 << 40 for id_, _ in s["messages"])
+        and at_bottom(s)
+        and s,
+    )
+    # The upload takes 1.5 s (`upload_ms`): the pending photo is then
+    # replaced by the sent one, and the view stays at the bottom.
+    time.sleep(2.5)
+    app.screenshot("photo-sent")
+    state = app.state()
+    assert at_bottom(state), state["scroll"]
+    expect_corner(app, "no scroll-down button at the sent photo", False, bottom=True)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_long_chat_opens_at_the_bottom(app):
     """A long chat without unread messages opens at its newest messages,
     loading a page, not the whole history; a sent message is shown once at
@@ -811,6 +1236,108 @@ def history_ids(app, chat_id):
     return s, [id_ for id_, _ in s["messages"]]
 
 
+def history_filled(app, chat_id, complete, bottom=True):
+    """Waits until the open history of chat_id is filled: its messages fill
+    more than the view, so that it can be scrolled, or all `complete` of
+    them are loaded; at the bottom, unless `bottom` is False. Returns the
+    state and the ids."""
+    def filled():
+        r = history_ids(app, chat_id)
+        if not r or r[0].get("filling", ["false"])[0] == "true":
+            return None
+        _, page, upper = (float(x) for x in r[0]["scroll"])
+        if bottom and not at_bottom(r[0]):
+            return None
+        return (upper > page + 2 or len(set(r[1])) >= complete) and r
+    return app.wait_for(f"the history of chat {chat_id} filled", filled, 15)
+
+
+def test_history_is_filled_whatever_the_way_back(app):
+    """TDLib answers the first request of an opened chat with the few
+    messages it has in memory, and every request late (the scenario's
+    history_first_page and history_delay_ms). A chat opened again after
+    other chats still shows its history and loads older messages on a
+    scroll up: after waiting in every chat, when the chats are switched
+    faster than TDLib answers, when the view is scrolled up before it
+    reached the bottom, and when new messages came meanwhile, so that it
+    opens at them: that one request around the last read message used to
+    be all, and the three messages of its answer, which fill no view and
+    cannot be scrolled, stayed the whole history."""
+    app.wait_until_logged_in()
+    sizes = {1005: 300, 1003: 200, 1004: 100, 1002: 1}
+
+    def scroll_up_loads(chat_id, ids, path):
+        oldest = min(ids)
+        app.action("auto-scroll", "0.0")
+        app.wait_for(
+            f"older messages of {chat_id} on a scroll up after {path}",
+            lambda: (r := history_ids(app, chat_id)) and min(r[1]) < oldest and r,
+        )
+
+    paths = [
+        ([1005], True),
+        ([1002, 1003, 1005], True),
+        ([1002, 1005], False),
+        ([1003, 1002, 1005], False),
+        ([1004, 1003, 1002, 1005], False),
+        ([1003, 1005, 1003, 1005], False),
+        ([1002, 1004], False),
+        ([1005, 1002, 1004, 1005], False),
+    ]
+    for path, wait in paths:
+        for chat_id in path[:-1]:
+            app.open_chat(chat_id)
+            if wait:
+                history_filled(app, chat_id, sizes[chat_id])
+        last = path[-1]
+        app.open_chat(last)
+        try:
+            _, ids = history_filled(app, last, sizes[last])
+        except Failure as e:
+            raise Failure(f"after {path}: {e}")
+        if sizes[last] > 100:
+            scroll_up_loads(last, ids, path)
+
+    # Scrolled up while the opened history is still on its way to the bottom.
+    app.open_chat(1002)
+    app.open_chat(1003)
+    _, ids = history_filled(app, 1003, 200, bottom=False)
+    scroll_up_loads(1003, ids, "an early scroll")
+
+    # New messages come to the chat while another one is open.
+    app.open_chat(1002)
+    app.action("auto-search", "'zzerin'")
+    app.wait_for(
+        "the new messages of Erin",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}["1005"] == "2",
+    )
+    app.open_chat(1004)
+    app.open_chat(1005)
+    app.wait_for(
+        "Erin's chat with the new messages",
+        lambda: (r := history_ids(app, 1005)) and {301, 302} <= set(r[1]) and r,
+    )
+    try:
+        state, ids = history_filled(app, 1005, 302, bottom=False)
+    except Failure:
+        state, ids = history_ids(app, 1005)
+        raise Failure(
+            f"Erin's chat stays at {len(ids)} messages after new ones came: "
+            f"{ids}, scroll {state['scroll']}"
+        )
+    assert len(ids) == len(set(ids)), f"a message is shown twice: {ids}"
+    # The newest messages are loaded, so the chat is read at the bottom.
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.wait_for(
+        "Erin's chat read",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}["1005"] == "0",
+    )
+    _, ids = history_filled(app, 1005, 302)
+    scroll_up_loads(1005, ids, "new messages")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_ghost_mode_keeps_viewed_messages_unread(app):
     """In ghost mode the messages of an opened chat are shown but not
     reported to TDLib: they stay unread, and the sender gets no read
@@ -836,6 +1363,64 @@ def test_ghost_mode_keeps_viewed_messages_unread(app):
         "the chat read",
         lambda: {r[0]: r[2] for r in app.chat_rows()}["1004"] == "0",
     )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_ghost_mode_of_a_contact_spares_the_other_chats(app):
+    """Ghost mode of one contact: their messages are shown but stay unread,
+    also after a restart, while the chat of somebody else is read."""
+    # A key file instead of the memory backend, for the restart.
+    app.process.kill()
+    app.process.wait()
+    app.env["GSETTINGS_BACKEND"] = "keyfile"
+    scenario = app.env["FAKE_TDJSON_SCENARIO"]
+    app.restart(scenario)
+
+    def unread(chat_id):
+        return {r[0]: r[2] for r in app.chat_rows()}[str(chat_id)]
+
+    def viewed(chat_id):
+        return [r for r in app.requests("viewMessages") if r["request"]["chat_id"] == chat_id]
+
+    def contact_ghost_mode():
+        state = app.state()
+        assert state["ghost-mode"] == ["false"], state["ghost-mode"]
+        return state.get("contact-ghost-mode")
+
+    app.wait_until_logged_in()
+    # Turned on before the chat is opened, no message is reported yet.
+    gsettings_set(app, "ghost-mode-users", "[int64 1001]")
+    app.quit()
+    app.restart(scenario)
+    app.wait_until_logged_in()
+
+    app.open_chat(1001)
+    app.wait_for("the history of Alice's chat", lambda: history_ids(app, 1001))
+    app.wait_for("ghost mode for Alice", lambda: contact_ghost_mode() == ["true"])
+    # Longer than the delay of the reports of viewed messages.
+    time.sleep(2)
+    assert not viewed(1001), viewed(1001)
+    assert unread(1001) == "1", app.chat_rows()
+    app.action("auto-screenshot", "'ghost-contact'")
+
+    app.open_chat(1002)
+    app.wait_for("Bob's chat read", lambda: viewed(1002) and unread(1002) == "0")
+    assert contact_ghost_mode() == ["false"]
+    assert not viewed(1001), viewed(1001)
+
+    # The toggle of the header turns it off for Alice, and on for Bob.
+    app.action("auto-history-action", "('ghost-contact', int64 0)")
+    app.wait_for("ghost mode for Bob", lambda: contact_ghost_mode() == ["true"])
+    app.open_chat(1001)
+    app.wait_for("ghost mode for Alice", lambda: contact_ghost_mode() == ["true"])
+    app.action("auto-history-action", "('ghost-contact', int64 0)")
+    app.wait_for("no ghost mode for Alice", lambda: contact_ghost_mode() == ["false"])
+    # Opened again, the chat is read.
+    app.open_chat(1002)
+    app.wait_for("ghost mode for Bob", lambda: contact_ghost_mode() == ["true"])
+    app.open_chat(1001)
+    app.wait_for("Alice's chat read", lambda: viewed(1001) and unread(1001) == "0")
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1003,6 +1588,59 @@ def test_scroll_down_button_is_shown_above_the_bottom(app):
     app.assert_all_requests_supported()
 
 
+def pinned_bar(app):
+    """The pinned message bar of the open chat: (shown, message id, title)."""
+    shown, message_id, title = app.state()["pinned"]
+    return shown == "true", int(message_id), title
+
+
+def test_pinned_messages(app):
+    """The pinned message bar shows the pinned message above the screen;
+    clicking it shows that message and then the next older one, and after
+    the oldest one the most recent again. A pinned message is followed with
+    updateMessageIsPinned; a chat without pinned messages has no bar."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for(
+        "the most recent pinned message in the bar",
+        lambda: pinned_bar(app) == (True, 30, "Pinned Message"),
+    )
+    assert any(
+        r["request"]["filter"]["@type"] == "searchMessagesFilterPinned"
+        for r in app.requests("searchChatMessages")
+    ), "the pinned messages were not asked for"
+    app.screenshot("pinned-bar")
+
+    app.action("auto-pinned-bar-click")
+    app.wait_for(
+        "the history at the pinned message, the older one in the bar",
+        lambda: (r := history_ids(app, 1001)) and 30 in r[1]
+        and pinned_bar(app) == (True, 5, "Previous Pinned Message"),
+    )
+    app.action("auto-pinned-bar-click")
+    app.wait_for(
+        "the history at the oldest pinned message, the most recent one in the bar",
+        lambda: (r := history_ids(app, 1001)) and 5 in r[1]
+        and pinned_bar(app) == (True, 30, "Pinned Message"),
+    )
+
+    # Pinned only for the user, as the dialog does by default in a private
+    # chat: the newest pinned message is shown at the bottom.
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.action("auto-pin", "(int64 50, false, true)")
+    app.wait_for(
+        "the new pinned message in the bar",
+        lambda: pinned_bar(app) == (True, 50, "Pinned Message"),
+    )
+    pins = app.requests("pinChatMessage")
+    assert pins and pins[-1]["request"]["only_for_self"] is True, pins
+
+    app.open_chat(1002)
+    app.wait_for("no bar without pinned messages", lambda: pinned_bar(app)[0] is False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_jump_to_message_and_back_to_the_newest(app):
     """Jumping to an old message (as a reply does) loads the history around
     it; the scroll-down button then re-opens the history at the newest
@@ -1112,7 +1750,11 @@ def test_mention_button_goes_to_the_unread_mentions(app):
             lambda: (s := app.state()) and corner(s)[2] == left and s,
         )
 
-    searches = app.requests("searchChatMessages")
+    # The pinned message bar searches the pinned messages of the chat.
+    searches = [
+        r for r in app.requests("searchChatMessages")
+        if r["request"]["filter"]["@type"] != "searchMessagesFilterPinned"
+    ]
     assert searches and all(
         r["request"]["filter"]["@type"] == "searchMessagesFilterUnreadMention"
         for r in searches
@@ -1149,6 +1791,27 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     for request in ("searchChats", "searchChatsOnServer", "searchContacts", "searchPublicChats"):
         assert app.requests(request), f"{request} was not requested"
         assert app.requests(request)[0]["request"]["query"] == "alice"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_search_finds_chats_in_the_other_layout(app):
+    """A query typed in the other keyboard layout finds the chats too:
+    "фдшсу" is "alice" typed on the Russian layout. The sidebar search asks
+    TDLib for both queries (TDLib itself ignores the case and the diacritics
+    but not the layout), and lists a chat once."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.action("auto-search", "'ФДШСУ'")
+    state = app.wait_for(
+        "the search results",
+        lambda: (s := app.state()) and "Alice Example" in s.get("search-results", []) and s,
+    )
+    results = state["search-results"]
+    assert results.count("Alice Example") == 1, results
+    assert "Bob Example" not in results, results
+    queries = [r["request"]["query"] for r in app.requests("searchChats")]
+    assert "ФДШСУ" in queries and "alice" in queries, queries
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1498,6 +2161,51 @@ def test_selection_copy_and_reply(app):
     app.assert_all_requests_supported()
 
 
+def test_reply_with_quote(app):
+    """The menu of a message with selected text offers to reply with a quote:
+    the composer shows it, the request has it with its position, and the sent
+    message shows it. A plain reply to the same message drops the quote."""
+    open_selection_chat(app, 1001, 4)
+    menu = app.out / "message-menu.png"
+
+    def open_menu(name):
+        menu.unlink(missing_ok=True)
+        app.action("auto-message-menu", "int64 3")
+        image = app.wait_for("the menu", lambda: menu.exists() and menu.read_bytes())
+        menu.rename(app.out / f"{name}.png")
+        return image
+
+    plain = open_menu("menu-without-selection")
+    app.action("auto-select-text", "(int64 3, 6, 11)")
+    assert open_menu("menu-with-selection") != plain, "no item for the quote"
+
+    app.action("auto-row-action", "('reply-quote', int64 3)")
+    app.wait_for("the reply", lambda: app.state()["action-bar"] == ["Replying(3)"])
+    time.sleep(0.5)  # The bar above the composer slides in.
+    app.screenshot("reply-with-quote-composer")
+    app.action("auto-send-text", "'With a quote'")
+    sent = app.wait_for("the message", lambda: app.requests("sendMessage"))
+    reply_to = sent[0]["request"]["reply_to"]
+    assert reply_to["message_id"] == 3, reply_to
+    assert reply_to["quote"]["text"]["text"] == "third", reply_to
+    assert reply_to["quote"]["position"] == 6, reply_to
+    app.wait_for(
+        "the quote in the sent message",
+        lambda: any(r.endswith("| third") for r in app.state()["reply"]),
+    )
+    app.screenshot("reply-with-quote-sent")
+
+    app.action("auto-row-action", "('reply-quote', int64 3)")
+    app.action("auto-history-action", "('reply', int64 3)")
+    app.action("auto-send-text", "'Without a quote'")
+    sent = app.wait_for("the second message", lambda: app.requests("sendMessage")[1:])
+    reply_to = sent[0]["request"]["reply_to"]
+    assert reply_to["message_id"] == 3 and not reply_to.get("quote"), reply_to
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_selection_delete(app):
     """Deleting the selection is one request; deleting for everyone is only
     offered if every selected message allows it."""
@@ -1542,6 +2250,31 @@ def test_selection_delete(app):
     request = app.requests("deleteMessages")[1]["request"]
     assert request["message_ids"] == [2], request
     assert request["revoke"] is False, request
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_save_to_saved_messages(app):
+    """"Save to Saved Messages" of the menu of a message forwards it to the
+    chat of the user with themselves, which TDLib is asked for, without a
+    selection and without the chat picker."""
+    open_selection_chat(app, 1001, 4)
+    app.action("auto-history-action", "('save-message', int64 3)")
+    requests = app.wait_for("forwardMessages", lambda: app.requests("forwardMessages"))
+    request = requests[0]["request"]
+    assert request["chat_id"] == 137, request
+    assert request["from_chat_id"] == 1001, request
+    assert request["message_ids"] == [3], request
+    assert request["send_copy"] is False, request
+    assert [r["request"]["user_id"] for r in app.requests("createPrivateChat")] == [137]
+    assert not selection(app)[0]
+
+    # Once more: the chat is known by now
+    app.action("auto-history-action", "('save-message', int64 1)")
+    app.wait_for("the second forwardMessages", lambda: len(app.requests("forwardMessages")) == 2)
+    assert app.requests("forwardMessages")[1]["request"]["chat_id"] == 137
+    assert len(app.requests("createPrivateChat")) == 1
 
     app.quit()
     app.assert_all_requests_supported()
@@ -1711,6 +2444,89 @@ def test_avatar_opens_the_profile_of_the_sender(app):
     assert state.get("open-chat", [None])[0] == "-1001370", state
     time.sleep(1)
     app.screenshot("avatar-profile")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_profile_message_block_and_report_spam(app):
+    """The profile of another user has a Message button, which opens their
+    chat, and a menu that blocks them after a confirmation, unblocks them,
+    and reports their chat as spam after a confirmation, with the reason the
+    server asks for. The button is not shown in the profile opened from
+    that chat."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the messages of the topic",
+        lambda: [m[0] for m in app.state()["messages"]] == [5, 3],
+    )
+    app.action("auto-avatar-click", "int64 5")
+    state = app.wait_for(
+        "Alice's profile",
+        lambda: (s := app.state()).get("profile") == ["1001"] and s.get("profile-actions") and s,
+    )
+    assert state["profile-actions"] == ["message", "block,report-spam"], state
+    time.sleep(1)
+    app.screenshot("profile-user-actions")
+
+    def actions():
+        return app.state().get("profile-actions")
+
+    def answer(heading, response):
+        app.wait_for(f"the dialog {heading}", lambda: app.state().get("alert") == [heading])
+        app.action("auto-dialog-response", f"'{response}'")
+
+    # Blocking asks first; the menu follows the update of the chat.
+    app.action("auto-manage", "('block', '')")
+    answer("Block Alice Example?", "block")
+    app.wait_for("Alice blocked", lambda: actions() == ["message", "unblock,report-spam"])
+    blocked = app.requests("setMessageSenderBlockList")
+    assert [r["request"]["sender_id"]["user_id"] for r in blocked] == [1001], blocked
+    assert blocked[0]["request"]["block_list"]["@type"] == "blockListMain", blocked
+    app.wait_for(
+        "the toast", lambda: "Alice Example is blocked" in "".join(app.state().get("toast", []))
+    )
+
+    # Unblocking does not ask.
+    app.action("auto-manage", "('unblock', '')")
+    app.wait_for("Alice unblocked", lambda: actions() == ["message", "block,report-spam"])
+    assert app.requests("setMessageSenderBlockList")[-1]["request"]["block_list"] is None
+
+    # A cancelled report sends nothing.
+    app.action("auto-manage", "('report-spam', '')")
+    answer("Report Spam?", "cancel")
+    time.sleep(0.5)
+    assert not app.requests("reportChat")
+
+    # The report asks the server, which wants a reason: the user picks Spam.
+    app.action("auto-manage", "('report-spam', '')")
+    answer("Report Spam?", "report")
+    answer("Report", "option-1")
+    app.wait_for(
+        "the thanks", lambda: "Thank you for your report" in "".join(app.state().get("toast", []))
+    )
+    reports = [r["request"] for r in app.requests("reportChat")]
+    assert [(r["chat_id"], r["option_id"], r["message_ids"]) for r in reports] == [
+        (1001, "", []),
+        (1001, "c3BhbQ==", []),
+    ], reports
+
+    # The Message button opens Alice's chat in place of the profile.
+    app.action("auto-manage", "('message', '')")
+    app.wait_for(
+        "Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001" and "profile" not in s,
+    )
+
+    # Her profile opened from her chat has no Message button.
+    app.action("auto-history-action", "('view-info', int64 0)")
+    state = app.wait_for(
+        "Alice's profile from her chat",
+        lambda: (s := app.state()).get("profile") == ["1001"] and s.get("profile-actions") and s,
+    )
+    assert state["profile-actions"] == ["", "block,report-spam"], state
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1954,6 +2770,191 @@ def test_topic_mentions_are_found_when_the_server_lags(app):
     app.assert_all_requests_supported()
 
 
+def folder_rows(app):
+    """The chat lists (main, the folders by id, archive) with the counter
+    each shows and the ids of its rows that show a badge."""
+    path = app.out / "folders.txt"
+    path.unlink(missing_ok=True)
+    app.action("auto-list-folders")
+    app.wait_for("folders.txt", path.exists, 5)
+    lists = {}
+    for line in path.read_text().splitlines():
+        kind, title, counter, chats = line.split("\t")
+        lists[kind] = (title, int(counter), sorted(int(c) for c in chats.split(",") if c))
+    return lists
+
+
+def assert_counters_explained_by_rows(app):
+    """What a chat list shows as its counter is the number of its rows that
+    show a badge."""
+    lists = folder_rows(app)
+    for kind, (title, counter, chats) in lists.items():
+        assert counter == len(chats), (
+            f"the list {kind} {title!r} shows {counter}, but {len(chats)} of its rows "
+            f"have a badge: {chats}"
+        )
+    return lists
+
+
+def unread_of(app, chat_id):
+    return next((int(row[2]) for row in app.chat_rows() if row[0] == str(chat_id)), None)
+
+
+def test_folder_counter_is_explained_by_its_rows(app):
+    """The counter of a chat folder is the number of its chats that show a
+    badge. It used to be the count of TDLib, which counts a forum by the
+    unread count of the chat, while the row of a forum shows the unread
+    messages of its topics: a folder with a forum whose topics were all read
+    showed a counter and no chat with a badge."""
+    app.wait_until_logged_in()
+    app.wait_for(
+        "the folders with their chats",
+        lambda: (l := folder_rows(app)).keys() >= {"main", "2", "3"} and l,
+    )
+    # TDLib counts 2 unread messages in the forum, and its topics have none.
+    assert any(
+        r["request"]["chat_id"] == -1001370 for r in app.wait_for(
+            "the topics of the forum asked for", lambda: app.requests("getForumTopics"),
+        )
+    )
+    app.wait_for("the forum without unread messages", lambda: unread_of(app, -1001370) == 0)
+    lists = assert_counters_explained_by_rows(app)
+    assert lists["2"] == ("Work", 0, []), lists
+    assert lists["3"] == ("Friends", 1, [1003]), lists
+    assert lists["main"][1:] == (1, [1003]), lists
+    app.screenshot("folders")
+
+    # Reading the chat takes it out of the counters.
+    app.open_chat(1003)
+    app.wait_for("Carol's chat read", lambda: unread_of(app, 1003) == 0)
+    lists = assert_counters_explained_by_rows(app)
+    assert lists["3"] == ("Friends", 0, []) and lists["main"][1:] == (0, []), lists
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_arrows_move_between_folders_and_chats(app):
+    """The arrows move along the folders, which shows them, go from the
+    folders to the chats and back as they lie on the screen, and move along
+    the chats without opening them: with the folders above the chats, then
+    on their left."""
+    app.wait_until_logged_in()
+    app.wait_for(
+        "the folders with their chats",
+        lambda: (l := folder_rows(app)).keys() >= {"main", "2", "3"} and l,
+    )
+    main = folder_rows(app)["main"][0]
+
+    def press(keys, focus, folder):
+        """Presses the keys and waits for the focus and the shown folder."""
+        app.hotkey(keys)
+
+        def moved():
+            state = app.state()
+            now = (state.get("sidebar-focus"), state.get("selected-folder"))
+            return now == ([focus[0], str(focus[1])], [folder])
+
+        app.wait_for(f"{focus} of {folder} after {keys}", moved, 5)
+
+    def walk(previous, following, to_chats, to_folders):
+        press(following, ("folder", "Work"), "Work")
+        press(following, ("folder", "Friends"), "Friends")
+        # There is no folder after the last one.
+        press(following, ("folder", "Friends"), "Friends")
+        press(previous, ("folder", "Work"), "Work")
+        press(to_chats, ("chat", -1001370), "Work")
+        press("Down", ("chat", 1002), "Work")
+        press("Down", ("chat", 1002), "Work")
+        press("Up", ("chat", -1001370), "Work")
+        press(to_folders, ("folder", "Work"), "Work")
+        press(previous, ("folder", main), main)
+        press(previous, ("folder", main), main)
+
+    # The folders are above: the first chat has the focus, Up goes to them.
+    app.action("auto-focus-chat-list")
+    app.wait_for(
+        "the focus in the chats", lambda: app.state().get("sidebar-focus", [None])[0] == "chat"
+    )
+    press("Up", ("folder", main), main)
+    walk("Left", "Right", "Down", "Up")
+    app.screenshot("arrows-folders-above")
+
+    app.action("auto-set-string", "('chat-folders-position', 'left')")
+    app.action("auto-focus-chat-list")
+    app.wait_for(
+        "the focus in the chats", lambda: app.state().get("sidebar-focus", [None])[0] == "chat"
+    )
+    press("Left", ("folder", main), main)
+    walk("Up", "Down", "Right", "Left")
+    app.screenshot("arrows-folders-on-the-left")
+
+    assert "open-chat" not in app.state(), "an arrow opened a chat"
+    app.assert_all_requests_supported()
+    app.quit()
+
+
+def test_forum_badge_is_the_sum_of_its_topics(app):
+    """The row of a forum shows the unread messages of its topics, also when
+    TDLib counts none in the chat. TDLib tells the end of the topics only
+    with an empty page, which the app never asked for unless TDLib counted
+    unread messages in the chat: the forum stayed without a badge while a
+    topic had one."""
+    app.wait_until_logged_in()
+    assert unread_of(app, -1001370) in (None, 0)
+    app.open_chat(-1001370)
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    assert ["3", "Bug Reports", "1", "0", "0"] in topics, topics
+    app.wait_for("the badge of the forum", lambda: unread_of(app, -1001370) == 1)
+    assert_counters_explained_by_rows(app)
+
+    # Reading the topic clears the badge of the forum too.
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the topic read", lambda: ["3", "Bug Reports", "0", "0", "0"] in topic_rows(app),
+    )
+    app.wait_for("the forum without a badge", lambda: unread_of(app, -1001370) == 0)
+    assert_counters_explained_by_rows(app)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_forum_badge_survives_a_failed_topic_load(app):
+    """A forum whose topics were all read loses the badge of the unread
+    count that TDLib keeps for the chat, also when loading the topics fails
+    at first ("Too Many Requests" of a flood wait): the app tries again. It
+    used to give up, and the forum kept a badge that no topic explained."""
+    app.wait_until_logged_in()
+    app.wait_for(
+        "the topics asked for again after the error",
+        lambda: len(app.requests("getForumTopics")) >= 2,
+    )
+    app.wait_for("the forum without a badge", lambda: unread_of(app, -1001370) == 0)
+    assert_counters_explained_by_rows(app)
+    app.open_chat(-1001370)
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    assert all(t[2] == "0" for t in topics), topics
+    app.quit()
+
+
+def test_forum_topics_load_without_a_request_per_topic(app):
+    """Loading the topics of a forum asks for its pages and not for every
+    topic. TDLib announces each topic of a page with updateForumTopic before
+    it answers, and the app fetched every topic it did not know yet again:
+    a burst of requests that Telegram answers with flood waits."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    app.wait_for("the topic list", lambda: len(topic_rows(app)) == 4)
+    time.sleep(1)
+    single = [r["request"]["forum_topic_id"] for r in app.requests("getForumTopic")]
+    assert not single, f"topics fetched one by one: {single}"
+    # One page has all the topics the forum counts: no page is asked for
+    # only to learn that the topics have ended.
+    pages = app.requests("getForumTopics")
+    assert len(pages) == 1, pages
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def topic_rows(app):
     """The topics of the open forum (id, name, unread, unread mentions, custom
     emoji of the icon), from state.txt."""
@@ -2024,6 +3025,72 @@ def test_profile_shared_media_jumps_to_the_message(app):
     # The file is in view, not pushed out by the photos below it.
     state = app.state()
     assert not at_bottom(state), f"the history is at the bottom: {state['scroll']}"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifts_in_the_chat_and_the_profile(app):
+    """Gifts are cards in the chat history, and the profile of a user has a
+    tab with the gifts they received, loaded page by page; a click on a gift
+    shows its details. A user without gifts has no such tab."""
+    app.wait_until_logged_in()
+    app.open_chat(1006)
+
+    def lines(kind):
+        path = app.out / "state.txt"
+        path.unlink(missing_ok=True)
+        app.action("auto-state")
+        text = app.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
+        return [l.split("\t")[1:] for l in text.splitlines() if l.split("\t")[0] == kind]
+
+    shown = app.wait_for(
+        "the gifts of the chat", lambda: len(g := lines("message-gift")) == 3 and g
+    )
+    assert dict(shown) == {
+        "1": "<b>Gift</b>|137 Stars||Happy birthday &amp; &lt;cheers&gt;!",
+        "2": "<b>Desk Calendar #137</b>|Golden Hour",
+        "3": "<b>Telegram Premium</b>|3 months",
+    }, shown
+    time.sleep(1)
+    app.screenshot("gifts-chat")
+
+    # High enough for the first page to leave room, so that the next is loaded.
+    app.action("auto-window-size", "(1000, 780)")
+    time.sleep(1)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    app.wait_for("the tab of the gifts", lambda: lines("profile-page") == [["gifts"]])
+    # The fake answers with four gifts at a time.
+    gifts = app.wait_for("all the gifts", lambda: len(g := lines("gift")) == 7 and g)
+    assert gifts[:4] == [
+        ["Desk Calendar #42", "Golden Hour"],
+        ["Gift", "137 Stars"],
+        ["Gift", "25 Stars"],
+        ["Gift", "Refunded"],
+    ], gifts
+    offsets = [r["request"]["offset"] for r in app.requests("getReceivedGifts")]
+    assert offsets == ["", "4"], offsets
+    time.sleep(1)
+    app.screenshot("gifts-profile")
+
+    app.action("auto-info-activate", "('gifts', 0)")
+    details = app.wait_for("the details of the gift", lambda: lines("gift-details"))
+    assert details == [["Desk Calendar #42"]], details
+    time.sleep(1)
+    app.screenshot("gifts-details")
+
+    # On a phone.
+    app.action("auto-window-size", "(360, 720)")
+    time.sleep(1)
+    app.screenshot("gifts-details-phone")
+
+    # A user without gifts.
+    app.open_chat(1001)
+    time.sleep(1)
+    app.action("auto-history-action", "('view-info', int64 0)")
+    app.wait_for("the profile of Alice", lambda: lines("profile") == [["1001"]])
+    app.wait_for("the gifts of Alice", lambda: len(app.requests("getReceivedGifts")) == 3)
+    time.sleep(0.5)
+    assert lines("gift") == [] and lines("profile-page") != [["gifts"]]
     app.quit()
     app.assert_all_requests_supported()
 
@@ -2350,6 +3417,18 @@ def gsettings_set(app, key, value):
 def test_mcp_server_with_and_without_the_window(app):
     """The MCP server, with Paper Plane open, and started by the bridge
     without a window; tokens, the two modes, own messages only."""
+    with_mcp_settings(app, mcp_server_with_and_without_the_window)
+
+
+def test_mcp_tools(app):
+    """The tools of the MCP server: folders, topics, unread messages, search,
+    files in both directions, and what writes besides messages."""
+    with_mcp_settings(app, mcp_tools)
+
+
+def with_mcp_settings(app, check):
+    """Runs check(app, runtime) with settings and a runtime directory that
+    the application shares with the bridge."""
     # Settings shared with the bridge, a process of its own: a key file
     # instead of the memory backend, with the server on and one client.
     app.process.kill()
@@ -2362,7 +3441,7 @@ def test_mcp_server_with_and_without_the_window(app):
     runtime = pathlib.Path(tempfile.mkdtemp(prefix="pp-rt-", dir="/tmp"))
     app.env["XDG_RUNTIME_DIR"] = str(runtime)
     try:
-        mcp_server_with_and_without_the_window(app, runtime)
+        check(app, runtime)
     finally:
         if app.process.poll() is None:
             app.process.kill()
@@ -2370,7 +3449,9 @@ def test_mcp_server_with_and_without_the_window(app):
         shutil.rmtree(runtime, ignore_errors=True)
 
 
-def mcp_server_with_and_without_the_window(app, runtime):
+def start_with_mcp(app):
+    """Restarts the application with the server on and one client, whose
+    setting is returned."""
     keyfile = app.root / "config" / "glib-2.0" / "settings" / "keyfile"
     keyfile.parent.mkdir(parents=True, exist_ok=True)
     token_hash = hashlib.sha256(MCP_TOKEN.encode()).hexdigest()
@@ -2380,6 +3461,190 @@ def mcp_server_with_and_without_the_window(app, runtime):
     )
     app.restart(app.env["FAKE_TDJSON_SCENARIO"])
     app.wait_until_logged_in()
+    return clients
+
+
+def mcp_tools(app, runtime):
+    start_with_mcp(app)
+    app.wait_for("the socket", (runtime / "paper-plane" / f"mcp-{APP_ID}.sock").exists)
+    mcp = McpClient(app)
+    mcp.initialize()
+    forum, bob, carol = -1001370, 1002, 1003
+
+    def ids(messages):
+        return [m["id"] for m in messages]
+
+    # Folders, and the chat list page by page
+    folders = mcp.call("list_folders")["folders"]
+    assert [(f["folder_id"], f["name"]) for f in folders] == [(2, "Work"), (3, "Friends")], folders
+    assert folders[0]["included_chat_ids"] == [forum, bob], folders
+    assert folders[0]["includes"] == ["bots"] and folders[0]["excludes"] == ["archived"], folders
+    work = mcp.call("list_chats", {"folder_id": 2})
+    assert ids(work["chats"]) == [forum, bob] and work["next_offset"] is None, work
+    assert work["chats"][1]["folder_ids"] == [2], work
+    assert "no folder 137" in mcp.call("list_chats", {"folder_id": 137}, error=True)
+    page = mcp.call("list_chats", {"limit": 2})
+    assert ids(page["chats"]) == [forum, bob] and page["next_offset"] == 2, page
+    page = mcp.call("list_chats", {"limit": 2, "offset": 2})
+    assert ids(page["chats"]) == [carol] and page["next_offset"] is None, page
+
+    # Topics and their messages
+    page = mcp.call("list_topics", {"chat_id": forum, "limit": 2})
+    topics = page["topics"]
+    while page["next_offset"]:
+        page = mcp.call(
+            "list_topics", {"chat_id": forum, "limit": 2, "offset": page["next_offset"]}
+        )
+        topics += page["topics"]
+    assert sorted(t["topic_id"] for t in topics) == [1, 2, 3], topics
+    page = mcp.call("read_messages", {"chat_id": forum, "topic_id": 3, "limit": 1})
+    assert ids(page["messages"]) == [4] and page["next_from_message_id"] == 4, page
+    page = mcp.call("read_messages", {"chat_id": forum, "topic_id": 3, "from_message_id": 4})
+    assert ids(page["messages"]) == [3] and page["next_from_message_id"] is None, page
+
+    # Times: all but the first messages are of 2026-11-19 (UTC).
+    old = mcp.call("read_messages", {"chat_id": bob, "before": "2026-11-15"})
+    assert ids(old["messages"]) == [1], old
+    new = mcp.call("read_messages", {"chat_id": bob, "after": "2026-11-15T00:00:00Z"})
+    assert ids(new["messages"]) == [5, 4, 3, 2], new
+    assert "after must be" in mcp.call(
+        "read_messages", {"chat_id": bob, "after": "yesterday"}, error=True
+    )
+
+    # What is unread, for a forum by topic; reading it does not mark it.
+    app.wait_for(
+        "both unread chats", lambda: mcp.call("read_unread")["unread_chat_count"] == 2
+    )
+    unread = mcp.call("read_unread")["chats"]
+    assert ids(unread) == [forum, carol], unread
+    assert [t["topic_id"] for t in unread[0]["topics"]] == [3], unread
+    assert ids(unread[0]["topics"][0]["messages"]) == [4], unread
+    assert ids(unread[1]["messages"]) == [2], unread
+    assert ids(mcp.call("read_unread", {"folder_id": 3})["chats"]) == [carol]
+    assert not app.requests("viewMessages"), "reading marked messages as read"
+
+    # Search, in a chat and in all of them
+    photos = mcp.call("search_messages", {"chat_id": bob, "kind": "photo"})["messages"]
+    assert ids(photos) == [2], photos
+    found = mcp.call("search_messages", {"chat_id": bob, "query": "hello", "after": "2026-11-15"})
+    assert found["messages"] == [], found
+    found = mcp.call("search_all_messages", {"query": "report"})["messages"]
+    assert [(m["chat_id"], m["id"]) for m in found] == [(carol, 2), (forum, 3), (bob, 4)], found
+    assert found[0]["chat_title"] == "Carol Example", found
+    found = mcp.call("search_all_messages", {"query": "report", "folder_id": 3})["messages"]
+    assert [m["chat_id"] for m in found] == [carol], found
+    linked = mcp.call("get_message", {"link": f"https://t.me/c/{bob}/4"})
+    assert linked["media"]["file_name"] == "report-137.pdf", linked
+
+    # Files: down, to look at, and voice messages as text
+    result = mcp.request("tools/call", {
+        "name": "download_file", "arguments": {"chat_id": bob, "message_id": 2, "view": True},
+    })["result"]
+    downloaded = result["structuredContent"]
+    photo = pathlib.Path(downloaded["path"]).read_bytes()
+    assert downloaded["completed"] and photo.startswith(b"\x89PNG"), downloaded
+    image = result["content"][1]
+    assert (image["type"], image["mimeType"]) == ("image", "image/png"), image["mimeType"]
+    assert base64.b64decode(image["data"]) == photo
+    assert "no file" in mcp.call("download_file", {"chat_id": bob, "message_id": 1}, error=True)
+    voice = mcp.call("transcribe_voice", {"chat_id": bob, "message_id": 3})
+    assert voice["transcript"] == "Call me at 137", voice
+
+    # Files: up, one, an album, and a voice message
+    files = app.root / "to send"
+    files.mkdir()
+    for name in ("one.png", "two.png"):
+        (files / name).write_bytes(photo)
+    (files / "notes.txt").write_text("137")
+    (files / "voice.ogg").write_bytes(b"OggS")
+    sent = mcp.call("send_files", {
+        "chat_id": bob, "paths": [str(files / "notes.txt")], "caption": "Notes",
+        "reply_to_message_id": 4,
+    })["messages"]
+    assert len(sent) == 1 and sent[0]["text"] == "notes.txt: Notes", sent
+    assert sent[0]["reply_to_message_id"] == 4 and not sent[0].get("sending"), sent
+    album = mcp.call("send_files", {
+        "chat_id": bob, "paths": [str(files / "one.png"), str(files / "two.png")],
+    })["messages"]
+    assert len({m["album_id"] for m in album}) == 1 and len(album) == 2, album
+    contents = app.requests("sendMessageAlbum")[-1]["request"]["input_message_contents"]
+    assert [c["photo"]["photo"]["path"] for c in contents] == [
+        str(files / "one.png"), str(files / "two.png")
+    ], contents
+    sent = mcp.call("send_files", {
+        "chat_id": bob, "paths": [str(files / "voice.ogg")], "send_as": "voice",
+    })["messages"]
+    assert sent[0]["content_type"] == "voice_note", sent
+    # Not a key, not even together with other files or behind a link
+    (files / ".secret").write_text("137")
+    (files / "link.txt").symlink_to(files / ".secret")
+    before = len(app.requests("sendMessage")) + len(app.requests("sendMessageAlbum"))
+    for name in (".secret", "link.txt"):
+        error = mcp.call("send_files", {
+            "chat_id": bob, "paths": [str(files / "notes.txt"), str(files / name)],
+        }, error=True)
+        assert "hidden or private" in error, error
+    binlog = next((app.root / "data").rglob("td.binlog"))
+    error = mcp.call("send_files", {"chat_id": bob, "paths": [str(binlog)]}, error=True)
+    assert "hidden or private" in error, error
+    after = len(app.requests("sendMessage")) + len(app.requests("sendMessageAlbum"))
+    assert after == before, "a refused file was sent"
+
+    # A message that Telegram refuses is an error.
+    error = mcp.call("send_message", {"chat_id": bob, "text": "Refuse this"}, error=True)
+    assert "CHAT_WRITE_FORBIDDEN" in error, error
+
+    # Two messages with the same text have ids of their own.
+    twice = [
+        mcp.call("send_message", {"chat_id": bob, "text": "Twice"})["message"]["id"]
+        for _ in range(2)
+    ]
+    assert twice[0] != twice[1], twice
+
+    # Forwarding, polls, reactions
+    forwarded = mcp.call("forward_messages", {
+        "from_chat_id": bob, "message_ids": [4, 2], "chat_id": carol,
+    })["messages"]
+    assert len(forwarded) == 2 and all(m["forwarded"] for m in forwarded), forwarded
+    assert app.requests("forwardMessages")[-1]["request"]["message_ids"] == [2, 4]
+    error = mcp.call("forward_messages", {
+        "from_chat_id": bob, "message_ids": [2, 9999], "chat_id": carol,
+    }, error=True)
+    assert "Nothing was forwarded" in error, error
+    voted = mcp.call("vote_poll", {"chat_id": bob, "message_id": 5, "option_ids": [1]})
+    options = voted["message"]["poll"]["options"]
+    assert [o["is_chosen"] for o in options] == [False, True], options
+    assert options[1]["voter_count"] == 2, options
+    for option_ids, reason in (([0, 1], "one answer"), ([137], "no option 137")):
+        error = mcp.call(
+            "vote_poll", {"chat_id": bob, "message_id": 5, "option_ids": option_ids}, error=True
+        )
+        assert reason in error, error
+    reaction = {"chat_id": bob, "message_id": 5, "emoji": "👍"}
+    reactions = mcp.call("set_reaction", reaction)["reactions"]
+    assert reactions == [{"emoji": "👍", "count": 1, "is_chosen": True}], reactions
+    assert mcp.call("set_reaction", {**reaction, "remove": True})["reactions"] == []
+
+    # Drafts and reading
+    draft = {"chat_id": carol, "text": "To be checked"}
+    assert mcp.call("save_draft", draft) == {"saved": True, "previous_draft": None}
+    assert mcp.call("get_chat", {"chat_id": carol})["draft"] == "To be checked"
+    cleared = mcp.call("save_draft", {"chat_id": carol, "text": ""})
+    assert cleared == {"saved": False, "previous_draft": "To be checked"}, cleared
+    assert "topic_id" in mcp.call("mark_as_read", {"chat_id": forum}, error=True)
+    mcp.call("mark_as_read", {"chat_id": forum, "topic_id": 3})
+    mcp.call("mark_as_read", {"chat_id": carol})
+    app.wait_for("nothing unread", lambda: mcp.call("read_unread")["unread_chat_count"] == 0)
+
+    mcp.close()
+    # get_chat answers without the description when the request fails.
+    unsupported = {r["request"]["@type"] for r in app.requests() if r.get("unsupported")}
+    assert unsupported <= {"getUserFullInfo"}, unsupported
+    app.quit()
+
+
+def mcp_server_with_and_without_the_window(app, runtime):
+    clients = start_with_mcp(app)
     assert app.state()["window"][0] == "true"
 
     socket = runtime / "paper-plane" / f"mcp-{APP_ID}.sock"
@@ -2549,7 +3814,7 @@ def test_hotkeys_follow_the_config_file(app):
         return app.state().get("action-bar", [None])[0]
 
     def press(keys):
-        app.action("auto-hotkey", f"'{keys}'")
+        app.hotkey(keys)
 
     app.wait_for("Alice's chat", lambda: open_chat() == "1001")
     # The keys move from the selected chat: wait for it and the next one.
@@ -2570,7 +3835,7 @@ def test_hotkeys_follow_the_config_file(app):
     app.wait_for("the first chat", lambda: open_chat() == "1001")
 
     # The composer: Up in the empty composer edits the last own message,
-    # Escape ends it; Ctrl+Up and Ctrl+Down choose the message to reply to.
+    # Escape ends it.
     app.action("auto-composer-text", "''")
     app.wait_for("the focused composer", lambda: "GtkTextView" in app.state()["focus"][0])
     # Up edits a shown message: wait for the history of the chat opened again.
@@ -2579,13 +3844,6 @@ def test_hotkeys_follow_the_config_file(app):
     app.wait_for("the edit of the last own message", lambda: bar() == "Editing(2)")
     press("Escape")
     app.wait_for("the end of the edit", lambda: bar() == "Composing")
-    press("<Control>Up")
-    app.wait_for("a reply to the newest message", lambda: bar() == "Replying(3)")
-    press("<Control>Up")
-    app.wait_for("a reply to an older message", lambda: bar() == "Replying(2)")
-    press("<Control>Down")
-    press("<Control>Down")
-    app.wait_for("no reply past the newest message", lambda: bar() == "Composing")
     app.action("auto-composer-text", "'hello'")
     press("<Control>b")
     app.wait_for(
@@ -2608,6 +3866,7 @@ def test_hotkeys_follow_the_config_file(app):
     config.mkdir(parents=True, exist_ok=True)
     (config / "hotkeys.toml").write_text(
         'sidebar.next-chat = "<Alt>j"\n"app.ghost-mode" = "<Control><Alt>g"\n'
+        '"chat-history.reply-prev" = "<Alt>r"\n"chat-history.reply-next" = "<Alt>t"\n'
     )
 
     def next_with_the_new_key():
@@ -2620,6 +3879,15 @@ def test_hotkeys_follow_the_config_file(app):
     press("<Control>Tab")
     time.sleep(0.5)
     assert open_chat() == "1001", "the default key still works"
+
+    # Nor have the replies to older and newer messages.
+    press("<Alt>r")
+    app.wait_for("a reply to the newest message", lambda: bar() == "Replying(3)")
+    press("<Alt>r")
+    app.wait_for("a reply to an older message", lambda: bar() == "Replying(2)")
+    press("<Alt>t")
+    press("<Alt>t")
+    app.wait_for("no reply past the newest message", lambda: bar() == "Composing")
 
     # Ghost mode has no key until the file gives it one.
     assert app.state()["ghost-mode"] == ["false"]
@@ -2641,23 +3909,247 @@ def test_hotkeys_follow_the_config_file(app):
     app.quit()
 
 
+def test_search_in_the_open_chat(app):
+    """Ctrl+F searches in the open chat: the results take the place of the
+    history, a result is shown in the history with its place among them, the
+    keys step through them, and Escape goes back to the results and then to
+    where the history was. In a forum only the open topic is searched."""
+    app.wait_until_logged_in()
+    app.open_chat(1004)
+    app.wait_for("Dave's messages", lambda: (r := history_ids(app, 1004)) and 137 in r[1])
+
+    def search():
+        """(mode, query, count, selected message)"""
+        return tuple(app.state()["chat-search"])
+
+    def results():
+        return [r[0] for r in app.state().get("chat-search-results", [])]
+
+    def key(name):
+        app.action("auto-chat-search-key", f"'{name}'")
+
+    app.action("auto-composer-text", "''")
+    app.hotkey("<Control>f")
+    app.wait_for("the search", lambda: search() == ("Results", "", "", "0"))
+    app.wait_for("the focus in the query", lambda: "GtkSearchEntry" in app.state()["focus"][0])
+    app.action("auto-chat-search", "'BUILD'")
+    app.wait_for("the results", lambda: results() == [110, 60, 10])
+    if search() != ("Results", "BUILD", "3 messages", "110"):
+        raise Failure(f"unexpected results: {search()}")
+    time.sleep(0.5)  # The header fades in.
+    app.screenshot("chat-search-results")
+
+    # The second result, in the history; then the older one and back.
+    key("Down")
+    app.wait_for("the second result", lambda: search()[3] == "60")
+    key("Return")
+    app.wait_for("the second result in the chat", lambda: search()[0] == "Message")
+    if search() != ("Message", "BUILD", "2 of 3", "60"):
+        raise Failure(f"unexpected result: {search()}")
+    app.wait_for("the history at it", lambda: app.state()["history"][1] == "60")
+    time.sleep(0.5)  # The history settles at the message.
+    app.screenshot("chat-search-message")
+    app.action("auto-window-size", "(360, 720)")
+    app.wait_for("the phone layout", lambda: app.state()["window"][2].startswith("360x"))
+    time.sleep(0.5)
+    app.screenshot("chat-search-message-phone")
+    app.action("auto-window-size", "(1280, 800)")
+    app.wait_for("the wide layout", lambda: app.state().get("split", [""])[0] == "false")
+    key("Up")
+    app.wait_for("the oldest result", lambda: search()[2:] == ("3 of 3", "10"))
+    app.wait_for("the history at the oldest", lambda: app.state()["history"][1] == "10")
+    key("Up")  # There is no older one.
+    key("Down")
+    app.wait_for("the newer result", lambda: search()[2:] == ("2 of 3", "60"))
+
+    # Escape: the results again, then the newest messages, as before.
+    key("Escape")
+    app.wait_for("the results again", lambda: search()[0] == "Results" and len(results()) == 3)
+    key("Escape")
+    app.wait_for("the end of the search", lambda: search() == ("Off", "", "", "0"))
+    app.wait_for(
+        "the newest messages again",
+        lambda: app.state()["history"][0] == "true" and 137 in history_ids(app, 1004)[1],
+    )
+
+    # Nothing is found; another chat ends the search.
+    app.hotkey("<Control>f")
+    app.wait_for("another search", lambda: search()[0] == "Results")
+    app.action("auto-chat-search", "'nothing like it'")
+    app.wait_for("an empty search", lambda: search()[1:3] == ("nothing like it", ""))
+    time.sleep(0.5)
+    app.screenshot("chat-search-empty")
+    app.open_chat(-1001370)
+    app.wait_for("no search in another chat", lambda: search()[0] == "Off")
+
+    # A forum: its topics are searched, not the list of them.
+    app.wait_for("the topics", lambda: app.state().get("topic"))
+    app.hotkey("<Control>f")
+    app.wait_for("no search in the list of topics", lambda: search()[0] == "Off")
+    app.action("auto-open-topic", "3")
+    app.wait_for("the topic", lambda: app.state().get("open-topic", [None])[0] == "3")
+    app.action("auto-composer-text", "''")
+    app.hotkey("<Control>f")
+    app.wait_for("the search in the topic", lambda: search()[0] == "Results")
+    app.action("auto-chat-search", "'build'")
+    app.wait_for("the results of the topic", lambda: results() == [4, 2])
+    time.sleep(0.5)
+    app.screenshot("chat-search-topic")
+    key("Return")
+    app.wait_for("the result in the topic", lambda: search()[:3] == ("Message", "build", "1 of 2"))
+    app.action("auto-open-topic", "4")
+    app.wait_for("no search in another topic", lambda: search()[0] == "Off")
+
+    topics = [
+        (r["request"]["topic_id"] or {}).get("forum_topic_id")
+        for r in app.requests("searchChatMessages")
+        if r["request"]["query"] == "build"
+    ]
+    if topics != [3]:
+        raise Failure(f"the search asked for the topics {topics}")
+    app.assert_all_requests_supported()
+
+
+def test_keys_of_the_composer_move_in_the_history(app):
+    """With the focus in the composer, Page Up and Page Down scroll the
+    history; Up and Down go through the own messages that can be edited, as
+    long as nothing typed would be lost, and keep the draft; Ctrl+Up and
+    Ctrl+Down move the focus by one message."""
+    app.wait_until_logged_in()
+    app.open_chat(1004)
+
+    def press(keys):
+        app.hotkey(keys)
+
+    def value(key):
+        return app.state().get(key, [None])[0]
+
+    def scroll():
+        return float(app.state()["scroll"][0])
+
+    def in_composer():
+        return "GtkTextView" in value("focus")
+
+    history_filled(app, 1004, 105)
+    app.action("auto-composer-text", "''")
+    app.wait_for("the focused composer", in_composer)
+
+    # Page Up and Page Down
+    bottom = scroll()
+    page = float(app.state()["scroll"][1])
+    press("Page_Up")
+    app.wait_for("the history a page up", lambda: not at_bottom(app.state()))
+    assert in_composer(), "Page Up took the focus from the composer"
+    assert page / 2 < bottom - scroll() <= page or scroll() > bottom, app.state()["scroll"]
+    press("Page_Down")
+    app.wait_for("the bottom again", lambda: at_bottom(app.state()))
+
+    # Up skips the message that cannot be edited.
+    press("Up")
+    app.wait_for("the edit of the last own message", lambda: value("action-bar") == "Editing(104)")
+    assert app.state()["composer-text"] == ["The last own message"]
+    press("Up")
+    app.wait_for("the edit of the one before", lambda: value("action-bar") == "Editing(101)")
+    assert app.state()["composer-text"] == ["The first own message"]
+    press("Up")
+    app.wait_for("the edit of an older one", lambda: value("action-bar") == "Editing(99)")
+    # Down goes back, and after the last one ends the edit.
+    press("Down")
+    app.wait_for("the newer one again", lambda: value("action-bar") == "Editing(101)")
+    press("Down")
+    app.wait_for("the last own message again", lambda: value("action-bar") == "Editing(104)")
+    press("Down")
+    app.wait_for("the end of the edit", lambda: value("action-bar") == "Composing")
+
+    # A changed text is not thrown away.
+    press("Up")
+    app.wait_for("another edit", lambda: value("action-bar") == "Editing(104)")
+    app.action("auto-composer-text", "' changed'")
+    app.wait_for(
+        "the changed text",
+        lambda: app.state()["composer-text"] == ["The last own message changed"],
+    )
+    press("Up")
+    time.sleep(0.5)
+    assert value("action-bar") == "Editing(104)"
+    assert app.state()["composer-text"] == ["The last own message changed"]
+    press("Escape")
+    app.wait_for("the end of the changed edit", lambda: value("action-bar") == "Composing")
+
+    # Ctrl+Up and Ctrl+Down: from the composer to the newest message, by one
+    # message, and back.
+    for expected in ("105", "104", "103"):
+        press("<Control>Up")
+        app.wait_for(f"the focus on {expected}", lambda: value("focused-message") == expected)
+    app.screenshot("focused-message")
+    for expected in ("104", "105"):
+        press("<Control>Down")
+        app.wait_for(f"the focus on {expected}", lambda: value("focused-message") == expected)
+    press("<Control>Down")
+    app.wait_for("the composer after the newest message", in_composer)
+
+    # Far up, beyond the view: the history follows the focus.
+    for expected in range(105, 75, -1):
+        press("<Control>Up")
+        app.wait_for(
+            f"the focus on {expected}", lambda: value("focused-message") == str(expected)
+        )
+    assert not at_bottom(app.state()), "the history did not follow the focus"
+    press("Escape")
+    app.wait_for("the composer again", in_composer)
+
+    # An edit started over a draft, and moved to another message, keeps it.
+    app.action("auto-composer-text", "'a draft'")
+    app.wait_for("the draft", lambda: app.state()["composer-text"] == ["a draft"])
+    press("<Shift>Tab")
+    app.wait_for("the newest message", lambda: value("focused-message") == "105")
+    press("<Control>Up")
+    app.wait_for("the last own message", lambda: value("focused-message") == "104")
+    press("e")
+    app.wait_for("its edit", lambda: value("action-bar") == "Editing(104)" and in_composer())
+    press("Up")
+    app.wait_for("the edit before", lambda: value("action-bar") == "Editing(101)")
+    press("Escape")
+    app.wait_for("the end of the edit", lambda: value("action-bar") == "Composing")
+    # The fake does not tell the saved draft back, so look at what was saved.
+    saved = app.requests("setChatDraftMessage")[-1]["request"]["draft_message"]
+    assert saved and saved["content"]["text"]["text"] == "a draft", saved
+
+    app.assert_all_requests_supported()
+    app.quit()
+
+
 TESTS = [
+    ("search-in-the-open-chat", "chat-search.json", test_search_in_the_open_chat),
+    ("pinned-messages", "pinned.json", test_pinned_messages),
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
     ("composer-menu-on-long-press", "two-chats.json", test_composer_menu_on_long_press),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
+    ("telegram-api-credentials-of-the-user", "login.json", test_telegram_api_credentials_of_the_user),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
     ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),
     ("survives-failing-get-me", "get-me-fails.json", test_survives_failing_get_me),
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
+    ("album-photos-open-as-clicked", "photo-album.json", test_album_photos_open_as_clicked),
+    ("opened-photos-are-downloaded-without-auto-download", "photo-album.json", test_opened_photos_are_downloaded_without_auto_download),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
+    ("gifs-are-previewed-by-their-thumbnail", "animation.json",
+     test_gifs_are_previewed_by_their_thumbnail),
+    ("gifs-without-a-thumbnail-show-their-first-frame", "animation-without-thumbnail.json",
+     test_gifs_without_a_thumbnail_show_their_first_frame),
+    ("gifs-autoplay", "animation.json", test_gifs_autoplay),
+    ("links-and-tables", "links-and-tables.json", test_links_and_tables),
+    ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
+    ("sending-a-photo-reveals-it", "long-read-chat-upload.json", test_sending_a_photo_reveals_it),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
+    ("history-is-filled-whatever-the-way-back", "history-comes-back.json", test_history_is_filled_whatever_the_way_back),
     ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),
     ("scroll-down-button-follows-new-messages", "scroll-button.json", test_scroll_down_button_follows_new_messages),
     ("scroll-down-button-after-switching-chats", "scroll-button.json", test_scroll_down_button_after_switching_chats),
@@ -2665,8 +4157,10 @@ TESTS = [
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
     ("ghost-mode-keeps-viewed-messages-unread", "long-chat.json", test_ghost_mode_keeps_viewed_messages_unread),
+    ("ghost-mode-of-a-contact-spares-the-other-chats", "ghost-contact.json", test_ghost_mode_of_a_contact_spares_the_other_chats),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("search-finds-chats-in-the-other-layout", "search.json", test_search_finds_chats_in_the_other_layout),
     ("search-opens-the-found-chat", "search-open.json", test_search_opens_the_found_chat),
     ("contacts-open-the-chosen-chat", "search-open.json", test_contacts_open_the_chosen_chat),
     ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
@@ -2674,21 +4168,36 @@ TESTS = [
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),
     ("quits-although-tdlib-hangs-at-exit", "hang-at-exit.json", test_quits_although_tdlib_hangs_at_exit),
     ("selection-copy-and-reply", "selection.json", test_selection_copy_and_reply),
+    ("reply-with-quote", "selection.json", test_reply_with_quote),
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
+    ("save-to-saved-messages", "selection.json", test_save_to_saved_messages),
+    ("gifts-in-the-chat-and-the-profile", "gifts.json", test_gifts_in_the_chat_and_the_profile),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("avatar-opens-the-profile-of-the-sender", "forum.json", test_avatar_opens_the_profile_of_the_sender),
+    ("profile-message-block-and-report-spam", "forum.json", test_profile_message_block_and_report_spam),
     ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
     ("group-members-and-management", "forum-owner.json", test_group_members_and_management),
     ("group-members-without-admin-rights", "forum.json", test_group_members_without_admin_rights),
     ("group-made-public-and-private", "new-chats.json", test_group_made_public_and_private),
     ("topic-mentions-are-found-when-the-server-lags", "forum-stale-mentions.json", test_topic_mentions_are_found_when_the_server_lags),
+    ("arrows-move-between-folders-and-chats", "folders.json",
+     test_arrows_move_between_folders_and_chats),
+    ("folder-counter-is-explained-by-its-rows", "folders.json", test_folder_counter_is_explained_by_its_rows),
+    ("forum-badge-is-the-sum-of-its-topics", "forum-unread-topic.json", test_forum_badge_is_the_sum_of_its_topics),
+    ("forum-badge-survives-a-failed-topic-load", "forum-flood.json", test_forum_badge_survives_a_failed_topic_load),
+    ("forum-topics-load-without-a-request-per-topic", "forum.json", test_forum_topics_load_without_a_request_per_topic),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
     ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
     ("keep-history-keeps-auto-deleted-messages", "auto-delete.json", test_keep_history_keeps_auto_deleted_messages),
     ("mcp-server-with-and-without-the-window", "two-chats.json", test_mcp_server_with_and_without_the_window),
+    ("mcp-tools", "mcp-tools.json", test_mcp_tools),
+    ("voice-notes-are-transcribed", "voice-transcripts.json", test_voice_notes_are_transcribed),
+    ("speech-is-recognized-on-this-computer", "speech.json", test_speech_is_recognized_on_this_computer),
     ("hotkeys-follow-the-config-file", "two-chats.json", test_hotkeys_follow_the_config_file),
+    ("composer-keys-move-in-the-history", "composer-keys.json",
+     test_keys_of_the_composer_move_in_the_history),
 ]
 
 

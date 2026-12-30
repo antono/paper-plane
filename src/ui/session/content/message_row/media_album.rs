@@ -9,6 +9,7 @@ use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
 use crate::model;
+use crate::types::MessageId;
 use crate::ui;
 use crate::ui::MessageBaseExt;
 use crate::ui::ViewerEntry;
@@ -131,8 +132,6 @@ impl MessageMediaAlbum {
                 .borrow_mut()
                 .insert(message.id(), tile.downgrade());
         }
-
-        self.update_viewer_contexts(album);
     }
 
     /// Attaches tiles for the messages of the album that are not rendered
@@ -161,8 +160,6 @@ impl MessageMediaAlbum {
             grid.append(&tile);
             tiles.insert(message.id(), tile.downgrade());
         }
-
-        self.update_viewer_contexts(album);
     }
 
     fn create_tile(
@@ -197,74 +194,44 @@ impl MessageMediaAlbum {
         }
     }
 
-    /// Assigns the viewer context to the tiles of the album.
+    /// The entries of the album for the media viewer, in the order of its
+    /// messages.
     ///
-    /// Each tile opens the media viewer on the whole album, at the entry of
-    /// its own message. The items are built from the tiles, which track the
-    /// file updates, and fall back to the message content for the tiles
-    /// that are not alive anymore. The indices are assigned in the order of
-    /// the viewable messages, so that they stay consistent even when some
-    /// messages have no viewable media.
-    fn update_viewer_contexts(&self, album: &model::MediaAlbum) {
+    /// They are made when the viewer is opened, not when the album is
+    /// rendered: the tiles follow the downloads, so only then it is known
+    /// which files are there and what the tiles show. The messages without a
+    /// tile fall back to their content.
+    fn viewer_entries(&self) -> Vec<ViewerEntry> {
         let imp = self.imp();
+        let Some(album) = imp.album.borrow().clone() else {
+            return vec![];
+        };
 
-        let mut entries: Vec<ViewerEntry> = Vec::new();
+        album
+            .messages()
+            .iter()
+            .filter_map(|message| {
+                let tile = imp
+                    .tiles
+                    .borrow()
+                    .get(&message.id())
+                    .and_then(|tile| tile.upgrade());
+                let item = tile
+                    .and_then(|tile| {
+                        if let Some(tile) = tile.downcast_ref::<ui::MediaPhotoTile>() {
+                            tile.viewer_item()
+                        } else {
+                            tile.downcast_ref::<ui::MediaVideoTile>()?.viewer_item()
+                        }
+                    })
+                    .or_else(|| ViewerItem::from_message(message))?;
 
-        for message in album.messages() {
-            let tile = imp
-                .tiles
-                .borrow()
-                .get(&message.id())
-                .and_then(|tile| tile.upgrade());
-
-            let item = tile
-                .as_ref()
-                .and_then(|tile| {
-                    tile.downcast_ref::<ui::MediaPhotoTile>()
-                        .and_then(ui::MediaPhotoTile::viewer_item)
-                        .or_else(|| {
-                            tile.downcast_ref::<ui::MediaVideoTile>()
-                                .and_then(ui::MediaVideoTile::viewer_item)
-                        })
+                Some(ViewerEntry {
+                    item,
+                    message_id: message.id(),
                 })
-                .or_else(|| ViewerItem::from_message(&message));
-
-            let Some(item) = item else {
-                continue;
-            };
-
-            entries.push(ViewerEntry {
-                item,
-                message_id: message.id(),
-            });
-        }
-
-        // The tiles are assigned the whole album, so that the viewer can
-        // show the media around the clicked item. The index of a message
-        // within the viewable messages is looked up by its id.
-        for message in album.messages() {
-            let Some(tile) = imp
-                .tiles
-                .borrow()
-                .get(&message.id())
-                .and_then(|tile| tile.upgrade())
-            else {
-                continue;
-            };
-
-            let Some(index) = entries
-                .iter()
-                .position(|entry| entry.message_id == message.id())
-            else {
-                continue;
-            };
-
-            if let Some(photo_tile) = tile.downcast_ref::<ui::MediaPhotoTile>() {
-                photo_tile.set_viewer_context(entries.clone(), index);
-            } else if let Some(video_tile) = tile.downcast_ref::<ui::MediaVideoTile>() {
-                video_tile.set_viewer_context(entries.clone(), index);
-            }
-        }
+            })
+            .collect()
     }
 
     fn set_album(&self, album: &model::MediaAlbum) {
@@ -310,6 +277,24 @@ impl MessageMediaAlbum {
         ));
         imp.store_handler_id.replace(Some(handler_id));
     }
+}
+
+/// The entries of the media album that `tile` is part of, for the media
+/// viewer, and the index of the one of `message_id`. `None` if the tile is not
+/// in an album, or the album does not have the message (any more): then the
+/// tile opens its own media only, never another one of the album.
+pub(crate) fn viewer_entries(
+    tile: &impl IsA<gtk::Widget>,
+    message_id: MessageId,
+) -> Option<(Vec<ViewerEntry>, usize)> {
+    let entries = tile
+        .ancestor(MessageMediaAlbum::static_type())
+        .and_downcast::<MessageMediaAlbum>()?
+        .viewer_entries();
+    let index = entries
+        .iter()
+        .position(|entry| entry.message_id == message_id)?;
+    Some((entries, index))
 }
 
 impl ui::MessageBaseExt for MessageMediaAlbum {

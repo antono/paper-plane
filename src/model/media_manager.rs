@@ -99,6 +99,12 @@ impl MediaManager {
         AutoDownloadSettings::from_settings(&self.settings).allows(kind, size)
     }
 
+    /// Whether animations (GIFs) are played as soon as they are downloaded
+    /// and visible, instead of on a click.
+    pub(crate) fn autoplay_animations(&self) -> bool {
+        self.settings.boolean("autoplay-animations")
+    }
+
     /// Downloads the file of the given `id`, calling `f` every time there's an
     /// update about the progress or when the download has completed.
     ///

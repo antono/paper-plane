@@ -11,6 +11,8 @@ use gtk::glib;
 use gtk::CompositeTemplate;
 
 use crate::config;
+use crate::i18n::gettext_f;
+use crate::speech;
 use crate::ui;
 use crate::utils;
 
@@ -56,6 +58,8 @@ mod imp {
         #[template_child]
         pub(super) auto_download_files_switch: TemplateChild<gtk::Switch>,
         #[template_child]
+        pub(super) autoplay_animations_switch: TemplateChild<gtk::Switch>,
+        #[template_child]
         pub(super) auto_download_files_max_size_spin: TemplateChild<adw::SpinRow>,
         #[template_child]
         pub(super) cache_size_label: TemplateChild<gtk::Label>,
@@ -66,10 +70,24 @@ mod imp {
         #[template_child]
         pub(super) archive_size_label: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) speech_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub(super) speech_model_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
+        pub(super) speech_language_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
+        pub(super) speech_download_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub(super) speech_download_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) speech_remove_button: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) mcp_mode_row: TemplateChild<adw::ComboRow>,
         #[template_child]
         pub(super) mcp_clients_group: TemplateChild<adw::PreferencesGroup>,
         pub(super) mcp_client_rows: RefCell<Vec<gtk::Widget>>,
+        /// The handlers of the store of the speech models.
+        pub(super) speech_signal_group: OnceCell<glib::SignalGroup>,
         /// Kept for its handler of the changes of the clients.
         pub(super) mcp_settings: OnceCell<gio::Settings>,
     }
@@ -156,6 +174,7 @@ mod imp {
 
             obj.setup_bindings();
             obj.setup_mcp();
+            obj.setup_speech();
 
             utils::spawn(clone!(
                 #[weak]
@@ -316,6 +335,13 @@ impl PreferencesDialog {
             .bind(
                 "auto-download-videos",
                 &*imp.auto_download_videos_switch,
+                "active",
+            )
+            .build();
+        settings
+            .bind(
+                "autoplay-animations",
+                &*imp.autoplay_animations_switch,
                 "active",
             )
             .build();
@@ -712,6 +738,135 @@ impl PreferencesDialog {
             return;
         }
         crate::mcp::remove_client(&gio::Settings::new(config::APP_ID), &client.token_hash);
+    }
+
+    /// The rows of the speech model: its languages, the one that is dictated
+    /// and its download.
+    fn setup_speech(&self) {
+        let imp = self.imp();
+        imp.speech_group.set_visible(speech::IS_AVAILABLE);
+        imp.speech_model_row
+            .set_model(Some(&speech::dialog::languages_model()));
+        imp.speech_model_row
+            .set_expression(Some(&gtk::StringObject::this_expression("string")));
+        imp.speech_model_row.set_enable_search(true);
+        imp.speech_model_row
+            .set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+        imp.speech_model_row
+            .set_selected(speech::dialog::selected_position());
+        self.update_speech_languages();
+        self.update_speech_download();
+
+        imp.speech_model_row.connect_selected_notify(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |row| {
+                speech::dialog::select_position(row.selected());
+                obj.update_speech_languages();
+                obj.update_speech_download();
+            }
+        ));
+        imp.speech_language_row.connect_selected_notify(|row| {
+            // The first one finds the language out.
+            let language = (row.selected() as usize)
+                .checked_sub(1)
+                .and_then(|index| speech::selected_model().languages().nth(index))
+                .unwrap_or_default();
+            let settings = gio::Settings::new(config::APP_ID);
+            if let Err(e) = settings.set_string("speech-language", language) {
+                log::warn!("Failed to save the dictation language: {e}");
+            }
+        });
+        imp.speech_download_button.connect_clicked(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                if speech::Store::default().is_downloading() {
+                    speech::Store::default().cancel();
+                    return;
+                }
+                utils::spawn(async move {
+                    speech::dialog::download(&obj).await;
+                });
+            }
+        ));
+        imp.speech_remove_button.connect_clicked(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                speech::Store::default().remove_all();
+                obj.update_speech_download();
+            }
+        ));
+
+        // The store outlives the dialog.
+        let store = speech::Store::default();
+        let group = glib::SignalGroup::new::<speech::Store>();
+        for property in ["is-downloading", "progress"] {
+            group.connect_notify_local(
+                Some(property),
+                clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    move |_, _| obj.update_speech_download()
+                ),
+            );
+        }
+        group.set_target(Some(&store));
+        let _ = imp.speech_signal_group.set(group);
+    }
+
+    /// Offers the languages of the chosen model for the dictation.
+    fn update_speech_languages(&self) {
+        let row = &*self.imp().speech_language_row;
+        let model = speech::selected_model();
+        let chosen = gio::Settings::new(config::APP_ID).string("speech-language");
+        let names: Vec<String> = std::iter::once(gettext("Automatic"))
+            .chain(model.languages().map(speech::catalog::language_name))
+            .collect();
+        row.set_model(Some(&gtk::StringList::new(
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        )));
+        row.set_selected(
+            model
+                .languages()
+                .position(|language| language == chosen)
+                .map_or(0, |index| index as u32 + 1),
+        );
+        row.set_visible(names.len() > 2);
+    }
+
+    fn update_speech_download(&self) {
+        let imp = self.imp();
+        let store = speech::Store::default();
+        let model = speech::selected_model();
+        let is_downloading = store.is_downloading();
+        let is_installed = store.is_installed(model);
+
+        let (subtitle, button) = if is_downloading {
+            let percent = (store.progress() * 100.0).floor().to_string();
+            (
+                gettext_f("Downloading… {percent}%", &[("percent", &percent)]),
+                gettext("Cancel"),
+            )
+        } else if is_installed {
+            (gettext("Downloaded"), String::new())
+        } else {
+            (
+                gettext_f(
+                    "Not downloaded, about {size}",
+                    &[("size", &glib::format_size(model.download_size()))],
+                ),
+                gettext("Download"),
+            )
+        };
+        imp.speech_download_row.set_subtitle(&subtitle);
+        imp.speech_download_button.set_label(&button);
+        imp.speech_download_button
+            .set_visible(is_downloading || !is_installed);
+        imp.speech_remove_button
+            .set_visible(is_installed && !is_downloading);
+        imp.speech_model_row.set_sensitive(!is_downloading);
     }
 
     pub(crate) fn session(&self) -> &ui::Session {

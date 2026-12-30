@@ -8,7 +8,7 @@ project of the APK.
 
 ## What is left out
 
-The Android build turns off three Cargo features, whose libraries have no
+The Android build turns off four Cargo features, whose libraries have no
 Android port yet:
 
 | Feature     | Library                      | Without it                         |
@@ -16,6 +16,7 @@ Android port yet:
 | `player`    | GStreamer, gst-plugin-gtk4   | media fail to play                 |
 | `mini-apps` | WebKitGTK                    | a dialog says they are unavailable |
 | `maps`      | libshumate                   | a placeholder with the coordinates |
+| `speech`    | GStreamer, libsoup           | no dictation; only Telegram transcribes voice messages |
 
 Translations are off as well: the GLib subproject provides proxy-libintl,
 which returns the untranslated strings.
@@ -141,7 +142,6 @@ adb logcat -s paperplane:* DLTD:* AndroidRuntime:E DEBUG:F
 
 - The chat background has no animated gradient: the renderer of GTK on
   Android does not support GL shaders (the snow neither).
-- The debug APK is about 440 MB (the debug Rust library is 260 MB): a
-  release build is not set up yet.
+- The debug APK is about 440 MB (the debug Rust library is 260 MB).
 - Notifications, the file chooser and keeping TDLib running in the
   background are untested.

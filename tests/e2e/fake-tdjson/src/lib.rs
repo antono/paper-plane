@@ -55,15 +55,23 @@ pub struct Engine {
     clients: HashMap<i32, ClientState>,
     next_client_id: i32,
     outbox: VecDeque<String>,
+    /// Objects sent only once their time has come, in that order, see
+    /// `Scenario::upload_ms`.
+    held: VecDeque<(Instant, String)>,
     /// The messages of every chat, by id.
     messages: HashMap<i64, BTreeMap<i64, types::Message>>,
     next_sent_id: i64,
     /// The id of the last group or channel the user created.
     next_created_chat_id: i64,
     next_pending_id: i64,
+    /// The chats opened since their history was last asked for, see
+    /// `Scenario::history_first_page`.
+    short_history: std::collections::HashSet<i64>,
     log: Option<std::fs::File>,
     /// The reactions of every message, by chat and message id.
     reactions: HashMap<(i64, i64), Vec<scenario::ReactionSpec>>,
+    /// The polls, by chat and message id, with the votes so far.
+    polls: HashMap<(i64, i64), scenario::PollSpec>,
     /// Where downloaded files are written.
     files_dir: std::path::PathBuf,
     /// The last read incoming message of every chat, which `viewMessages`
@@ -80,6 +88,16 @@ pub struct Engine {
     basic_group_titles: HashMap<i64, String>,
     /// The number of invite links made so far, which numbers the next one.
     invite_links: u32,
+    /// How often the requests of `Scenario::fail` have failed, by `@type`.
+    failures: HashMap<String, u32>,
+    /// The forum topics that `updateForumTopicInfo` told of, by chat and
+    /// topic id.
+    announced_topics: std::collections::HashSet<(i64, i32)>,
+    /// The drafts of the chats, by chat id.
+    drafts: HashMap<i64, types::DraftMessage>,
+    /// The files of `Scenario::files` whose download was asked for, by id,
+    /// and when it is done.
+    downloads: HashMap<i32, (Instant, types::File)>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -106,6 +124,7 @@ impl Engine {
                 ago: oldest_ago + 60 * (chat.filler - n + 1) as i32,
                 photo: false,
                 animation: false,
+                animation_thumbnail: Default::default(),
                 document: None,
                 voice: None,
                 topic: None,
@@ -113,14 +132,22 @@ impl Engine {
                 reply_to: None,
                 reactions: vec![],
                 edited: false,
+                poll: None,
+                content: None,
+                pinned: false,
+                album: 0,
             });
             let mut all: Vec<_> = filler.collect();
             all.append(&mut chat.messages);
             chat.messages = all;
         }
+        let mut polls = HashMap::new();
         for chat in &scenario.chats {
             for m in &chat.messages {
                 reactions.insert((chat.with.id, m.id), m.reactions.clone());
+                if let Some(poll) = &m.poll {
+                    polls.insert((chat.with.id, m.id), poll.clone());
+                }
             }
             let mut chat_messages: BTreeMap<i64, types::Message> = chat
                 .messages
@@ -160,9 +187,21 @@ impl Engine {
                     } else if m.animation {
                         message.content =
                             scenario::animation_content(file_id, ANIMATION.len() as i64, &m.text);
+                        if m.animation_thumbnail == scenario::AnimationThumbnail::Missing {
+                            if let enums::MessageContent::MessageAnimation(data) =
+                                &mut message.content
+                            {
+                                data.animation.thumbnail = None;
+                            }
+                        }
+                    } else if let Some(poll) = &m.poll {
+                        message.content = scenario::poll_content(&m.text, poll);
                     } else if m.animated_emoji {
                         message.content =
                             scenario::animated_emoji_content(file_id, EMOJI.len() as i64, &m.text);
+                    } else if let Some(content) = &m.content {
+                        message.content = serde_json::from_value(content.clone())
+                            .expect("the content of a message of the scenario");
                     } else if let enums::MessageContent::MessageText(data) = &mut message.content {
                         data.text.entities = scenario::url_entities(&m.text);
                     }
@@ -173,6 +212,8 @@ impl Engine {
                         );
                     }
                     message.interaction_info = scenario::interaction_info(&m.reactions);
+                    message.is_pinned = m.pinned;
+                    message.media_album_id = m.album;
                     if m.edited {
                         message.edit_date = message.date + 60;
                     }
@@ -192,18 +233,25 @@ impl Engine {
             clients: HashMap::new(),
             next_client_id: 1,
             outbox: VecDeque::new(),
+            held: VecDeque::new(),
             messages,
             next_sent_id: FIRST_SENT_MESSAGE_ID,
             next_created_chat_id: 5000,
             next_pending_id: FIRST_PENDING_MESSAGE_ID,
+            short_history: Default::default(),
             log,
             reactions,
+            polls,
             last_read: HashMap::new(),
             topic_last_read: HashMap::new(),
             members: HashMap::new(),
             supergroups: HashMap::new(),
             basic_group_titles: HashMap::new(),
             invite_links: 0,
+            failures: HashMap::new(),
+            announced_topics: Default::default(),
+            drafts: HashMap::new(),
+            downloads: HashMap::new(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -242,7 +290,111 @@ impl Engine {
 
     /// Takes the next response or update, if there is one.
     pub fn pop(&mut self) -> Option<String> {
+        let now = Instant::now();
+        if let Some(due) = self.held.iter().position(|(at, _)| *at <= now) {
+            return self.held.remove(due).map(|(_, object)| object);
+        }
         self.outbox.pop_front()
+    }
+
+    /// When the next held object is due, if any.
+    pub fn next_held(&self) -> Option<Instant> {
+        self.held.iter().map(|(at, _)| *at).min()
+    }
+
+    fn download_file(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let id = request["file_id"].as_i64().unwrap_or_default() as i32;
+        if self.is_failing_thumbnail_file(id) {
+            self.error(client_id, extra, 400, "FILE_REFERENCE_EXPIRED");
+            return;
+        }
+        if let Some(file) = self.finished_download(id) {
+            self.emit(client_id, enums::File::File(file), extra);
+            return;
+        }
+        let content = self.scenario.files.get(&id);
+        let content = content.map(|text| scenario::base64_decode(text));
+        let delay = match &content {
+            Some(_) => Duration::from_millis(self.scenario.download_delay_ms),
+            None => Duration::ZERO,
+        };
+        let (name, data) = if let Some(content) = &content {
+            (format!("{id}.png"), content.as_slice())
+        } else if self.is_sticker_file(id) {
+            (format!("{id}.json"), EMOJI)
+        } else if self.is_animation_file(id) {
+            (format!("{id}.webm"), ANIMATION)
+        } else if self.is_animation_thumbnail_file(id) {
+            (format!("{id}.mp4"), ANIMATION)
+        } else {
+            (format!("{id}.png"), PHOTO)
+        };
+        let path = self.files_dir.join(name);
+        if std::fs::create_dir_all(&self.files_dir)
+            .and_then(|_| std::fs::write(&path, data))
+            .is_err()
+        {
+            self.error(client_id, extra, 500, "fake-tdjson cannot write the file");
+            return;
+        }
+        let file = scenario::file(id, path.to_str(), data.len() as i64);
+        if delay.is_zero() {
+            self.emit(client_id, enums::File::File(file.clone()), extra);
+            self.update(client_id, enums::Update::File(types::UpdateFile { file }));
+            return;
+        }
+        // As TDLib: the answer tells that the download has begun (or,
+        // when asked to wait, that it is done), its end is an update.
+        self.downloads
+            .insert(id, (Instant::now() + delay, file.clone()));
+        if request["synchronous"].as_bool() == Some(true) {
+            self.emit_later(client_id, enums::File::File(file.clone()), extra, delay);
+        } else {
+            let mut active = scenario::file(id, None, file.size);
+            active.local.is_downloading_active = true;
+            self.emit(client_id, enums::File::File(active), extra);
+        }
+        let update = enums::Update::File(types::UpdateFile { file });
+        self.update_later(client_id, update, delay);
+    }
+
+    fn get_file(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let id = request["file_id"].as_i64().unwrap_or_default() as i32;
+        let file = self.finished_download(id);
+        let file = file.unwrap_or_else(|| scenario::file(id, None, 137_000));
+        self.emit(client_id, enums::File::File(file), extra);
+    }
+
+    /// The file with the given id, if its download is done.
+    fn finished_download(&self, id: i32) -> Option<types::File> {
+        let (done_at, file) = self.downloads.get(&id)?;
+        (*done_at <= Instant::now()).then(|| file.clone())
+    }
+
+    /// Answers a request once `delay` has passed, or at once without one.
+    fn emit_later(
+        &mut self,
+        client_id: i32,
+        object: impl Serialize,
+        extra: Option<&Value>,
+        delay: Duration,
+    ) {
+        if delay.is_zero() {
+            return self.emit(client_id, object, extra);
+        }
+        let mut value = serde_json::to_value(object).expect("serializable TDLib object");
+        value["@client_id"] = json!(client_id);
+        if let Some(extra) = extra {
+            value["@extra"] = extra.clone();
+        }
+        self.held.push_back((Instant::now() + delay, value.to_string()));
+    }
+
+    /// Sends an update once `delay` has passed.
+    fn update_later(&mut self, client_id: i32, update: enums::Update, delay: Duration) {
+        let mut value = serde_json::to_value(update).expect("serializable TDLib object");
+        value["@client_id"] = json!(client_id);
+        self.held.push_back((Instant::now() + delay, value.to_string()));
     }
 
     fn emit(&mut self, client_id: i32, object: impl Serialize, extra: Option<&Value>) {
@@ -295,9 +447,13 @@ impl Engine {
         }
 
         if let Some(failure) = self.scenario.fail.get(&type_).cloned() {
-            self.log_request(client_id, &request, true);
-            self.error(client_id, extra.as_ref(), failure.code, &failure.message);
-            return;
+            let failed = self.failures.entry(type_.clone()).or_default();
+            if failure.times.is_none_or(|times| *failed < times) {
+                *failed += 1;
+                self.log_request(client_id, &request, true);
+                self.error(client_id, extra.as_ref(), failure.code, &failure.message);
+                return;
+            }
         }
 
         let supported = self.handle(client_id, &type_, &request, extra.as_ref());
@@ -426,6 +582,7 @@ impl Engine {
                     unread_count,
                 }),
             );
+            self.send_unread_chat_counts(client_id);
         }
         let unread_mention_count = self.unread_mention_count(chat_id);
         for message_id in read_mentions {
@@ -468,6 +625,36 @@ impl Engine {
                 last_read_inbox_message_id: newest_viewed,
                 last_read_outbox_message_id: 0,
                 unread_mention_count: self.topic_unread_mention_count(chat_id, spec.id),
+                unread_reaction_count: 0,
+                unread_poll_vote_count: 0,
+                notification_settings: scenario::notification_settings(),
+                draft_message: None,
+            }),
+        );
+    }
+
+    /// As TDLib, which replaces a topic with the one the server sends and
+    /// tells so with `updateForumTopic`, before it answers the request that
+    /// fetched the topic.
+    fn send_forum_topic_update(&mut self, client_id: i32, chat_id: i64, topic: &types::ForumTopic) {
+        // The name and the icon of a topic are told when TDLib learns them.
+        if self.announced_topics.insert((chat_id, topic.info.forum_topic_id)) {
+            self.update(
+                client_id,
+                enums::Update::ForumTopicInfo(types::UpdateForumTopicInfo {
+                    info: topic.info.clone(),
+                }),
+            );
+        }
+        self.update(
+            client_id,
+            enums::Update::ForumTopic(types::UpdateForumTopic {
+                chat_id,
+                forum_topic_id: topic.info.forum_topic_id,
+                is_pinned: topic.is_pinned,
+                last_read_inbox_message_id: topic.last_read_inbox_message_id,
+                last_read_outbox_message_id: topic.last_read_outbox_message_id,
+                unread_mention_count: topic.unread_mention_count,
                 unread_reaction_count: 0,
                 unread_poll_vote_count: 0,
                 notification_settings: scenario::notification_settings(),
@@ -530,8 +717,15 @@ impl Engine {
                 self.ok(client_id, extra);
                 self.view_messages(client_id, chat_id, &ids, &source);
             }
-            "setLogVerbosityLevel" | "setOption" | "openChat" | "closeChat"
-            | "sendChatAction" | "setChatDraftMessage" | "toggleChatIsMarkedAsUnread"
+            "openChat" => {
+                if self.scenario.history_first_page > 0 {
+                    let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                    self.short_history.insert(chat_id);
+                }
+                self.ok(client_id, extra);
+            }
+            "setLogVerbosityLevel" | "setOption" | "closeChat"
+            | "sendChatAction" | "toggleChatIsMarkedAsUnread"
             | "toggleChatIsPinned" | "setChatNotificationSettings" | "addRecentlyFoundChat"
             | "optimizeStorage" => self.ok(client_id, extra),
 
@@ -562,7 +756,9 @@ impl Engine {
                                     },
                                     min_user_age: 0,
                                     show_popup: false,
-                                },
+                                }
+                                // An Option with a newer TDLib
+                                .into(),
                             },
                         ),
                     ),
@@ -807,6 +1003,17 @@ impl Engine {
             "createPrivateChat" => {
                 let user_id = request["user_id"].as_i64().unwrap_or_default();
                 match self.scenario.chats.iter().find(|c| c.with.id == user_id).cloned() {
+                    // The Saved Messages, which are in no chat list until
+                    // something is saved.
+                    None if user_id == self.scenario.me.id => {
+                        let chat = scenario::unlisted_chat(&self.scenario.me);
+                        self.messages.entry(chat.id).or_default();
+                        self.update(
+                            client_id,
+                            enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                        );
+                        self.emit(client_id, enums::Chat::Chat(chat), extra);
+                    }
                     Some(spec) => {
                         let chat = scenario::private_chat(&spec, 0);
                         self.update(
@@ -865,15 +1072,22 @@ impl Engine {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let from = request["from_message_id"].as_i64().unwrap_or_default();
                 let offset = request["offset"].as_i64().unwrap_or_default();
-                let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                let mut limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                // TDLib answers with the messages it has in memory, if any:
+                // for a chat that was just opened, often only the newest.
+                if self.short_history.remove(&chat_id) {
+                    limit = limit.min(self.scenario.history_first_page);
+                }
                 let messages = self.history(chat_id, from, offset, limit);
-                self.emit(
+                let delay = Duration::from_millis(self.scenario.history_delay_ms);
+                self.emit_later(
                     client_id,
                     enums::Messages::Messages(types::Messages {
                         total_count: messages.len() as i32,
                         messages: messages.into_iter().map(Some).collect(),
                     }),
                     extra,
+                    delay,
                 );
             }
             // The newest first, from `from_message_id` (inclusive) on.
@@ -888,6 +1102,9 @@ impl Engine {
                 // Only the messages of one sender, if given.
                 let sender = &request["sender_id"];
                 let sender_id = sender["user_id"].as_i64().or(sender["chat_id"].as_i64());
+                let topic = request["topic_id"]["forum_topic_id"]
+                    .as_i64()
+                    .and_then(|id| scenario::message_topic(id as i32));
                 let matching: Vec<types::Message> = self
                     .messages
                     .get(&chat_id)
@@ -897,6 +1114,7 @@ impl Engine {
                             .rev()
                             .filter(|m| from == 0 || m.id <= from)
                             .filter(|m| scenario::matches_search_filter(m, filter))
+                            .filter(|m| topic.is_none() || m.topic_id == topic)
                             .filter(|m| {
                                 sender_id.is_none_or(|id| match &m.sender_id {
                                     enums::MessageSender::User(u) => u.user_id == id,
@@ -962,14 +1180,19 @@ impl Engine {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let id = request["message_id"].as_i64().unwrap_or_default();
                 match self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned() {
-                    Some(message) => self.emit(
-                        client_id,
-                        enums::MessageProperties::MessageProperties(scenario::message_properties(
+                    Some(message) => {
+                        let mut properties = scenario::message_properties(
                             &message,
                             &self.scenario.undeletable_for_all,
-                        )),
-                        extra,
-                    ),
+                            &self.scenario.uneditable,
+                        );
+                        properties.can_recognize_speech &= !self.scenario.no_speech_recognition;
+                        self.emit(
+                            client_id,
+                            enums::MessageProperties::MessageProperties(properties),
+                            extra,
+                        )
+                    }
                     None => self.error(client_id, extra, 404, "Not Found"),
                 }
             }
@@ -987,29 +1210,8 @@ impl Engine {
                 enums::Countries::Countries(types::Countries { countries: vec![] }),
                 extra,
             ),
-            "downloadFile" => {
-                let id = request["file_id"].as_i64().unwrap_or_default() as i32;
-                let (name, data) = if self.is_sticker_file(id) {
-                    (format!("{id}.json"), EMOJI)
-                } else if self.is_animation_file(id) {
-                    (format!("{id}.webm"), ANIMATION)
-                } else if self.is_animation_thumbnail_file(id) {
-                    (format!("{id}.mp4"), ANIMATION)
-                } else {
-                    (format!("{id}.png"), PHOTO)
-                };
-                let path = self.files_dir.join(name);
-                if std::fs::create_dir_all(&self.files_dir)
-                    .and_then(|_| std::fs::write(&path, data))
-                    .is_err()
-                {
-                    self.error(client_id, extra, 500, "fake-tdjson cannot write the file");
-                    return true;
-                }
-                let file = scenario::file(id, path.to_str(), data.len() as i64);
-                self.emit(client_id, enums::File::File(file.clone()), extra);
-                self.update(client_id, enums::Update::File(types::UpdateFile { file }));
-            }
+            "downloadFile" => self.download_file(client_id, request, extra),
+            "getFile" => self.get_file(client_id, request, extra),
             "addMessageReaction" | "removeMessageReaction" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let message_id = request["message_id"].as_i64().unwrap_or_default();
@@ -1046,6 +1248,48 @@ impl Engine {
                     }),
                 );
             }
+            "setPollAnswer" | "stopPoll" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let message_id = request["message_id"].as_i64().unwrap_or_default();
+                let Some(poll) = self.polls.get_mut(&(chat_id, message_id)) else {
+                    self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+                    return true;
+                };
+                if poll.closed {
+                    self.error(client_id, extra, 400, "POLL_CLOSED");
+                    return true;
+                }
+                if type_ == "stopPoll" {
+                    poll.closed = true;
+                } else {
+                    poll.chosen = request["option_ids"]
+                        .as_array()
+                        .map(|ids| ids.iter().filter_map(Value::as_i64).map(|id| id as i32).collect())
+                        .unwrap_or_default();
+                }
+                let poll = poll.clone();
+                let Some(message) =
+                    self.messages.get_mut(&chat_id).and_then(|m| m.get_mut(&message_id))
+                else {
+                    self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+                    return true;
+                };
+                let question = match &message.content {
+                    enums::MessageContent::MessagePoll(data) => data.poll.question.text.clone(),
+                    _ => String::new(),
+                };
+                message.content = scenario::poll_content(&question, &poll);
+                let new_content = message.content.clone();
+                self.ok(client_id, extra);
+                self.update(
+                    client_id,
+                    enums::Update::MessageContent(types::UpdateMessageContent {
+                        chat_id,
+                        message_id,
+                        new_content,
+                    }),
+                );
+            }
             "getMessageAvailableReactions" => {
                 let reactions =
                     enums::AvailableReactions::AvailableReactions(scenario::available_reactions());
@@ -1069,6 +1313,41 @@ impl Engine {
                     }
                     _ => self.error(client_id, extra, 400, "USER_NOT_PARTICIPANT"),
                 }
+            }
+            // The private chat of a user has the id of the user, and follows
+            // whether they are blocked.
+            "setMessageSenderBlockList" => {
+                let Some(user_id) = request["sender_id"]["user_id"].as_i64() else {
+                    return false;
+                };
+                let block_list = (!request["block_list"].is_null())
+                    .then(|| serde_json::from_value::<enums::BlockList>(request["block_list"].clone()).ok())
+                    .flatten();
+                self.update(
+                    client_id,
+                    enums::Update::ChatBlockList(types::UpdateChatBlockList {
+                        chat_id: user_id,
+                        block_list,
+                    }),
+                );
+                self.ok(client_id, extra);
+            }
+            // As the server does for a chat without the action bar to report
+            // spam: the user chooses why, then it is reported.
+            "reportChat" => {
+                let result = if request["option_id"].as_str().unwrap_or_default().is_empty() {
+                    json!({
+                        "@type": "reportChatResultOptionRequired",
+                        "title": "Report",
+                        "options": [
+                            { "@type": "reportOption", "id": "b3RoZXI=", "text": "Other" },
+                            { "@type": "reportOption", "id": "c3BhbQ==", "text": "Spam" },
+                        ],
+                    })
+                } else {
+                    json!({ "@type": "reportChatResultOk" })
+                };
+                self.emit(client_id, result, extra);
             }
             "banChatMember" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
@@ -1146,6 +1425,31 @@ impl Engine {
                 self.emit(client_id, enums::Chat::Chat(chat), extra);
             }
             // A group without bots, nor anything else of interest.
+            // As TDLib, with fewer gifts than asked for whenever it likes:
+            // four at a time, so that a profile needs a second page.
+            "getReceivedGifts" => {
+                let owner = request["owner_id"]["user_id"].as_i64().unwrap_or_default();
+                let gifts = self
+                    .scenario
+                    .gifts
+                    .get(&owner.to_string())
+                    .cloned()
+                    .unwrap_or_default();
+                let offset: usize = request["offset"]
+                    .as_str()
+                    .and_then(|offset| offset.parse().ok())
+                    .unwrap_or_default();
+                let limit = request["limit"].as_u64().unwrap_or_default().min(4) as usize;
+                let end = (offset + limit).min(gifts.len());
+                let page = json!({
+                    "@type": "receivedGifts",
+                    "total_count": gifts.len(),
+                    "gifts": gifts.get(offset..end).unwrap_or_default(),
+                    "are_notifications_enabled": false,
+                    "next_offset": if end < gifts.len() { end.to_string() } else { String::new() },
+                });
+                self.emit(client_id, page, extra);
+            }
             "getSupergroupFullInfo" => {
                 let info = enums::SupergroupFullInfo::SupergroupFullInfo(types::SupergroupFullInfo {
                     photo: None,
@@ -1198,23 +1502,38 @@ impl Engine {
             }
             "getForumTopics" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
-                // All the topics are on the first page.
-                let topics = if request["offset_forum_topic_id"].as_i64().unwrap_or_default() == 0 {
-                    self.forum_topics(chat_id)
-                } else {
-                    vec![]
+                let limit = request["limit"].as_i64().unwrap_or(100).max(0) as usize;
+                let offset_topic = request["offset_forum_topic_id"].as_i64().unwrap_or_default();
+                let all = self.forum_topics(chat_id);
+                // The page after the topic of the offset. As TDLib, the
+                // offsets of the next page are the ones of the last topic of
+                // this page, also on the last page: only an empty page tells
+                // that there are no more topics.
+                let start = match offset_topic {
+                    0 => 0,
+                    id => all
+                        .iter()
+                        .position(|t| i64::from(t.info.forum_topic_id) == id)
+                        .map_or(all.len(), |position| position + 1),
                 };
-                self.emit(
-                    client_id,
-                    enums::ForumTopics::ForumTopics(types::ForumTopics {
-                        total_count: topics.len() as i32,
-                        topics,
-                        next_offset_date: 0,
-                        next_offset_message_id: 0,
-                        next_offset_forum_topic_id: 0,
-                    }),
-                    extra,
-                );
+                let topics: Vec<types::ForumTopic> =
+                    all.iter().skip(start).take(limit).cloned().collect();
+                let last = topics.last();
+                let page = types::ForumTopics {
+                    total_count: all.len() as i32,
+                    next_offset_date: last
+                        .and_then(|t| t.last_message.as_ref())
+                        .map_or(0, |m| m.date),
+                    next_offset_message_id: last
+                        .and_then(|t| t.last_message.as_ref())
+                        .map_or(0, |m| m.id),
+                    next_offset_forum_topic_id: last.map_or(0, |t| t.info.forum_topic_id),
+                    topics,
+                };
+                for topic in &page.topics {
+                    self.send_forum_topic_update(client_id, chat_id, topic);
+                }
+                self.emit(client_id, enums::ForumTopics::ForumTopics(page), extra);
             }
             // Only the icons of the topics have stickers; the app keeps the
             // place of any other custom emoji empty.
@@ -1244,7 +1563,10 @@ impl Engine {
                     .into_iter()
                     .find(|t| t.info.forum_topic_id == id)
                 {
-                    Some(topic) => self.emit(client_id, enums::ForumTopic::ForumTopic(topic), extra),
+                    Some(topic) => {
+                        self.send_forum_topic_update(client_id, chat_id, &topic);
+                        self.emit(client_id, enums::ForumTopic::ForumTopic(topic), extra)
+                    }
                     None => self.error(client_id, extra, 400, "Topic not found"),
                 }
             }
@@ -1276,6 +1598,16 @@ impl Engine {
                         } else {
                             scenario::private_chat(&spec, last_read)
                         };
+                        chat.unread_count = self.chat_unread_count(&spec);
+                        chat.draft_message = self.drafts.get(&chat_id).cloned();
+                        chat.chat_lists = vec![enums::ChatList::Main];
+                        chat.chat_lists.extend(
+                            self.scenario
+                                .folders
+                                .iter()
+                                .filter(|folder| folder.chats.contains(&chat_id))
+                                .map(|folder| scenario::folder_position(folder.id, 1).list),
+                        );
                         chat.last_message =
                             self.messages.get(&chat_id).and_then(|m| m.values().next_back().cloned());
                         self.emit(client_id, enums::Chat::Chat(chat), extra);
@@ -1285,11 +1617,19 @@ impl Engine {
             }
             "getChats" => {
                 let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
-                let chat_ids: Vec<i64> = if request["chat_list"]["@type"] == "chatListMain" {
-                    self.scenario.chats.iter().map(|c| c.with.id).take(limit).collect()
-                } else {
-                    Vec::new()
-                };
+                let folder_id = request["chat_list"]["chat_folder_id"].as_i64();
+                let folder = folder_id.and_then(|id| {
+                    self.scenario.folders.iter().find(|folder| i64::from(folder.id) == id)
+                });
+                let is_main = request["chat_list"]["@type"] == "chatListMain";
+                let chat_ids: Vec<i64> = self
+                    .scenario
+                    .chats
+                    .iter()
+                    .map(|c| c.with.id)
+                    .filter(|id| is_main || folder.is_some_and(|folder| folder.chats.contains(id)))
+                    .take(limit)
+                    .collect();
                 self.emit(
                     client_id,
                     enums::Chats::Chats(types::Chats {
@@ -1302,12 +1642,194 @@ impl Engine {
             "editMessageText" => self.edit_message_text(client_id, request, extra),
             "forwardMessages" => self.forward_messages(client_id, request, extra),
             "deleteMessages" => self.delete_messages(client_id, request, extra),
+            // As TDLib: the change comes as `updateMessageIsPinned`.
+            "pinChatMessage" | "unpinChatMessage" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let id = request["message_id"].as_i64().unwrap_or_default();
+                let is_pinned = type_ == "pinChatMessage";
+                if self.set_pinned(client_id, chat_id, &[id], is_pinned) {
+                    self.ok(client_id, extra);
+                } else {
+                    self.error(client_id, extra, 400, "MESSAGE_ID_INVALID");
+                }
+            }
+            "unpinAllChatMessages" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let ids: Vec<i64> = self
+                    .messages
+                    .get(&chat_id)
+                    .map(|messages| messages.values().filter(|m| m.is_pinned).map(|m| m.id).collect())
+                    .unwrap_or_default();
+                self.set_pinned(client_id, chat_id, &ids, false);
+                self.ok(client_id, extra);
+            }
             "close" => {
                 self.ok(client_id, extra);
                 self.auth_state(client_id, enums::AuthorizationState::Closing);
                 self.auth_state(client_id, enums::AuthorizationState::Closed);
             }
+            _ => return self.handle_more(client_id, type_, request, extra),
+        }
+        true
+    }
+
+    /// More of [`Self::handle`], the requests of the MCP server above all: in
+    /// a debug build every request adds to the stack of the function.
+    fn handle_more(
+        &mut self,
+        client_id: i32,
+        type_: &str,
+        request: &Value,
+        extra: Option<&Value>,
+    ) -> bool {
+        match type_ {
+            "setChatDraftMessage" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                match serde_json::from_value(request["draft_message"].clone()) {
+                    Ok(draft) => self.drafts.insert(chat_id, draft),
+                    Err(_) => self.drafts.remove(&chat_id),
+                };
+                self.ok(client_id, extra);
+            }
+            "getChatFolder" => {
+                let id = request["chat_folder_id"].as_i64().unwrap_or_default();
+                match self.scenario.folders.iter().find(|folder| i64::from(folder.id) == id) {
+                    Some(folder) => {
+                        let folder = json!({
+                            "@type": "chatFolder",
+                            "name": {
+                                "@type": "chatFolderName",
+                                "text": { "@type": "formattedText", "text": folder.name, "entities": [] },
+                                "animate_custom_emoji": false,
+                            },
+                            "icon": { "@type": "chatFolderIcon", "name": "Custom" },
+                            "color_id": -1,
+                            "is_shareable": false,
+                            "pinned_chat_ids": [],
+                            "included_chat_ids": folder.chats,
+                            "excluded_chat_ids": [],
+                            "exclude_muted": false,
+                            "exclude_read": false,
+                            "exclude_archived": true,
+                            "include_contacts": false,
+                            "include_non_contacts": false,
+                            "include_bots": true,
+                            "include_groups": false,
+                            "include_channels": false,
+                        });
+                        self.emit(client_id, folder, extra);
+                    }
+                    None => self.error(client_id, extra, 400, "Chat folder not found"),
+                }
+            }
+            "getSupergroup" => {
+                let id = request["supergroup_id"].as_i64().unwrap_or_default();
+                match self.supergroups.get(&id).cloned() {
+                    Some(group) => self.emit(client_id, enums::Supergroup::Supergroup(group), extra),
+                    None => self.error(client_id, extra, 400, "Supergroup not found"),
+                }
+            }
+            // The newest message no later than the date.
+            "getChatMessageByDate" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let date = request["date"].as_i64().unwrap_or_default();
+                let found = self.messages.get(&chat_id).and_then(|messages| {
+                    messages.values().rev().find(|m| i64::from(m.date) <= date).cloned()
+                });
+                match found {
+                    Some(message) => self.emit(client_id, enums::Message::Message(message), extra),
+                    None => self.error(client_id, extra, 404, "Not Found"),
+                }
+            }
+            "searchMessages" => self.search_messages(client_id, request, extra),
+            // Links of the form https://t.me/c/<chat id>/<message id>.
+            "getMessageLinkInfo" => {
+                let url = request["url"].as_str().unwrap_or_default();
+                let mut parts = url.rsplit('/').map(|part| part.parse::<i64>().unwrap_or_default());
+                let id = parts.next().unwrap_or_default();
+                let chat_id = parts.next().unwrap_or_default();
+                let message = self.messages.get(&chat_id).and_then(|m| m.get(&id)).cloned();
+                let info = json!({
+                    "@type": "messageLinkInfo",
+                    "is_public": false,
+                    "chat_id": if self.messages.contains_key(&chat_id) { chat_id } else { 0 },
+                    "topic_id": null,
+                    "message": message.map(enums::Message::Message),
+                    "media_timestamp": 0,
+                    "checklist_task_id": 0,
+                    "poll_option_id": "",
+                    "for_album": false,
+                });
+                self.emit(client_id, info, extra);
+            }
+            // As TDLib, answers at once and recognizes afterwards.
+            "recognizeSpeech" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let id = request["message_id"].as_i64().unwrap_or_default();
+                let message = self.messages.get_mut(&chat_id).and_then(|m| m.get_mut(&id));
+                let Some(enums::MessageContent::MessageVoiceNote(content)) =
+                    message.map(|message| &mut message.content)
+                else {
+                    self.error(client_id, extra, 400, "Message can't be recognized");
+                    return true;
+                };
+                if content.caption.text == "Too long" {
+                    self.error(client_id, extra, 400, "MSG_VOICE_TOO_LONG");
+                    return true;
+                }
+                content.voice_note.speech_recognition_result = Some(
+                    enums::SpeechRecognitionResult::Pending(types::SpeechRecognitionResultPending {
+                        partial_text: "Call me".to_owned(),
+                    }),
+                );
+                let partial = content.clone();
+                content.voice_note.speech_recognition_result =
+                    Some(enums::SpeechRecognitionResult::Text(types::SpeechRecognitionResultText {
+                        text: "Call me at 137".to_owned(),
+                    }));
+                let done = content.clone();
+                self.ok(client_id, extra);
+                let update = |content| {
+                    enums::Update::MessageContent(types::UpdateMessageContent {
+                        chat_id,
+                        message_id: id,
+                        new_content: enums::MessageContent::MessageVoiceNote(content),
+                    })
+                };
+                self.update(client_id, update(partial));
+                self.update_later(client_id, update(done), Duration::from_millis(1500));
+            }
+            "sendMessageAlbum" => self.send_album(client_id, request, extra),
             _ => return false,
+        }
+        true
+    }
+
+    /// Pins or unpins the messages `ids` of the chat `chat_id` and tells the
+    /// app. Returns whether they all exist.
+    fn set_pinned(&mut self, client_id: i32, chat_id: i64, ids: &[i64], is_pinned: bool) -> bool {
+        let mut changed = Vec::new();
+        let Some(messages) = self.messages.get_mut(&chat_id) else {
+            return false;
+        };
+        for id in ids {
+            let Some(message) = messages.get_mut(id) else {
+                return false;
+            };
+            if message.is_pinned != is_pinned {
+                message.is_pinned = is_pinned;
+                changed.push(*id);
+            }
+        }
+        for message_id in changed {
+            self.update(
+                client_id,
+                enums::Update::MessageIsPinned(types::UpdateMessageIsPinned {
+                    chat_id,
+                    message_id,
+                    is_pinned,
+                }),
+            );
         }
         true
     }
@@ -1395,9 +1917,63 @@ impl Engine {
         self.emit(client_id, members, extra);
     }
 
+    /// The unread count of a chat as TDLib keeps it. The one of a forum
+    /// does not follow the reads of its topics: it stays as the server
+    /// sent it with the chat.
+    fn chat_unread_count(&self, spec: &scenario::ChatSpec) -> i32 {
+        if spec.forum.is_some() {
+            return spec.unread;
+        }
+        let last_read = self.last_read.get(&spec.with.id).copied().unwrap_or_default();
+        self.messages.get(&spec.with.id).map_or(0, |messages| {
+            messages
+                .range(last_read + 1..)
+                .filter(|(_, m)| !m.is_outgoing)
+                .count() as i32
+        })
+    }
+
+    /// `updateUnreadChatCount` of the main chat list and of every folder:
+    /// as in TDLib, the chats of the list whose own unread count is not 0.
+    fn send_unread_chat_counts(&mut self, client_id: i32) {
+        let chats = self.scenario.chats.clone();
+        let unread: Vec<i64> = chats
+            .iter()
+            .filter(|spec| self.chat_unread_count(spec) > 0)
+            .map(|spec| spec.with.id)
+            .collect();
+        let mut lists = vec![(enums::ChatList::Main, chats.len(), unread.len())];
+        for folder in &self.scenario.folders {
+            lists.push((
+                enums::ChatList::Folder(types::ChatListFolder {
+                    chat_folder_id: folder.id,
+                }),
+                folder.chats.len(),
+                unread.iter().filter(|id| folder.chats.contains(id)).count(),
+            ));
+        }
+        for (chat_list, total_count, unread_count) in lists {
+            self.update(
+                client_id,
+                enums::Update::UnreadChatCount(types::UpdateUnreadChatCount {
+                    chat_list,
+                    total_count: total_count as i32,
+                    unread_count: unread_count as i32,
+                    unread_unmuted_count: unread_count as i32,
+                    marked_as_unread_count: 0,
+                    marked_as_unread_unmuted_count: 0,
+                }),
+            );
+        }
+    }
+
     fn send_chats(&mut self, client_id: i32) {
         let chats = self.scenario.chats.clone();
         let count = chats.len() as i64;
+        if !self.scenario.folders.is_empty() {
+            let folders = scenario::chat_folders(&self.scenario.folders);
+            self.update(client_id, enums::Update::ChatFolders(folders));
+        }
         for (i, spec) in chats.iter().enumerate() {
             if let Some(forum) = &spec.forum {
                 let user = scenario::user(&forum.author);
@@ -1436,16 +2012,23 @@ impl Engine {
             self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
 
             // The first chat of the scenario is on top.
-            let position = scenario::main_position(count - i as i64);
+            let order = count - i as i64;
+            let mut positions = vec![scenario::main_position(order)];
+            for folder in &self.scenario.folders {
+                if folder.chats.contains(&spec.with.id) {
+                    positions.push(scenario::folder_position(folder.id, order));
+                }
+            }
             self.update(
                 client_id,
                 enums::Update::ChatLastMessage(types::UpdateChatLastMessage {
                     chat_id: spec.with.id,
                     last_message: last,
-                    positions: vec![position],
+                    positions,
                 }),
             );
         }
+        self.send_unread_chat_counts(client_id);
     }
 
     /// The messages of a chat like `getChatHistory`: from `from` (the newest
@@ -1455,7 +2038,8 @@ impl Engine {
     /// of the icon of a topic.
     fn is_sticker_file(&self, file_id: i32) -> bool {
         let topic_icon_files = scenario::topic_icon_file_id(1)..scenario::topic_icon_file_id(10_000);
-        (topic_icon_files.contains(&file_id)
+        scenario::GIFT_STICKER_FILES.contains(&file_id)
+            || (topic_icon_files.contains(&file_id)
             && self.topic_icon(file_id - scenario::topic_icon_file_id(0)).is_some())
             || self.messages
             .values()
@@ -1478,6 +2062,19 @@ impl Engine {
                 }
                 _ => false,
             })
+    }
+
+    /// Whether the scenario wants the download of this thumbnail to fail.
+    fn is_failing_thumbnail_file(&self, file_id: i32) -> bool {
+        self.scenario.chats.iter().any(|chat| {
+            chat.messages.iter().any(|m| {
+                m.animation_thumbnail == scenario::AnimationThumbnail::Fails
+                    && scenario::animation_thumbnail_file_id(scenario::photo_file_id(
+                        chat.with.id,
+                        m.id,
+                    )) == file_id
+            })
+        })
     }
 
     /// Whether the file is the thumbnail of an animation of a message.
@@ -1712,12 +2309,52 @@ impl Engine {
         self.ok(client_id, extra);
     }
 
-    fn send_message(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+    /// The messages of all chats, the newest first; the offset is the number
+    /// of the messages before the page.
+    fn search_messages(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let query = request["query"].as_str().unwrap_or_default().to_lowercase();
+        let filter = request["filter"]["@type"].as_str().unwrap_or_default();
+        let offset: usize = request["offset"].as_str().unwrap_or_default().parse().unwrap_or(0);
+        let limit = request["limit"].as_u64().unwrap_or(50) as usize;
+        let min_date = request["min_date"].as_i64().unwrap_or_default();
+        let max_date = match request["max_date"].as_i64() {
+            None | Some(0) => i64::MAX,
+            Some(date) => date,
+        };
+        let mut found: Vec<types::Message> = self
+            .messages
+            .values()
+            .flat_map(|messages| messages.values())
+            .filter(|m| (min_date..=max_date).contains(&i64::from(m.date)))
+            .filter(|m| scenario::matches_search_filter(m, filter))
+            .filter(|m| {
+                let content = serde_json::to_string(&m.content).unwrap_or_default();
+                content.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+        found.sort_by_key(|m| std::cmp::Reverse((m.date, m.chat_id, m.id)));
+        let end = offset.saturating_add(limit);
+        let next_offset = if found.len() > end { end.to_string() } else { String::new() };
+        let page = types::FoundMessages {
+            total_count: found.len() as i32,
+            messages: found.into_iter().skip(offset).take(limit).collect(),
+            next_offset,
+        };
+        self.emit(client_id, enums::FoundMessages::FoundMessages(page), extra);
+    }
+
+    /// The pending and the sent message of a request to send `content`, or
+    /// why the fake does not send it.
+    fn outgoing(
+        &mut self,
+        request: &Value,
+        content: &Value,
+        album_id: i64,
+    ) -> Result<(types::Message, types::Message), &'static str> {
         let chat_id = request["chat_id"].as_i64().unwrap_or_default();
-        let content = &request["input_message_content"];
         if !self.messages.contains_key(&chat_id) {
-            self.error(client_id, extra, 400, "fake-tdjson only sends to known chats");
-            return;
+            return Err("fake-tdjson only sends to known chats");
         }
         let me = self.scenario.me.id;
         let date = self.scenario.now + 1;
@@ -1741,17 +2378,20 @@ impl Engine {
                 let name = local_name("document");
                 (caption.clone(), Some(scenario::document_content(file_id, &name, &caption)))
             }
-            _ => {
-                self.error(client_id, extra, 400, "fake-tdjson cannot send this content");
-                return;
+            Some("inputMessageVoiceNote") => {
+                (caption.clone(), Some(scenario::voice_note_content(file_id, 1, &caption)))
             }
+            _ => return Err("fake-tdjson cannot send this content"),
         };
         let topic = request["topic_id"]["forum_topic_id"]
             .as_i64()
             .and_then(|id| scenario::message_topic(id as i32));
         // A reply to a message (message_id 0 is no reply)
         let reply_to = match request["reply_to"]["message_id"].as_i64() {
-            Some(id) if id != 0 => Some(scenario::reply_to(chat_id, id)),
+            Some(id) if id != 0 => {
+                let quote = &request["reply_to"]["quote"];
+                Some(scenario::reply_to_quote(chat_id, id, quote))
+            }
             _ => None,
         };
         let build = |id, sending_state| {
@@ -1761,37 +2401,100 @@ impl Engine {
             }
             message.reply_to = reply_to.clone();
             message.topic_id = topic.clone();
+            message.media_album_id = album_id;
             message
         };
-
-        let pending_id = self.next_pending_id;
-        self.next_pending_id += 1;
         let pending = build(
-            pending_id,
+            self.next_pending_id,
             Some(enums::MessageSendingState::Pending(
                 types::MessageSendingStatePending { sending_id: 0 },
             )),
         );
-        self.emit(client_id, enums::Message::Message(pending.clone()), extra);
-        self.update(
-            client_id,
-            enums::Update::NewMessage(types::UpdateNewMessage { message: pending }),
-        );
-
-        let id = self.next_sent_id;
+        self.next_pending_id += 1;
+        let sent = build(self.next_sent_id, None);
         self.next_sent_id += 1;
-        let sent = build(id, None);
-        self.messages.get_mut(&chat_id).unwrap().insert(id, sent.clone());
+        Ok((pending, sent))
+    }
+
+    /// Tells the app of a message it sent, after the answer to the request.
+    fn deliver(&mut self, client_id: i32, pending: types::Message, sent: types::Message) {
+        let old_message_id = pending.id;
+        let is_text = matches!(sent.content, enums::MessageContent::MessageText(_));
+        let refused = match &sent.content {
+            enums::MessageContent::MessageText(content) => {
+                self.scenario.refused_texts.contains(&content.text.text)
+            }
+            _ => false,
+        };
         self.update(
             client_id,
-            enums::Update::MessageSendSucceeded(types::UpdateMessageSendSucceeded {
-                message: sent,
-                old_message_id: pending_id,
-            }),
+            enums::Update::NewMessage(types::UpdateNewMessage { message: pending.clone() }),
         );
+        if refused {
+            let error = types::Error {
+                code: 400,
+                message: "CHAT_WRITE_FORBIDDEN".to_owned(),
+            };
+            self.update(
+                client_id,
+                enums::Update::MessageSendFailed(types::UpdateMessageSendFailed {
+                    message: pending,
+                    old_message_id,
+                    error,
+                }),
+            );
+            return;
+        }
+        self.messages.get_mut(&sent.chat_id).unwrap().insert(sent.id, sent.clone());
+        let succeeded = enums::Update::MessageSendSucceeded(types::UpdateMessageSendSucceeded {
+            message: sent,
+            old_message_id,
+        });
+        if !is_text && self.scenario.upload_ms > 0 {
+            let delay = Duration::from_millis(self.scenario.upload_ms);
+            self.update_later(client_id, succeeded, delay);
+        } else {
+            self.update(client_id, succeeded);
+        }
+    }
 
-        let events = self.remote_events(|event| event.after_sent == text);
-        self.play_remote_events(client_id, events);
+    fn send_message(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let content = &request["input_message_content"];
+        match self.outgoing(request, content, 0) {
+            Ok((pending, sent)) => {
+                self.emit(client_id, enums::Message::Message(pending.clone()), extra);
+                self.deliver(client_id, pending, sent);
+                let text = content["text"]["text"]
+                    .as_str()
+                    .or(content["caption"]["text"].as_str())
+                    .unwrap_or_default();
+                let events = self.remote_events(|event| event.after_sent == text);
+                self.play_remote_events(client_id, events);
+            }
+            Err(e) => self.error(client_id, extra, 400, e),
+        }
+    }
+
+    fn send_album(&mut self, client_id: i32, request: &Value, extra: Option<&Value>) {
+        let album_id = self.next_pending_id;
+        let contents = request["input_message_contents"].as_array().cloned().unwrap_or_default();
+        let messages: Result<Vec<_>, _> = contents
+            .iter()
+            .map(|content| self.outgoing(request, content, album_id))
+            .collect();
+        match messages {
+            Ok(messages) => {
+                let album = types::Messages {
+                    total_count: messages.len() as i32,
+                    messages: messages.iter().map(|(pending, _)| Some(pending.clone())).collect(),
+                };
+                self.emit(client_id, enums::Messages::Messages(album), extra);
+                for (pending, sent) in messages {
+                    self.deliver(client_id, pending, sent);
+                }
+            }
+            Err(e) => self.error(client_id, extra, 400, e),
+        }
     }
 
     fn remote_events(&self, when: impl Fn(&scenario::RemoteEvent) -> bool) -> Vec<scenario::RemoteEvent> {
@@ -1901,6 +2604,7 @@ impl Engine {
                 }),
             );
         }
+        self.send_unread_chat_counts(client_id);
     }
 }
 
@@ -1970,7 +2674,8 @@ pub extern "C" fn td_receive(timeout: c_double) -> *const c_char {
         if now >= deadline {
             return std::ptr::null();
         }
-        guard = WAKE.wait_timeout(guard, deadline - now).unwrap().0;
+        let until = engine.next_held().map_or(deadline, |at| at.min(deadline));
+        guard = WAKE.wait_timeout(guard, until.saturating_duration_since(now)).unwrap().0;
     }
 }
 
@@ -2068,6 +2773,7 @@ mod tests {
         scenario.fail.insert(
             "viewMessages".into(),
             scenario::Failure {
+                times: None,
                 code: 500,
                 message: "injected".into(),
             },

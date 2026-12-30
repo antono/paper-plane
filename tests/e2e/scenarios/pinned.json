@@ -1,0 +1,362 @@
+{
+  "auth": "ready",
+  "me": {
+    "id": 137,
+    "name": "Test User"
+  },
+  "chats": [
+    {
+      "with": {
+        "id": 1001,
+        "name": "Alice Example"
+      },
+      "messages": [
+        {
+          "id": 1,
+          "text": "Message number 1",
+          "ago": 36000
+        },
+        {
+          "id": 2,
+          "text": "Message number 2",
+          "ago": 35400,
+          "outgoing": true
+        },
+        {
+          "id": 3,
+          "text": "Message number 3",
+          "ago": 34800
+        },
+        {
+          "id": 4,
+          "text": "Message number 4",
+          "ago": 34200,
+          "outgoing": true
+        },
+        {
+          "id": 5,
+          "text": "Welcome to the chat",
+          "ago": 33600,
+          "pinned": true
+        },
+        {
+          "id": 6,
+          "text": "Message number 6",
+          "ago": 33000,
+          "outgoing": true
+        },
+        {
+          "id": 7,
+          "text": "Message number 7",
+          "ago": 32400
+        },
+        {
+          "id": 8,
+          "text": "Message number 8",
+          "ago": 31800,
+          "outgoing": true
+        },
+        {
+          "id": 9,
+          "text": "Message number 9",
+          "ago": 31200
+        },
+        {
+          "id": 10,
+          "text": "Message number 10",
+          "ago": 30600,
+          "outgoing": true
+        },
+        {
+          "id": 11,
+          "text": "Message number 11",
+          "ago": 30000
+        },
+        {
+          "id": 12,
+          "text": "Message number 12",
+          "ago": 29400,
+          "outgoing": true
+        },
+        {
+          "id": 13,
+          "text": "Message number 13",
+          "ago": 28800
+        },
+        {
+          "id": 14,
+          "text": "Message number 14",
+          "ago": 28200,
+          "outgoing": true
+        },
+        {
+          "id": 15,
+          "text": "Message number 15",
+          "ago": 27600
+        },
+        {
+          "id": 16,
+          "text": "Message number 16",
+          "ago": 27000,
+          "outgoing": true
+        },
+        {
+          "id": 17,
+          "text": "Message number 17",
+          "ago": 26400
+        },
+        {
+          "id": 18,
+          "text": "Message number 18",
+          "ago": 25800,
+          "outgoing": true
+        },
+        {
+          "id": 19,
+          "text": "Message number 19",
+          "ago": 25200
+        },
+        {
+          "id": 20,
+          "text": "Message number 20",
+          "ago": 24600,
+          "outgoing": true
+        },
+        {
+          "id": 21,
+          "text": "Message number 21",
+          "ago": 24000
+        },
+        {
+          "id": 22,
+          "text": "Message number 22",
+          "ago": 23400,
+          "outgoing": true
+        },
+        {
+          "id": 23,
+          "text": "Message number 23",
+          "ago": 22800
+        },
+        {
+          "id": 24,
+          "text": "Message number 24",
+          "ago": 22200,
+          "outgoing": true
+        },
+        {
+          "id": 25,
+          "text": "Message number 25",
+          "ago": 21600
+        },
+        {
+          "id": 26,
+          "text": "Message number 26",
+          "ago": 21000,
+          "outgoing": true
+        },
+        {
+          "id": 27,
+          "text": "Message number 27",
+          "ago": 20400
+        },
+        {
+          "id": 28,
+          "text": "Message number 28",
+          "ago": 19800,
+          "outgoing": true
+        },
+        {
+          "id": 29,
+          "text": "Message number 29",
+          "ago": 19200
+        },
+        {
+          "id": 30,
+          "text": "The meeting is on Friday",
+          "ago": 18600,
+          "outgoing": true,
+          "pinned": true
+        },
+        {
+          "id": 31,
+          "text": "Message number 31",
+          "ago": 18000
+        },
+        {
+          "id": 32,
+          "text": "Message number 32",
+          "ago": 17400,
+          "outgoing": true
+        },
+        {
+          "id": 33,
+          "text": "Message number 33",
+          "ago": 16800
+        },
+        {
+          "id": 34,
+          "text": "Message number 34",
+          "ago": 16200,
+          "outgoing": true
+        },
+        {
+          "id": 35,
+          "text": "Message number 35",
+          "ago": 15600
+        },
+        {
+          "id": 36,
+          "text": "Message number 36",
+          "ago": 15000,
+          "outgoing": true
+        },
+        {
+          "id": 37,
+          "text": "Message number 37",
+          "ago": 14400
+        },
+        {
+          "id": 38,
+          "text": "Message number 38",
+          "ago": 13800,
+          "outgoing": true
+        },
+        {
+          "id": 39,
+          "text": "Message number 39",
+          "ago": 13200
+        },
+        {
+          "id": 40,
+          "text": "Message number 40",
+          "ago": 12600,
+          "outgoing": true
+        },
+        {
+          "id": 41,
+          "text": "Message number 41",
+          "ago": 12000
+        },
+        {
+          "id": 42,
+          "text": "Message number 42",
+          "ago": 11400,
+          "outgoing": true
+        },
+        {
+          "id": 43,
+          "text": "Message number 43",
+          "ago": 10800
+        },
+        {
+          "id": 44,
+          "text": "Message number 44",
+          "ago": 10200,
+          "outgoing": true
+        },
+        {
+          "id": 45,
+          "text": "Message number 45",
+          "ago": 9600
+        },
+        {
+          "id": 46,
+          "text": "Message number 46",
+          "ago": 9000,
+          "outgoing": true
+        },
+        {
+          "id": 47,
+          "text": "Message number 47",
+          "ago": 8400
+        },
+        {
+          "id": 48,
+          "text": "Message number 48",
+          "ago": 7800,
+          "outgoing": true
+        },
+        {
+          "id": 49,
+          "text": "Message number 49",
+          "ago": 7200
+        },
+        {
+          "id": 50,
+          "text": "Message number 50",
+          "ago": 6600,
+          "outgoing": true
+        },
+        {
+          "id": 51,
+          "text": "Message number 51",
+          "ago": 6000
+        },
+        {
+          "id": 52,
+          "text": "Message number 52",
+          "ago": 5400,
+          "outgoing": true
+        },
+        {
+          "id": 53,
+          "text": "Message number 53",
+          "ago": 4800
+        },
+        {
+          "id": 54,
+          "text": "Message number 54",
+          "ago": 4200,
+          "outgoing": true
+        },
+        {
+          "id": 55,
+          "text": "Message number 55",
+          "ago": 3600
+        },
+        {
+          "id": 56,
+          "text": "Message number 56",
+          "ago": 3000,
+          "outgoing": true
+        },
+        {
+          "id": 57,
+          "text": "Message number 57",
+          "ago": 2400
+        },
+        {
+          "id": 58,
+          "text": "Message number 58",
+          "ago": 1800,
+          "outgoing": true
+        },
+        {
+          "id": 59,
+          "text": "Message number 59",
+          "ago": 1200
+        },
+        {
+          "id": 60,
+          "text": "Message number 60",
+          "ago": 600,
+          "outgoing": true
+        }
+      ]
+    },
+    {
+      "with": {
+        "id": 1002,
+        "name": "Bob Example"
+      },
+      "messages": [
+        {
+          "id": 1,
+          "text": "Bob says hello",
+          "ago": 86400
+        }
+      ]
+    }
+  ]
+}

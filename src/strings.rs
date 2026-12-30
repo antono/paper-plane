@@ -504,8 +504,253 @@ pub(crate) fn message_content(message: &model::Message) -> String {
         MessageGameScore(data) => message_game_score(&data, &chat, &sender),
         MessageContactRegistered => message_contact_registered(&sender),
         MessageVenue(data) => gettext_f("Location, {venue}", &[("venue", &data.venue.title)]),
-        _ => gettext("Unsupported Message"),
+        MessagePoll(data) => gettext_f(
+            // Translators: {question} is the question of a poll
+            "📊 {question}",
+            &[("question", &data.poll.question.text)],
+        ),
+        content @ (MessageGift(_)
+        | MessageUpgradedGift(_)
+        | MessageRefundedUpgradedGift(_)
+        | MessageGiftedPremium(_)
+        | MessagePremiumGiftCode(_)
+        | MessageGiftedStars(_)) => message_gift(&content, message.is_outgoing(), &sender),
+        content => message_service_event(content, &chat, &sender)
+            .unwrap_or_else(|| gettext("Unsupported Message")),
     }
+}
+
+/// Whether `content` is a service message that [`message_service_event`]
+/// describes with a line of text, shown in the chat history as an event.
+pub(crate) fn is_service_event(content: &tdlib::enums::MessageContent) -> bool {
+    use tdlib::enums::MessageContent::*;
+    matches!(
+        content,
+        MessageExpiredVideoNote
+            | MessageExpiredVoiceNote
+            | MessageVideoChatScheduled(_)
+            | MessageVideoChatStarted(_)
+            | MessageVideoChatEnded(_)
+            | MessageInviteVideoChatParticipants(_)
+            | MessagePollOptionAdded(_)
+            | MessagePollOptionDeleted(_)
+            | MessageChatOwnerLeft(_)
+            | MessageChatOwnerChanged(_)
+            | MessageChatHasProtectedContentToggled(_)
+            | MessageChatHasProtectedContentDisableRequested(_)
+            | MessageChatJoinFromCommunity(_)
+            | MessageChatAddedToCommunity(_)
+            | MessageChatRemovedFromCommunity
+            | MessageChatUpgradeTo(_)
+            | MessageChatUpgradeFrom(_)
+            | MessageChatSetBackground(_)
+            | MessageChatSetTheme(_)
+            | MessageChatSetMessageAutoDeleteTime(_)
+            | MessageChatBoost(_)
+            | MessageForumTopicCreated(_)
+            | MessageForumTopicEdited(_)
+            | MessageForumTopicIsClosedToggled(_)
+            | MessageForumTopicIsHiddenToggled(_)
+            | MessageSuggestProfilePhoto(_)
+            | MessageSuggestBirthdate(_)
+            | MessageCustomServiceAction(_)
+            | MessageManagedBotCreated(_)
+            | MessageBotInvite(_)
+            | MessageUnpaidMessagesAllowedByLink
+            | MessageUsersShared(_)
+            | MessageChatShared(_)
+            | MessageBotWriteAccessAllowed(_)
+            | MessageWebAppDataSent(_)
+            | MessagePassportDataSent(_)
+    )
+}
+
+/// The line of text of a service message listed in [`is_service_event`].
+fn message_service_event(
+    content: tdlib::enums::MessageContent,
+    chat: &model::Chat,
+    sender: &model::MessageSender,
+) -> Option<String> {
+    use tdlib::enums::MessageContent::*;
+
+    let is_channel = matches!(
+        chat.chat_type(),
+        model::ChatType::Supergroup(supergroup) if supergroup.is_channel()
+    );
+    let user = |id| user_display_name(&chat.session_().user_or_fetch(id), true);
+    let s = message_sender(sender, true);
+
+    let text = match content {
+        MessageExpiredVideoNote => gettext("Video message has expired"),
+        MessageExpiredVoiceNote => gettext("Voice message has expired"),
+        MessageVideoChatScheduled(data) => {
+            let date = glib::DateTime::from_unix_local(data.start_date.into())
+                // Translators: This is a date and time format, see the GLib docs
+                .and_then(|date| date.format(&gettext("%B %e, %H:%M")))
+                .map(|date| date.to_string())
+                .unwrap_or_default();
+            if is_channel {
+                gettext_f("Live stream scheduled for {date}", &[("date", &date)])
+            } else {
+                gettext_f(
+                    "{sender} scheduled a video chat for {date}",
+                    &[("sender", &s), ("date", &date)],
+                )
+            }
+        }
+        MessageVideoChatStarted(_) if is_channel => gettext("Live stream started"),
+        MessageVideoChatStarted(_) => gettext_f("{sender} started a video chat", &[("sender", &s)]),
+        MessageVideoChatEnded(data) => {
+            let duration = utils::human_friendly_duration(data.duration);
+            if is_channel {
+                gettext_f("Live stream ended ({duration})", &[("duration", &duration)])
+            } else {
+                gettext_f("Video chat ended ({duration})", &[("duration", &duration)])
+            }
+        }
+        MessageInviteVideoChatParticipants(data) => {
+            let users = data
+                .user_ids
+                .into_iter()
+                .map(user)
+                .collect::<Vec<_>>()
+                .join(", ");
+            gettext_f(
+                "{sender} invited {users} to the video chat",
+                &[("sender", &s), ("users", &users)],
+            )
+        }
+        MessagePollOptionAdded(data) => gettext_f(
+            "{sender} added the option \"{option}\" to the poll",
+            &[("sender", &s), ("option", &data.text.text)],
+        ),
+        MessagePollOptionDeleted(data) => gettext_f(
+            "{sender} removed the option \"{option}\" from the poll",
+            &[("sender", &s), ("option", &data.text.text)],
+        ),
+        MessageChatOwnerLeft(data) if data.new_owner_user_id == 0 => {
+            gettext_f("{sender} left the chat as its owner", &[("sender", &s)])
+        }
+        MessageChatOwnerLeft(data) => gettext_f(
+            "{sender} left the chat, {user} is its new owner",
+            &[("sender", &s), ("user", &user(data.new_owner_user_id))],
+        ),
+        MessageChatOwnerChanged(data) => gettext_f(
+            "{user} is the new owner of the chat",
+            &[("user", &user(data.new_owner_user_id))],
+        ),
+        MessageChatHasProtectedContentToggled(data) if data.new_has_protected_content => gettext_f(
+            "{sender} prohibited copying and forwarding messages",
+            &[("sender", &s)],
+        ),
+        MessageChatHasProtectedContentToggled(data) if data.old_has_protected_content => gettext_f(
+            "{sender} allowed copying and forwarding messages",
+            &[("sender", &s)],
+        ),
+        MessageChatHasProtectedContentToggled(_) => {
+            gettext("The request to allow copying and forwarding messages was declined")
+        }
+        MessageChatHasProtectedContentDisableRequested(data) if data.is_expired => {
+            gettext("The request to allow copying and forwarding messages has expired")
+        }
+        MessageChatHasProtectedContentDisableRequested(_) => gettext_f(
+            "{sender} asked to allow copying and forwarding messages",
+            &[("sender", &s)],
+        ),
+        MessageChatJoinFromCommunity(_) => {
+            gettext_f("{sender} joined from a community", &[("sender", &s)])
+        }
+        MessageChatAddedToCommunity(_) => gettext("The chat was added to a community"),
+        MessageChatRemovedFromCommunity => gettext("The chat was removed from a community"),
+        MessageChatUpgradeTo(_) => gettext("The group was upgraded to a supergroup"),
+        MessageChatUpgradeFrom(data) => gettext_f(
+            "The group \"{title}\" was upgraded to a supergroup",
+            &[("title", &data.title)],
+        ),
+        MessageChatSetBackground(data) if data.only_for_self => gettext_f(
+            "{sender} set a new wallpaper for the chat on their side",
+            &[("sender", &s)],
+        ),
+        MessageChatSetBackground(_) => gettext_f(
+            "{sender} set a new wallpaper for the chat",
+            &[("sender", &s)],
+        ),
+        MessageChatSetTheme(data) if data.theme.is_none() => {
+            gettext_f("{sender} disabled the chat theme", &[("sender", &s)])
+        }
+        MessageChatSetTheme(_) => gettext_f("{sender} changed the chat theme", &[("sender", &s)]),
+        MessageChatSetMessageAutoDeleteTime(data) => {
+            let default_of = (data.from_user_id != 0).then(|| user(data.from_user_id));
+            message_chat_set_message_auto_delete_time(
+                data.message_auto_delete_time,
+                &s,
+                default_of.as_deref(),
+            )
+        }
+        MessageChatBoost(data) => ngettext_f(
+            "{sender} boosted the chat",
+            "{sender} boosted the chat {num} times",
+            data.boost_count.max(1) as u32,
+            &[("sender", &s), ("num", &data.boost_count.to_string())],
+        ),
+        MessageForumTopicCreated(data) => gettext_f(
+            "{sender} created the topic \"{name}\"",
+            &[("sender", &s), ("name", &data.name)],
+        ),
+        MessageForumTopicEdited(data) if !data.name.is_empty() => gettext_f(
+            "{sender} renamed the topic to \"{name}\"",
+            &[("sender", &s), ("name", &data.name)],
+        ),
+        MessageForumTopicEdited(_) => {
+            gettext_f("{sender} changed the topic icon", &[("sender", &s)])
+        }
+        MessageForumTopicIsClosedToggled(data) if data.is_closed => {
+            gettext_f("{sender} closed the topic", &[("sender", &s)])
+        }
+        MessageForumTopicIsClosedToggled(_) => {
+            gettext_f("{sender} reopened the topic", &[("sender", &s)])
+        }
+        MessageForumTopicIsHiddenToggled(data) if data.is_hidden => {
+            gettext_f("{sender} hid the General topic", &[("sender", &s)])
+        }
+        MessageForumTopicIsHiddenToggled(_) => {
+            gettext_f("{sender} unhid the General topic", &[("sender", &s)])
+        }
+        MessageSuggestProfilePhoto(_) => {
+            gettext_f("{sender} suggested a profile photo", &[("sender", &s)])
+        }
+        MessageSuggestBirthdate(_) => {
+            gettext_f("{sender} suggested a date of birth", &[("sender", &s)])
+        }
+        MessageCustomServiceAction(data) => data.text,
+        MessageManagedBotCreated(data) => gettext_f(
+            "{sender} created the bot {bot}",
+            &[("sender", &s), ("bot", &user(data.bot_user_id))],
+        ),
+        MessageBotInvite(data) => gettext_f(
+            "{user} invited you to the chat with the bot",
+            &[("user", &user(data.inviter_user_id))],
+        ),
+        MessageUnpaidMessagesAllowedByLink => gettext_f(
+            "{sender} used a link to send messages for free",
+            &[("sender", &s)],
+        ),
+        MessageUsersShared(data) => ngettext_f(
+            "You shared a user with the bot",
+            "You shared {num} users with the bot",
+            data.users.len() as u32,
+            &[("num", &data.users.len().to_string())],
+        ),
+        MessageChatShared(_) => gettext("You shared a chat with the bot"),
+        MessageBotWriteAccessAllowed(_) => gettext("You allowed the bot to message you"),
+        MessageWebAppDataSent(data) => gettext_f(
+            "Data from the \"{button}\" button was sent to the bot",
+            &[("button", &data.button_text)],
+        ),
+        MessagePassportDataSent(_) => gettext("Telegram Passport data was sent to the bot"),
+        _ => return None,
+    };
+    Some(text)
 }
 
 fn message_animation(caption: &str) -> String {
@@ -855,9 +1100,95 @@ fn message_pin_message(id: MessageId, chat: &model::Chat, sender: &model::Messag
     utils::freplace(string, &[("sender", &sender)])
 }
 
+/// The title and the number of a collectible gift.
+pub(crate) fn upgraded_gift_name(gift: &tdlib::types::UpgradedGift) -> String {
+    format!("{} #{}", gift.title, gift.number)
+}
+
+/// The line of text of a message with a gift.
+fn message_gift(
+    content: &tdlib::enums::MessageContent,
+    is_outgoing: bool,
+    sender: &model::MessageSender,
+) -> String {
+    use tdlib::enums::MessageContent::*;
+    use tdlib::enums::UpgradedGiftOrigin;
+
+    let gift = match content {
+        MessageGift(data) if data.was_refunded => return gettext("The gift was refunded"),
+        MessageRefundedUpgradedGift(_) => return gettext("The gift was refunded"),
+        MessagePremiumGiftCode(_) => return gettext("Telegram Premium Gift Code"),
+        MessageUpgradedGift(data) => {
+            let name = upgraded_gift_name(&data.gift);
+            // The gift was given before, and only became collectible or
+            // changed hands without being given now.
+            if !matches!(
+                data.origin,
+                UpgradedGiftOrigin::Transfer | UpgradedGiftOrigin::Resale(_)
+            ) {
+                return gettext_f("Collectible gift {gift}", &[("gift", &name)]);
+            }
+            name
+        }
+        MessageGiftedPremium(_) => gettext("Telegram Premium"),
+        MessageGiftedStars(data) => ngettext_f(
+            "{num} Star",
+            "{num} Stars",
+            data.star_count.clamp(0, u32::MAX.into()) as u32,
+            &[("num", &data.star_count.to_string())],
+        ),
+        _ if is_outgoing => return gettext("You sent a gift"),
+        _ => {
+            return gettext_f(
+                "{sender} sent you a gift",
+                &[("sender", &message_sender(sender, true))],
+            )
+        }
+    };
+
+    if is_outgoing {
+        gettext_f(
+            // Translators: {gift} is e.g. "Telegram Premium" or "100 Stars"
+            "You sent a gift: {gift}",
+            &[("gift", &gift)],
+        )
+    } else {
+        gettext_f(
+            // Translators: {gift} is e.g. "Telegram Premium" or "100 Stars"
+            "{sender} sent you a gift: {gift}",
+            &[("sender", &message_sender(sender, true)), ("gift", &gift)],
+        )
+    }
+}
+
 fn message_contact_registered(sender: &model::MessageSender) -> String {
     let sender = message_sender(sender, true);
     gettext_f("{sender} joined Telegram", &[("sender", &sender)])
+}
+
+/// The event in the chat history that the auto-delete timer of the chat was
+/// changed: by `sender`, or by the default setting of the user `default_of`.
+pub(crate) fn message_chat_set_message_auto_delete_time(
+    seconds: i32,
+    sender: &str,
+    default_of: Option<&str>,
+) -> String {
+    match (seconds, default_of) {
+        (0, _) => gettext_f(
+            "{sender} disabled the auto-delete timer",
+            &[("sender", sender)],
+        ),
+        (seconds, Some(user)) => gettext_f(
+            // Translators: {period} is e.g. "1 day" or "2 weeks"
+            "Messages are deleted automatically after {period}, the default timer of {user}",
+            &[("period", &auto_delete_period(seconds)), ("user", user)],
+        ),
+        (seconds, None) => gettext_f(
+            // Translators: {period} is e.g. "1 day" or "2 weeks"
+            "{sender} set messages to be deleted automatically after {period}",
+            &[("sender", sender), ("period", &auto_delete_period(seconds))],
+        ),
+    }
 }
 
 /// The period after which the messages of a chat are deleted automatically,
@@ -937,6 +1268,22 @@ mod tests {
     }
 
     #[test]
+    fn auto_delete_timer_events_name_the_change() {
+        assert_eq!(
+            message_chat_set_message_auto_delete_time(0, "Alice", None),
+            "Alice disabled the auto-delete timer"
+        );
+        assert_eq!(
+            message_chat_set_message_auto_delete_time(86400, "Alice", None),
+            "Alice set messages to be deleted automatically after 1 day"
+        );
+        assert_eq!(
+            message_chat_set_message_auto_delete_time(137, "Alice", Some("Bob")),
+            "Messages are deleted automatically after 137 seconds, the default timer of Bob"
+        );
+    }
+
+    #[test]
     fn rich_messages_are_shown_as_plain_text() {
         isolated(|| {
             let session = session();
@@ -960,5 +1307,45 @@ mod tests {
             let message = model::Message::new(&chat, message(ME, 1, DAY, 0, content));
             assert_eq!(message_content(&message), "137\n<b>");
         });
+    }
+}
+
+#[cfg(test)]
+mod gift_tests {
+    use super::*;
+    use crate::model::test_support::*;
+
+    #[test]
+    fn messages_with_gifts_are_described() {
+        isolated(|| {
+            let session = session();
+            add_user(&session, 42);
+            let chat = add_private_chat(&session, 42, 42, "Frank");
+            let sender = model::MessageSender::User(session.user_or_fetch(42));
+            let name = message_sender(&sender, true);
+            drop(chat);
+
+            let contents = ui_test_contents();
+            let line = |index: usize, outgoing| message_gift(&contents[index], outgoing, &sender);
+            assert_eq!(line(0, false), format!("{name} sent you a gift"));
+            assert_eq!(line(0, true), "You sent a gift");
+            assert_eq!(
+                line(1, false),
+                format!("{name} sent you a gift: Desk Calendar #137")
+            );
+            assert_eq!(line(2, true), "You sent a gift: Telegram Premium");
+        });
+    }
+
+    /// The messages with gifts of the end-to-end test.
+    fn ui_test_contents() -> Vec<tdlib::enums::MessageContent> {
+        let scenario: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/e2e/scenarios/gifts.json")).unwrap();
+        scenario["chats"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| serde_json::from_value(message["content"].clone()).unwrap())
+            .collect()
     }
 }

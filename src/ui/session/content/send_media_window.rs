@@ -192,7 +192,7 @@ pub(crate) struct SendFile {
 
 impl SendFile {
     /// The file at `path`, as what its name and, for an image, its size tell.
-    fn new(path: String) -> Self {
+    pub(crate) fn new(path: String) -> Self {
         let mut kind = FileKind::of_path(&path);
         let mut info = MediaInfo::default();
         if kind == FileKind::Photo {
@@ -205,6 +205,51 @@ impl SendFile {
             }
         }
         Self { path, kind, info }
+    }
+
+    /// Reads the size, the duration and the tags of a video or an audio file,
+    /// unless it is sent as a file.
+    pub(crate) async fn probe(&mut self, as_file: bool) {
+        if matches!(self.kind_sent(as_file), FileKind::Video | FileKind::Audio) {
+            let path = self.path.clone();
+            // GStreamer blocks while it reads a file.
+            if let Ok(info) = gio::spawn_blocking(move || probe_media(&path)).await {
+                self.info = info;
+            }
+        }
+    }
+
+    pub(crate) fn is_audio(&self) -> bool {
+        self.kind == FileKind::Audio
+    }
+
+    /// The content of a voice message of the audio file.
+    pub(crate) fn voice_note(
+        &self,
+        caption: Option<tdlib::types::FormattedText>,
+    ) -> tdlib::enums::InputMessageContent {
+        let voice_note = tdlib::enums::InputFile::Local(tdlib::types::InputFileLocal {
+            path: self.path.clone(),
+        });
+        #[cfg(tdlib_1_8_69)]
+        let content = tdlib::types::InputMessageVoiceNote {
+            voice_note: tdlib::types::InputVoiceNote {
+                voice_note,
+                duration: self.info.duration,
+                waveform: String::new(),
+            },
+            caption,
+            self_destruct_type: None,
+        };
+        #[cfg(not(tdlib_1_8_69))]
+        let content = tdlib::types::InputMessageVoiceNote {
+            voice_note,
+            duration: self.info.duration,
+            waveform: String::new(),
+            caption,
+            self_destruct_type: None,
+        };
+        tdlib::enums::InputMessageContent::InputMessageVoiceNote(content)
     }
 
     /// What the file is sent as when photos and videos are sent as files.
@@ -291,7 +336,7 @@ impl SendFile {
 
 /// The requests that send the files: a message or an album each, the first
 /// with the caption.
-fn message_contents(
+pub(crate) fn message_contents(
     files: &[SendFile],
     as_file: bool,
     caption: Option<tdlib::types::FormattedText>,
@@ -320,7 +365,7 @@ mod imp {
         pub(super) files: RefCell<Vec<SendFile>>,
         /// Whether a sending runs: a second one would send the files twice.
         pub(super) is_sending: Cell<bool>,
-        pub(super) reply_to: OnceCell<i64>,
+        pub(super) reply_to: OnceCell<Option<tdlib::enums::InputMessageReplyTo>>,
         /// The forum topic that the photo is sent to, if any.
         pub(super) topic: OnceCell<Option<tdlib::enums::MessageTopic>>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
@@ -435,7 +480,7 @@ impl SendMediaWindow {
         chat: &model::Chat,
         topic: Option<tdlib::enums::MessageTopic>,
         paths: Vec<String>,
-        reply_to: i64,
+        reply_to: Option<tdlib::enums::InputMessageReplyTo>,
     ) -> Self {
         let obj: Self = glib::Object::builder()
             .property("transient-for", parent)
@@ -518,9 +563,6 @@ impl SendMediaWindow {
     }
 
     async fn send_message(&self, send_as_file: bool) {
-        use tdlib::enums::*;
-        use tdlib::types::*;
-
         let imp = self.imp();
         if imp.is_sending.replace(true) {
             return;
@@ -528,17 +570,8 @@ impl SendMediaWindow {
 
         let caption = imp.caption_entry.as_markdown().await;
         let mut files = imp.files.borrow().clone();
-        // GStreamer blocks while it reads a file.
         for file in &mut files {
-            if matches!(
-                file.kind_sent(send_as_file),
-                FileKind::Video | FileKind::Audio
-            ) {
-                let path = file.path.clone();
-                if let Ok(info) = gio::spawn_blocking(move || probe_media(&path)).await {
-                    file.info = info;
-                }
-            }
+            file.probe(send_as_file).await;
         }
 
         let Some(chat) = imp.chat.upgrade() else {
@@ -547,15 +580,7 @@ impl SendMediaWindow {
         let chat_id = chat.id();
         let client_id = chat.session_().client_().id();
 
-        let reply_to_message_id = *imp.reply_to.get().unwrap();
-        let reply_to = (reply_to_message_id != 0).then(|| {
-            InputMessageReplyTo::Message(InputMessageReplyToMessage {
-                message_id: reply_to_message_id,
-                quote: None,
-                checklist_task_id: 0,
-                poll_option_id: String::new(),
-            })
-        });
+        let reply_to = imp.reply_to.get().cloned().flatten();
         let topic = imp.topic.get().cloned().flatten();
 
         let mut error = None;

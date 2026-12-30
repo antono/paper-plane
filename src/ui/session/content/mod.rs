@@ -5,16 +5,20 @@ mod chat_history;
 mod chat_history_row;
 mod chat_info_window;
 mod chat_picker_dialog;
+mod chat_search;
 mod event_row;
 mod forum_topic_icon;
 mod forum_topics_bar;
 mod forum_topics_view;
+mod gift;
 mod media_viewer;
 mod media_viewer_page;
 mod message_row;
 mod message_selection;
 #[cfg_attr(not(feature = "mini-apps"), path = "mini_app_stub.rs")]
 pub(crate) mod mini_app;
+mod pinned;
+mod pinned_bar;
 mod save_media;
 mod send_media_window;
 pub(crate) mod telegram_link;
@@ -32,9 +36,14 @@ pub(crate) use self::chat_history::ChatHistory;
 pub(crate) use self::chat_history_row::ChatHistoryRow;
 pub(crate) use self::chat_info_window::ChatInfoWindow;
 pub(crate) use self::chat_picker_dialog::ChatPickerDialog;
+pub(crate) use self::chat_search::ChatSearch;
 pub(crate) use self::event_row::EventRow;
 pub(crate) use self::forum_topics_bar::ForumTopicsBar;
 pub(crate) use self::forum_topics_view::ForumTopicsView;
+pub(crate) use self::gift::show_details as show_gift_details;
+pub(crate) use self::gift::tile as gift_tile;
+pub(crate) use self::gift::GiftInfo;
+pub(crate) use self::gift::GiftPicture;
 pub(crate) use self::media_viewer::MediaViewer;
 pub(crate) use self::media_viewer::ViewerEntry;
 pub(crate) use self::media_viewer::ViewerItem;
@@ -50,11 +59,13 @@ pub(crate) use self::message_row::MessageBaseImpl;
 pub(crate) use self::message_row::MessageBubble;
 pub(crate) use self::message_row::MessageDocument;
 pub(crate) use self::message_row::MessageDocumentStatusIndicator;
+pub(crate) use self::message_row::MessageGift;
 pub(crate) use self::message_row::MessageIndicators;
 pub(crate) use self::message_row::MessageLabel;
 pub(crate) use self::message_row::MessageLocation;
 pub(crate) use self::message_row::MessageMediaAlbum;
 pub(crate) use self::message_row::MessagePhoto;
+pub(crate) use self::message_row::MessagePoll;
 pub(crate) use self::message_row::MessageReactions;
 pub(crate) use self::message_row::MessageReply;
 pub(crate) use self::message_row::MessageSticker;
@@ -66,6 +77,9 @@ pub(crate) use self::message_row::QuickReactions;
 pub(crate) use self::message_row::ReactionsChooser;
 pub(crate) use self::message_row::Row as MessageRow;
 pub(crate) use self::message_selection::MessageSelection;
+pub(crate) use self::pinned_bar::PinnedBar;
+pub(crate) use self::send_media_window::message_contents;
+pub(crate) use self::send_media_window::SendFile;
 pub(crate) use self::send_media_window::SendMediaWindow;
 use crate::model;
 
@@ -208,6 +222,16 @@ impl Content {
         self.imp().chat_history.selection().clear();
     }
 
+    /// Searches in the open chat, or topic. Returns whether one is open.
+    pub(crate) fn begin_chat_search(&self) -> bool {
+        self.imp().chat_history.begin_search()
+    }
+
+    /// Leaves the search in the chat, which would outlive the page as well.
+    pub(crate) fn end_chat_search(&self) {
+        self.imp().chat_history.end_search();
+    }
+
     fn set_chat(&self, chat: Option<&model::Chat>) {
         if self.chat().as_ref() == chat {
             return;
@@ -275,9 +299,11 @@ pub(crate) fn gtk_checks() {
     bot_keyboard::gtk_check();
     mini_app::gtk_check();
     chat_info_window::gtk_check();
+    gift::gtk_check();
     media_viewer_page::gtk_check();
     media_viewer::gtk_check();
     chat_history::gtk_check();
+    chat_search::gtk_check();
     forum_topics_view::gtk_check();
     forum_topics_bar::gtk_check();
     forum_topic_icon::gtk_check();

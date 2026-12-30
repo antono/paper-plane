@@ -152,7 +152,8 @@ impl MessageReply {
                     .await
                 {
                     Ok(Some(replied_message)) => {
-                        self.update_from_message(&replied_message, is_outgoing);
+                        let quote = reply_to.quote.map(|quote| quote.text.text);
+                        self.update_from_message(&replied_message, quote, is_outgoing);
                         imp.is_resolved.set(true);
                     }
                     Ok(None) => {
@@ -204,7 +205,14 @@ impl MessageReply {
         .unwrap();
     }
 
-    fn update_from_message(&self, replied_message: &model::Message, is_outgoing: bool) {
+    /// Shows the sender of the message and its `quote`, or its content without
+    /// one.
+    fn update_from_message(
+        &self,
+        replied_message: &model::Message,
+        quote: Option<String>,
+        is_outgoing: bool,
+    ) {
         let imp = self.imp();
         let mut bindings = imp.bindings.borrow_mut();
         while let Some(binding) = bindings.pop() {
@@ -250,9 +258,10 @@ impl MessageReply {
             imp.sender_label.set_visible(true);
         }
 
-        // Set content label expression
-
-        let caption = strings::message_content(replied_message.clone().as_ref());
+        // The text of a quote from a rich message may be empty.
+        let caption = quote
+            .filter(|quote| !quote.is_empty())
+            .unwrap_or_else(|| strings::message_content(replied_message));
         imp.message_label.set_label(&caption);
     }
 }

@@ -247,6 +247,8 @@ pub(crate) fn add_forum_chat(session: &model::ClientStateSession, id: ChatId) ->
             id: supergroup_id,
             #[cfg(tdlib_1_8_71)]
             has_forum_sidebar: false,
+            #[cfg(tdlib_1_8_72)]
+            is_hidden_from_chat_lists: false,
             usernames: None,
             date: DAY,
             status: enums::ChatMemberStatus::Member(types::ChatMemberStatusMember {
@@ -390,6 +392,8 @@ fn add_chat_of_type(
         has_protected_content: false,
         is_translatable: false,
         is_marked_as_unread: false,
+        #[cfg(tdlib_1_8_72)]
+        is_marked_as_spam: false,
         view_as_topics: false,
         #[cfg(tdlib_1_8_69)]
         has_welcome_messages: false,

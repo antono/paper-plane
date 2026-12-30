@@ -67,6 +67,16 @@ msgstr "Цветовая схема"
 msgid "The color scheme to be used in the app"
 msgstr "Цветовая схема, которая будет использоваться в приложении"
 
+msgid "Chat List Width"
+msgstr "Ширина списка чатов"
+
+msgid ""
+"The width in pixels the list of chats was resized to by dragging its edge, "
+"at most half of the window. 0 gives the automatic width."
+msgstr ""
+"Ширина в пикселях, до которой список чатов растянут перетаскиванием его "
+"края, не больше половины окна. 0 — автоматическая ширина."
+
 #: data/app.drey.PaperPlane.metainfo.xml.in.in:10
 msgid ""
 "Paper Plane is an alternative Telegram client. It uses libadwaita for its "
@@ -1198,6 +1208,19 @@ msgstr "Cкопировано в буфер обмена"
 msgid "_Reply"
 msgstr "_Ответить"
 
+#: src/ui/session/content/message_menu.blp
+msgid "Reply with _Quote"
+msgstr "Ответить с _цитированием"
+
+#: src/ui/session/content/message_row/mod.rs
+msgid "The selected text is too long to quote"
+msgstr "Выделенный текст слишком длинный для цитаты"
+
+#. Translators: Do NOT translate the content between '{' and '}', this is a variable name.
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Quote from {name}"
+msgstr "Цитата: {name}"
+
 #: src/ui/session/content/message_menu.blp:12
 msgid "_Edit"
 msgstr "_Изменить"
@@ -1340,6 +1363,58 @@ msgstr "_Комбинации клавиш"
 msgid "_About Paper Plane"
 msgstr "_О приложении"
 
+#: src/ui/session/content/chat_history.ui
+msgid "Search in the Chat"
+msgstr "Поиск по чату"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Back to the Results"
+msgstr "Назад к результатам"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Close the Search"
+msgstr "Закрыть поиск"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Older Result"
+msgstr "Более старый результат"
+
+#: src/ui/session/content/chat_history.ui
+msgid "Newer Result"
+msgstr "Более новый результат"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search in the topic “{topic}”"
+msgstr "Поиск в теме «{topic}»"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search for Messages"
+msgstr "Поиск сообщений"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search Failed"
+msgstr "Не удалось выполнить поиск"
+
+#: src/ui/session/content/chat_search.rs
+msgid "Search Results"
+msgstr "Результаты поиска"
+
+#: src/ui/session/content/chat_search.rs
+msgid "{position} of {count}"
+msgstr "{position} из {count}"
+
+#: src/ui/session/content/chat_search.rs
+msgid "{n} message"
+msgid_plural "{n} messages"
+msgstr[0] "{n} сообщение"
+msgstr[1] "{n} сообщения"
+msgstr[2] "{n} сообщений"
+
+#: src/hotkeys.rs
+msgctxt "shortcut window"
+msgid "Search in the Chat"
+msgstr "Поиск по чату"
+
 #: src/ui/session/sidebar/mod.ui:148 src/ui/session/sidebar/search/mod.ui:16
 msgid "Search"
 msgstr "Поиск"
@@ -1399,6 +1474,285 @@ msgstr "_Тестовый Сервер"
 #: src/ui/session/switcher.blp:41
 msgid "New Session"
 msgstr "Новый сеанс"
+
+msgid "U_npin"
+msgstr "_Открепить"
+
+msgid "Do you want to pin an older message while leaving a more recent one pinned?"
+msgstr "Закрепить более старое сообщение, оставив закреплённым более новое?"
+
+msgid "Pin this message in the group?"
+msgstr "Закрепить это сообщение в группе?"
+
+msgid "Would you like to pin this message?"
+msgstr "Закрепить это сообщение?"
+
+msgid "Pin Message"
+msgstr "Закрепить сообщение"
+
+msgid "Also pin for {name}"
+msgstr "Также закрепить для {name}"
+
+msgid "Notify all members"
+msgstr "Уведомить всех участников"
+
+msgid "Could not pin the message"
+msgstr "Не удалось закрепить сообщение"
+
+msgid "Unpin Message"
+msgstr "Открепить сообщение"
+
+msgid "Would you like to unpin this message?"
+msgstr "Открепить это сообщение?"
+
+msgid "Could not unpin the message"
+msgstr "Не удалось открепить сообщение"
+
+msgid "Unpin All Messages"
+msgstr "Открепить все сообщения"
+
+msgid "Do you want to unpin all messages?"
+msgstr "Открепить все сообщения?"
+
+msgid "Could not unpin the messages"
+msgstr "Не удалось открепить сообщения"
+
+msgid "Hide Pinned Messages"
+msgstr "Скрыть закреплённые сообщения"
+
+msgid "Do you want to hide the pinned message bar? It will stay hidden until a new message is pinned."
+msgstr "Скрыть панель закреплённых сообщений? Она останется скрытой, пока не будет закреплено новое сообщение."
+
+msgid "_Hide"
+msgstr "_Скрыть"
+
+msgid "Pinned Message"
+msgstr "Закреплённое сообщение"
+
+msgid "Previous Pinned Message"
+msgstr "Предыдущее закреплённое сообщение"
+
+msgid "Don't Show Pinned Messages"
+msgstr "Не показывать закреплённые сообщения"
+
+msgid "_Unpin {count} Message"
+msgid_plural "_Unpin All {count} Messages"
+msgstr[0] "_Открепить {count} сообщение"
+msgstr[1] "_Открепить все {count} сообщения"
+msgstr[2] "_Открепить все {count} сообщений"
+
+msgid "{count} Pinned Message"
+msgid_plural "{count} Pinned Messages"
+msgstr[0] "{count} закреплённое сообщение"
+msgstr[1] "{count} закреплённых сообщения"
+msgstr[2] "{count} закреплённых сообщений"
+
+msgid "Unpin {count} Message"
+msgid_plural "Unpin All {count} Messages"
+msgstr[0] "Открепить {count} сообщение"
+msgstr[1] "Открепить все {count} сообщения"
+msgstr[2] "Открепить все {count} сообщений"
+
+#: src/ui/session/content/chat_info_window.blp
+msgctxt "profile"
+msgid "Message"
+msgstr "Написать"
+
+#: src/ui/session/content/chat_info_window.blp
+msgid "More"
+msgstr "Ещё"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Block"
+msgstr "Заблокировать"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Report Spam"
+msgstr "Пожаловаться на спам"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Block {name}?"
+msgstr "Заблокировать {name}?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Do you want to block {name} from messaging and calling you?"
+msgstr "Запретить {name} писать и звонить вам?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "_Block"
+msgstr "_Заблокировать"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "{name} is blocked"
+msgstr "Пользователь {name} заблокирован"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "{name} is unblocked"
+msgstr "Пользователь {name} разблокирован"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Couldn't block the user"
+msgstr "Не удалось заблокировать пользователя"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Couldn't unblock the user"
+msgstr "Не удалось разблокировать пользователя"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Report Spam?"
+msgstr "Пожаловаться на спам?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Do you want to report spam from {name}?"
+msgstr "Пожаловаться на спам от {name}?"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "_Report"
+msgstr "_Пожаловаться"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Thank you for your report"
+msgstr "Спасибо, жалоба отправлена"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Choose the messages to report in the chat"
+msgstr "Выберите в чате сообщения, на которые хотите пожаловаться"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Couldn't report the chat"
+msgstr "Не удалось отправить жалобу"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Report Details"
+msgstr "Подробности жалобы"
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "Tell the moderators what is wrong."
+msgstr "Расскажите модераторам, что не так."
+
+#: src/ui/session/content/chat_info_window/user_actions.rs
+msgid "_Send"
+msgstr "_Отправить"
+
+#: src/speech/dialog.rs
+msgid "The speech model is still being downloaded"
+msgstr "Модель распознавания речи ещё скачивается"
+
+#: src/speech/dialog.rs
+msgid "Languages"
+msgstr "Языки"
+
+#: src/speech/dialog.rs
+msgid "Download Speech Model?"
+msgstr "Скачать модель распознавания речи?"
+
+#: src/speech/dialog.rs
+msgid "_Download"
+msgstr "_Скачать"
+
+#: src/speech/dialog.rs
+msgid "Speech is turned into text on this computer: what is said is not sent anywhere. This needs a model of about {size}, which is downloaded once from Hugging Face."
+msgstr "Речь превращается в текст на этом компьютере: сказанное никуда не отправляется. Для этого нужна модель размером около {size}, она один раз скачивается с Hugging Face."
+
+#: src/speech/dialog.rs
+msgid "Downloading the speech model…"
+msgstr "Модель распознавания речи скачивается…"
+
+#: src/speech/dialog.rs
+msgid "The speech model is ready"
+msgstr "Модель распознавания речи готова"
+
+#: src/speech/dialog.rs
+msgid "Failed to download the speech model: {error}"
+msgstr "Не удалось скачать модель распознавания речи: {error}"
+
+#: src/speech/store.rs
+msgid "Another speech model is being downloaded"
+msgstr "Уже скачивается другая модель распознавания речи"
+
+#: src/speech/store.rs
+msgid "The downloaded file is damaged"
+msgstr "Скачанный файл повреждён"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Failed to recognize speech: {error}"
+msgstr "Не удалось распознать речь: {error}"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Stop Dictation"
+msgstr "Закончить диктовку"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Dictate"
+msgstr "Диктовать"
+
+#: src/ui/session/content/chat_action_bar.rs
+msgid "Listening…"
+msgstr "Говорите…"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Speech Recognition"
+msgstr "Распознавание речи"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Turns voice messages into text and writes messages you dictate. This happens on this computer: what is said is not sent anywhere."
+msgstr "Превращает голосовые сообщения в текст и записывает сообщения под диктовку. Это происходит на этом компьютере: сказанное никуда не отправляется."
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Dictation Language"
+msgstr "Язык диктовки"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Speech Model"
+msgstr "Модель распознавания"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Remove Speech Models"
+msgstr "Удалить модели распознавания"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Automatic"
+msgstr "Автоматически"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Downloading… {percent}%"
+msgstr "Скачивается… {percent} %"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Downloaded"
+msgstr "Скачана"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Not downloaded, about {size}"
+msgstr "Не скачана, около {size}"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Download"
+msgstr "Скачать"
+
+#: src/ui/session/preferences_dialog.rs
+msgid "Cancel"
+msgstr "Отмена"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "No speech was recognized"
+msgstr "Речь не распознана"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "Show Transcript"
+msgstr "Показать расшифровку"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "Hide Transcript"
+msgstr "Скрыть расшифровку"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "The voice message is too long to be transcribed"
+msgstr "Голосовое сообщение слишком длинное для расшифровки"
+
+#: src/ui/session/content/message_row/voice.rs
+msgid "Failed to transcribe the voice message: {error}"
+msgstr "Не удалось расшифровать голосовое сообщение: {error}"
 
 #~ msgid "A Telegram client optimized for the GNOME desktop"
 #~ msgstr "Клиент Telegram, оптимизированный для рабочего стола GNOME"

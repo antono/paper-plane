@@ -2,8 +2,9 @@
 //! computer, such as AI assistants, can use the Telegram account.
 //!
 //! It is off by default and turned on in the preferences, either to read
-//! (find chats, read and search messages) or to read and write (also send,
-//! edit and delete own messages and press the buttons of bots).
+//! (find chats, read and search messages, download their files) or to read
+//! and write (also send messages and files, forward, edit and delete own
+//! messages, react, vote and press the buttons of bots).
 //!
 //! # Transport and authorization
 //!
@@ -27,7 +28,9 @@
 
 mod auth;
 mod bridge;
+mod media;
 mod protocol;
+mod sending;
 mod server;
 mod tools;
 
@@ -41,6 +44,8 @@ pub(crate) use bridge::run as run_bridge;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
+pub(crate) use sending::message_failed;
+pub(crate) use sending::message_sent;
 pub(crate) use server::connect_connections_changed;
 pub(crate) use server::connected_clients;
 pub(crate) use server::connection_count;

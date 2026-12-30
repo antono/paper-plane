@@ -62,12 +62,12 @@ if get_option('sticker-renderer') == 'system'
 else
   renderer_feature = 'tlottie-bundled'
 endif
-# The player, Mini Apps and maps are left out only by the Android build
-# (build-aux/android), whose platform lacks GStreamer, WebKitGTK and
-# libshumate for now.
+# The player, Mini Apps, maps and speech recognition are left out only by the
+# Android build (build-aux/android), whose platform lacks GStreamer,
+# WebKitGTK, libshumate and libsoup for now.
 cargo_features = [
   '--no-default-features',
-  '--features', tdlib_feature + ',' + renderer_feature + ',player,mini-apps,maps',
+  '--features', tdlib_feature + ',' + renderer_feature + ',player,mini-apps,maps,speech',
 ]
 cargo_options_android = cargo_options
 cargo_options += cargo_features

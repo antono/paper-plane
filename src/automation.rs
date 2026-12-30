@@ -152,6 +152,7 @@ impl Application {
         );
         self.add_auto_action("auto-state", None, |app, _| app.auto_state());
         self.add_auto_action("auto-list-chats", None, |app, _| app.auto_list_chats());
+        self.add_auto_action("auto-list-folders", None, |app, _| app.auto_list_folders());
         self.add_auto_action(
             "auto-open-chat",
             Some(glib::VariantTy::INT64),
@@ -168,6 +169,14 @@ impl Application {
                 None => log::warn!("auto-open-topic: missing topic id"),
             },
         );
+        self.add_auto_action("auto-focus-chat-list", None, |app, _| {
+            if let Some(list) = app
+                .auto_window()
+                .and_then(|w| descendant::<ui::SidebarChatList>(w.upcast_ref()))
+            {
+                list.focus_chat();
+            }
+        });
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
             "auto-hotkey",
@@ -185,6 +194,16 @@ impl Application {
                 None => log::warn!("auto-composer-text: missing text"),
             },
         );
+        // Sends what is in the composer, as its button does.
+        self.add_auto_action("auto-composer-send", None, |app, _| {
+            let bar = app
+                .auto_window()
+                .and_then(|window| descendant::<ui::ChatActionBar>(window.upcast_ref()));
+            match bar.map(|bar| bar.activate_action("chat-action-bar.send-message", None)) {
+                Some(Ok(())) => (),
+                _ => log::warn!("auto-composer-send: no composer"),
+            }
+        });
         self.add_auto_action("auto-composer-menu", None, |app, _| {
             app.auto_composer_menu()
         });
@@ -241,8 +260,16 @@ impl Application {
             "auto-message-menu",
             Some(glib::VariantTy::INT64),
             |app, p| match p.and_then(|p| p.get::<i64>()) {
-                Some(id) => app.auto_message_menu(id),
+                Some(id) => app.auto_message_menu(id, false),
                 None => log::warn!("auto-message-menu: missing message id"),
+            },
+        );
+        self.add_auto_action(
+            "auto-link-menu",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_message_menu(id, true),
+                None => log::warn!("auto-link-menu: missing message id"),
             },
         );
         self.add_auto_action(
@@ -286,6 +313,55 @@ impl Application {
                 }
             },
         );
+        self.add_auto_action(
+            "auto-pin",
+            Some(glib::VariantTy::new("(xbb)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, bool, bool)>()) {
+                // What the pin dialog does once confirmed
+                Some((id, disable_notification, only_for_self)) => {
+                    match app.open_chat_message(id) {
+                        Some(message) => utils::spawn(async move {
+                            if let Err(e) = message.pin(disable_notification, only_for_self).await {
+                                log::warn!("auto-pin: {e:?}");
+                            }
+                        }),
+                        None => log::warn!("auto-pin: message {id} is not loaded"),
+                    }
+                }
+                None => log::warn!("auto-pin: missing parameters"),
+            },
+        );
+        self.add_auto_action(
+            "auto-chat-search",
+            Some(glib::VariantTy::STRING),
+            |app, p| match (app.chat_history(), p.and_then(|p| p.get::<String>())) {
+                (Some(history), Some(query)) => history.auto_search(&query),
+                _ => log::warn!("auto-chat-search: no chat history or query"),
+            },
+        );
+        self.add_auto_action(
+            "auto-chat-search-key",
+            Some(glib::VariantTy::STRING),
+            |app, p| {
+                let key = p
+                    .and_then(|p| p.get::<String>())
+                    .and_then(gtk::gdk::Key::from_name);
+                match (app.chat_history(), key) {
+                    (Some(history), Some(key)) => {
+                        if !history.auto_search_key(key) {
+                            log::warn!("auto-chat-search-key: {key:?} is not handled");
+                        }
+                    }
+                    _ => log::warn!("auto-chat-search-key: no chat history or key"),
+                }
+            },
+        );
+        self.add_auto_action("auto-pinned-bar-click", None, |app, _| {
+            match app.chat_history() {
+                Some(history) => history.pinned_bar().click(),
+                None => log::warn!("auto-pinned-bar-click: no chat history"),
+            }
+        });
         self.add_auto_action(
             "auto-scroll",
             Some(glib::VariantTy::DOUBLE),
@@ -373,9 +449,100 @@ impl Application {
         self.add_auto_action("auto-download-media", None, |app, _| {
             app.auto_download_media()
         });
+        self.add_auto_action(
+            "auto-click-photo",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_click_photo(id),
+                None => log::warn!("auto-click-photo: no message id"),
+            },
+        );
         self.add_auto_action("auto-click-animations", None, |app, _| {
             app.auto_click_animations()
         });
+        self.add_auto_action(
+            "auto-poll-click",
+            Some(glib::VariantTy::new("(xi)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, i32)>()) {
+                Some((id, position)) => match app.message_poll(id) {
+                    Some(poll) => poll.click_option(position.max(0) as usize),
+                    None => log::warn!("auto-poll-click: message {id} is not a shown poll"),
+                },
+                None => log::warn!("auto-poll-click: missing parameters"),
+            },
+        );
+        self.add_auto_action("auto-transcribe", Some(glib::VariantTy::INT64), |app, p| {
+            let row = p
+                .and_then(|p| p.get::<i64>())
+                .and_then(|id| app.message_row(id));
+            match row.and_then(|row| descendant::<ui::MessageVoiceNote>(row.upcast_ref())) {
+                Some(voice_note) => voice_note.click_transcribe(),
+                None => log::warn!("auto-transcribe: not a shown voice note"),
+            }
+        });
+        // Whether a fixed text is recognized, without a model.
+        self.add_auto_action(
+            "auto-fake-speech",
+            Some(glib::VariantTy::BOOLEAN),
+            |_, p| {
+                crate::speech::set_fake(p.and_then(|p| p.get()).unwrap_or_default());
+            },
+        );
+        // Clicks the dictation button of the composer.
+        self.add_auto_action("auto-dictate", None, |app, _| {
+            let bar = app
+                .auto_window()
+                .and_then(|window| descendant::<ui::ChatActionBar>(window.upcast_ref()));
+            match bar.map(|bar| bar.activate_action("chat-action-bar.dictate", None)) {
+                Some(Ok(())) => (),
+                _ => log::warn!("auto-dictate: no composer"),
+            }
+        });
+        self.add_auto_action(
+            "auto-poll-vote",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => match app.message_poll(id) {
+                    Some(poll) => poll.click_vote(),
+                    None => log::warn!("auto-poll-vote: message {id} is not a shown poll"),
+                },
+                None => log::warn!("auto-poll-vote: missing message id"),
+            },
+        );
+        self.add_auto_action(
+            "auto-dialog-response",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(response) => app.auto_dialog_response(&response),
+                None => log::warn!("auto-dialog-response: missing response"),
+            },
+        );
+        self.add_auto_action(
+            "auto-select-text",
+            Some(glib::VariantTy::new("(xii)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(i64, i32, i32)>()) {
+                Some((id, start, end)) => match app.message_row(id) {
+                    Some(row) => row.select_text(start, end),
+                    None => log::warn!("auto-select-text: message {id} is not shown"),
+                },
+                None => log::warn!("auto-select-text: missing parameters"),
+            },
+        );
+        self.add_auto_action(
+            "auto-row-action",
+            Some(glib::VariantTy::new("(sx)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(String, i64)>()) {
+                Some((name, id)) => match app.message_row(id) {
+                    Some(row) => {
+                        if let Err(e) = row.activate_action(&format!("message-row.{name}"), None) {
+                            log::warn!("auto-row-action: {e}");
+                        }
+                    }
+                    None => log::warn!("auto-row-action: message {id} is not shown"),
+                },
+                None => log::warn!("auto-row-action: missing parameters"),
+            },
+        );
         self.add_auto_action(
             "auto-new-chat",
             Some(glib::VariantTy::STRING),
@@ -542,7 +709,15 @@ impl Application {
                 }
             }
         }
-        log::info!("auto-hotkey {keys}: not handled");
+        // A warning, so that a failed test shows it in its log.
+        log::warn!(
+            "auto-hotkey {keys}: not handled{}",
+            if chain.is_empty() {
+                ", nothing has the focus"
+            } else {
+                ""
+            }
+        );
     }
 
     /// The main window, also while it is hidden (running in the background).
@@ -612,9 +787,6 @@ impl Application {
             .and_downcast::<model::ClientStateSession>()
     }
 
-    /// Opens the menu of a shown message of the open chat, as a tap does, and
-    /// renders it to `<output_dir>/message-menu.png` once its reactions are
-    /// in.
     /// Clicks the avatar of the sender of the shown message `id`, as the
     /// release of a click or a tap on it does.
     fn auto_avatar_click(&self, id: i64) {
@@ -643,7 +815,10 @@ impl Application {
         click.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     }
 
-    fn auto_message_menu(&self, id: i64) {
+    /// Opens the menu of a shown message of the open chat, as a tap does (or
+    /// a right click on its first link, if `on_link`), and renders it to
+    /// `<output_dir>/message-menu.png` once its reactions are in.
+    fn auto_message_menu(&self, id: i64, on_link: bool) {
         let Some(history) = self.chat_history() else {
             log::warn!("auto-message-menu: no chat history");
             return;
@@ -659,7 +834,12 @@ impl Application {
             log::warn!("auto-message-menu: message {id} is not shown");
             return;
         };
-        base.open_menu();
+        if !on_link {
+            base.open_menu();
+        } else if !base.open_link_menu() {
+            log::warn!("auto-link-menu: message {id} has no link");
+            return;
+        }
 
         let menu = history.message_menu().clone();
         let reactions = history.quick_reactions().clone();
@@ -673,6 +853,27 @@ impl Application {
             menu.popdown();
             glib::ControlFlow::Break
         });
+    }
+
+    /// Answers the shown alert dialog with `response`, as a click on its
+    /// button does.
+    fn auto_dialog_response(&self, response: &str) {
+        let dialog = self
+            .auto_window()
+            .and_then(|window| descendant::<adw::AlertDialog>(window.upcast_ref()));
+        match dialog {
+            Some(dialog) if dialog.has_response(response) => {
+                dialog.emit_by_name::<()>("response", &[&response]);
+                dialog.close();
+            }
+            Some(_) => log::warn!("auto-dialog-response: the dialog has no response {response}"),
+            None => log::warn!("auto-dialog-response: no dialog is shown"),
+        }
+    }
+
+    /// The poll widget of a shown message of the open chat.
+    fn message_poll(&self, id: i64) -> Option<ui::MessagePoll> {
+        descendant::<ui::MessagePoll>(self.message_row(id)?.upcast_ref())
     }
 
     /// The row of a shown message of the open chat.
@@ -813,6 +1014,27 @@ impl Application {
             if let Some(chat) = sidebar.selected_chat() {
                 out.push_str(&format!("selected-chat\t{}\n", chat.id()));
             }
+            if let Some(list) = descendant::<ui::SidebarChatFolderBar>(sidebar.upcast_ref())
+                .and_then(|bar| bar.selected_chat_list())
+            {
+                out.push_str(&format!("selected-folder\t{}\n", list.title()));
+            }
+            // The row of the folders or of the chats that has the focus.
+            let row = sidebar
+                .root()
+                .and_then(|root| root.focus())
+                .and_then(|focus| focus.first_child());
+            if let Some(list) = row
+                .and_downcast_ref::<ui::SidebarChatFolderRow>()
+                .and_then(|row| row.chat_list())
+            {
+                out.push_str(&format!("sidebar-focus\tfolder\t{}\n", list.title()));
+            } else if let Some(item) = row
+                .and_downcast_ref::<ui::SidebarRow>()
+                .and_then(|row| row.item())
+            {
+                out.push_str(&format!("sidebar-focus\tchat\t{}\n", item.chat_().id()));
+            }
         }
 
         let history = self
@@ -820,6 +1042,8 @@ impl Application {
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()));
         if let Some(chat) = history.as_ref().and_then(|h| h.chat()) {
             out.push_str(&format!("open-chat\t{}\t{}\n", chat.id(), chat.title()));
+            let contact_ghost_mode = history.as_ref().is_some_and(|h| h.contact_ghost_mode());
+            out.push_str(&format!("contact-ghost-mode\t{contact_ghost_mode}\n"));
             if let Some(topics) = chat.forum_topics() {
                 for topic in topics.iter::<model::ForumTopic>().flatten() {
                     out.push_str(&format!(
@@ -861,6 +1085,7 @@ impl Application {
                 .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
             {
                 out.push_str(&format!("action-bar\t{}\n", bar.auto_state()));
+                out.push_str(&format!("dictation\t{}\n", bar.dictation_state()));
             }
             if let Some(notice) = self
                 .auto_window()
@@ -939,6 +1164,30 @@ impl Application {
                         .map_or_else(|| "none".to_owned(), |tone| format!("{tone:?}"));
                     out.push_str(&format!("animation\t{}\t{skin_tone}\n", message.id()));
                 }
+                // The shown polls, as `MessagePoll::automation_state`.
+                for poll in descendants::<ui::MessagePoll>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "poll\t{}\t{}\n",
+                        message.id(),
+                        poll.automation_state()
+                    ));
+                }
+                // The shown gifts, with their markup in one line.
+                for gift in descendants::<ui::MessageGift>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "message-gift\t{}\t{}\n",
+                        message.id(),
+                        gift.automation_state()
+                    ));
+                }
+                // The shown voice notes: the transcript button and the text.
+                for voice_note in descendants::<ui::MessageVoiceNote>(row.upcast_ref()) {
+                    out.push_str(&format!(
+                        "voice\t{}\t{}\n",
+                        message.id(),
+                        voice_note.automation_state()
+                    ));
+                }
                 // The inline playback of the shown GIFs.
                 for tile in descendants::<ui::MediaVideoTile>(row.upcast_ref()) {
                     if tile.is_animation() {
@@ -959,6 +1208,17 @@ impl Application {
                             tile.preview_width(),
                         ));
                     }
+                }
+            }
+
+            // The photos: the message, the width of what is shown in pixels.
+            for tile in descendants::<ui::MediaPhotoTile>(history.upcast_ref()) {
+                if let Some(message) = tile.message() {
+                    out.push_str(&format!(
+                        "photo\t{}\t{}\n",
+                        message.id(),
+                        tile.preview_width()
+                    ));
                 }
             }
 
@@ -992,6 +1252,22 @@ impl Application {
                 }
             });
             out.push_str(&format!("selected-text-view\t{text_views}\n"));
+        }
+
+        // The page of the open media viewer that is on screen: its message,
+        // the width of its picture in pixels, and whether it has the download
+        // button.
+        if let Some((id, page)) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::MediaViewer>(w.upcast_ref()))
+            .filter(|viewer| viewer.is_open())
+            .and_then(|viewer| viewer.shown_page())
+        {
+            out.push_str(&format!(
+                "viewer\t{id}\t{}\t{}\n",
+                page.picture_width(),
+                page.shows_download_button()
+            ));
         }
 
         // What the chat history shows: the pictures with content and the
@@ -1044,10 +1320,23 @@ impl Application {
                     adj.upper()
                 ));
             }
+            out.push_str(&format!(
+                "focused-message\t{}\n",
+                history.focused_message_id().unwrap_or_default()
+            ));
             // The corner buttons: whether scroll-down is shown, its unread
             // count, and the unread mentions of the mention button.
             let (scroll_down, unread, mentions) = history.corner_buttons();
             out.push_str(&format!("corner\t{scroll_down}\t{unread}\t{mentions}\n"));
+            // The pinned message bar: shown, its message, its title.
+            let (shown, pinned_id, title) = history.pinned_bar().state();
+            out.push_str(&format!("pinned\t{shown}\t{pinned_id}\t{title}\n"));
+            // The search in the chat, and its results.
+            let (search, results) = history.auto_search_state();
+            out.push_str(&format!("chat-search\t{search}\n"));
+            for (id, sender, text) in results {
+                out.push_str(&format!("chat-search-result\t{id}\t{sender}\t{text}\n"));
+            }
             for reply in replies {
                 out.push_str(&format!("reply\t{reply}\n"));
             }
@@ -1077,6 +1366,21 @@ impl Application {
                 }
             });
         }
+        // The alert dialog waiting for an answer, see `auto_dialog_response`.
+        if let Some(alert) = self
+            .auto_window()
+            .and_then(|window| descendant::<adw::AlertDialog>(window.upcast_ref()))
+        {
+            out.push_str(&format!("alert\t{}\n", alert.heading().unwrap_or_default()));
+        }
+        // The details of a gift, over the chat or the profile.
+        if let Some(window) = self.auto_window() {
+            for dialog in descendants::<adw::Dialog>(window.upcast_ref()) {
+                if dialog.has_css_class("gift-details") {
+                    out.push_str(&format!("gift-details\t{}\n", dialog.title()));
+                }
+            }
+        }
         if let Some(dialog) = self.info_dialog() {
             if let Some(chat) = dialog.chat() {
                 out.push_str(&format!("profile\t{}\n", chat.id()));
@@ -1097,15 +1401,16 @@ impl Application {
     /// Scrolls the chat history to `fraction` of its range: 0 is the
     /// oldest loaded message, 1 the newest, as a user dragging it would.
     fn auto_scroll(&self, fraction: f64) {
-        let Some(scrolled) = self
+        let Some(history) = self
             .auto_window()
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()))
-            .map(|history| history.scrolled_window())
         else {
             log::warn!("auto-scroll: no chat history");
             return;
         };
-        let adj = scrolled.vadjustment();
+        // As a scroll of the user, it stops the slide to a new message.
+        history.stop_slide();
+        let adj = history.scrolled_window().vadjustment();
         adj.set_value((adj.upper() - adj.page_size()) * fraction.clamp(0.0, 1.0));
     }
 
@@ -1120,8 +1425,11 @@ impl Application {
             log::warn!("auto-history-action: no chat history");
             return;
         };
-        let parameter = matches!(name, "jump-to-message" | "reply" | "toggle-selection")
-            .then(|| message_id.to_variant());
+        let parameter = matches!(
+            name,
+            "jump-to-message" | "reply" | "save-message" | "toggle-selection"
+        )
+        .then(|| message_id.to_variant());
         if let Err(e) = history.activate_action(&format!("chat-history.{name}"), parameter.as_ref())
         {
             log::warn!("auto-history-action: {e}");
@@ -1312,7 +1620,8 @@ impl Application {
             log::warn!("auto-send-file: no open chat");
             return;
         };
-        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, vec![path], 0);
+        let send_window =
+            ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, vec![path], None);
         utils::spawn(async move { send_window.send(as_file).await });
     }
 
@@ -1353,6 +1662,20 @@ impl Application {
         });
     }
 
+    /// Clicks the photo of the message with the given id, through the click
+    /// gesture of its tile.
+    fn auto_click_photo(&self, message_id: i64) {
+        let tile = self.chat_history().and_then(|history| {
+            descendants::<ui::MediaPhotoTile>(history.upcast_ref())
+                .into_iter()
+                .find(|tile| tile.message().is_some_and(|m| m.id() == message_id))
+        });
+        match tile {
+            Some(tile) => tile.click(),
+            None => log::warn!("auto-click-photo: no photo of message {message_id}"),
+        }
+    }
+
     /// Clicks the animations (GIFs) of the chat history, through the click
     /// gesture of their tiles.
     fn auto_click_animations(&self) {
@@ -1390,6 +1713,45 @@ impl Application {
             }
         }
         write_artifact("chats.txt", out.as_bytes());
+    }
+
+    /// Writes the chat lists, the main one and the folders in the order of
+    /// the folder bar, then the archive, to `<output_dir>/folders.txt`:
+    /// `<main|archive|folder id>\t<title>\t<counter>\t<chats>`, where the
+    /// counter is the one the list shows and the chats are the ids, joined
+    /// by commas, of its rows that show a badge.
+    fn auto_list_folders(&self) {
+        let Some(session) = self.active_session() else {
+            log::warn!("auto-list-folders: no active session");
+            return;
+        };
+        let mut lists: Vec<model::ChatList> = session
+            .chat_folder_list()
+            .iter::<model::ChatList>()
+            .flatten()
+            .collect();
+        lists.push(session.archive_chat_list());
+
+        let mut out = String::new();
+        for list in lists {
+            let kind = match list.list_type().0 {
+                tdlib::enums::ChatList::Main => "main".to_owned(),
+                tdlib::enums::ChatList::Archive => "archive".to_owned(),
+                tdlib::enums::ChatList::Folder(folder) => folder.chat_folder_id.to_string(),
+            };
+            let with_badge: Vec<String> = list
+                .chats_with_badge()
+                .iter()
+                .map(|chat| chat.id().to_string())
+                .collect();
+            out.push_str(&format!(
+                "{kind}\t{}\t{}\t{}\n",
+                list.title(),
+                list.unread_chat_count(),
+                with_badge.join(",")
+            ));
+        }
+        write_artifact("folders.txt", out.as_bytes());
     }
 
     fn auto_open_chat(&self, chat_id: ChatId) {

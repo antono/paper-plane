@@ -51,7 +51,8 @@ mod imp {
 
         #[template_callback]
         fn on_pressed(&self, _n_press: i32, x: f64, y: f64) {
-            self.show_message_menu(x as i32, y as i32);
+            let link = link_at(self.obj().upcast_ref(), x, y);
+            self.show_message_menu(x as i32, y as i32, link.as_deref());
         }
 
         #[template_callback]
@@ -66,7 +67,7 @@ mod imp {
                 return;
             }
             self.tap.set_state(gtk::EventSequenceState::Claimed);
-            self.show_message_menu(x as i32, y as i32);
+            self.show_message_menu(x as i32, y as i32, None);
         }
 
         #[template_callback]
@@ -87,26 +88,25 @@ mod imp {
             } else {
                 // A message that is already selected keeps its menu
                 // reachable on touch (React, Edit).
-                self.show_message_menu(x as i32, y as i32);
+                let link = link_at(self.obj().upcast_ref(), x, y);
+                self.show_message_menu(x as i32, y as i32, link.as_deref());
             }
         }
 
         /// A long press on the selectable text selects the word under it, like
         /// in Telegram, instead of opening the menu.
         fn select_word_at(&self, row: &ui::MessageRow, x: f64, y: f64) -> bool {
-            let Some(text_view) = row.active_text_view() else {
+            let found = row.active_text_views().into_iter().find_map(|text_view| {
+                let point = self
+                    .obj()
+                    .compute_point(&text_view, &graphene::Point::new(x as f32, y as f32))?;
+                let (x, y) = (point.x() as i32, point.y() as i32);
+                let inside = x >= 0 && y >= 0 && x < text_view.width() && y < text_view.height();
+                inside.then_some((text_view, x, y))
+            });
+            let Some((text_view, x, y)) = found else {
                 return false;
             };
-            let Some(point) = self
-                .obj()
-                .compute_point(&text_view, &graphene::Point::new(x as f32, y as f32))
-            else {
-                return false;
-            };
-            let (x, y) = (point.x() as i32, point.y() as i32);
-            if x < 0 || y < 0 || x >= text_view.width() || y >= text_view.height() {
-                return false;
-            }
 
             let (x, y) = text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x, y);
             let Some(mut start) = text_view.iter_at_location(x, y) else {
@@ -122,10 +122,13 @@ mod imp {
             true
         }
 
-        pub(super) fn show_message_menu(&self, x: i32, y: i32) {
+        /// Shows the menu of the message at the point, where the link `link`
+        /// is, if any.
+        pub(super) fn show_message_menu(&self, x: i32, y: i32, link: Option<&str>) {
             let obj = &*self.obj();
             let row = utils::ancestor::<_, ui::MessageRow>(obj);
             row.prepare_message_menu();
+            row.set_menu_link(link);
             row.set_save_target(
                 media_message_at(obj, x, y).or_else(|| row.message().downcast().ok()),
             );
@@ -183,6 +186,16 @@ fn tap_opens_menu(base: &gtk::Widget, x: f64, y: f64) -> bool {
     true
 }
 
+/// The link of the text at `x`, `y` of a message.
+fn link_at(base: &gtk::Widget, x: f64, y: f64) -> Option<String> {
+    let picked = base.pick(x, y, gtk::PickFlags::DEFAULT)?;
+    let label = picked
+        .ancestor(ui::MessageLabel::static_type())
+        .and_downcast::<ui::MessageLabel>()?;
+    let point = base.compute_point(&label, &graphene::Point::new(x as f32, y as f32))?;
+    label.link_at_point(point.x() as f64, point.y() as f64)
+}
+
 /// The message of the media album tile at `x`, `y` of `base`, if there is
 /// one, so that "Save" stores the tile the menu was opened on.
 fn media_message_at(base: &impl IsA<gtk::Widget>, x: i32, y: i32) -> Option<model::Message> {
@@ -216,7 +229,22 @@ impl MessageBase {
     /// Opens the menu of the message at its center, as a tap does.
     pub(crate) fn open_menu(&self) {
         self.imp()
-            .show_message_menu(self.width() / 2, self.height() / 2);
+            .show_message_menu(self.width() / 2, self.height() / 2, None);
+    }
+
+    /// Opens the menu of the message as a right click on its first link does.
+    /// Returns whether there is one.
+    pub(crate) fn open_link_menu(&self) -> bool {
+        let points = (0..self.height())
+            .step_by(4)
+            .flat_map(|y| (0..self.width()).step_by(4).map(move |x| (x, y)));
+        for (x, y) in points {
+            if let Some(link) = link_at(self.upcast_ref(), x as f64, y as f64) {
+                self.imp().show_message_menu(x, y, Some(&link));
+                return true;
+            }
+        }
+        false
     }
 }
 

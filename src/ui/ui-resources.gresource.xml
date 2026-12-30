@@ -37,6 +37,7 @@
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/bubble.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/document/mod.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/document/status_indicator.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/gift.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/indicators.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/label.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/location.ui</file>
@@ -50,6 +51,7 @@
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/reply.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/sticker.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/text.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/poll.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/venue.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/video.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/content/message_row/voice.ui</file>
@@ -61,6 +63,7 @@
     <file compressed="true" preprocess="xml-stripblanks">session/row.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/sidebar/avatar.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/sidebar/chat_folder/bar.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">session/sidebar/chat_folder/edit_dialog.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/sidebar/chat_folder/icon.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/sidebar/chat_folder/row.ui</file>
     <file compressed="true" preprocess="xml-stripblanks">session/sidebar/chat_folder/row_menu.ui</file>

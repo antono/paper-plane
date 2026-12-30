@@ -62,6 +62,10 @@ mod imp {
         /// Whether all the messages newer than the loaded ones are already in
         /// the list.
         pub(super) at_newest: Cell<bool>,
+        /// Whether TDLib answered that there is nothing older than the
+        /// loaded messages. Only that ends the loading of older messages:
+        /// an answer with fewer messages than asked for does not.
+        pub(super) reached_oldest: Cell<bool>,
         pub(super) list: RefCell<VecDeque<model::ChatHistoryItem>>,
         /// Messages that arrived while `at_newest` was false. They are added to
         /// the list once the messages newer than the loaded ones are loaded.
@@ -292,6 +296,7 @@ impl ChatHistoryModel {
 
         if messages.is_empty() {
             log::debug!("load_older_messages: no messages returned");
+            imp.reached_oldest.set(true);
             return Ok(false);
         }
 
@@ -1027,8 +1032,12 @@ impl ChatHistoryModel {
         self.imp().at_newest.get()
     }
 
-    /// The chat, or an error if it was dropped while a load was in flight
-    /// (the chat was closed or the session ended).
+    /// Whether there may be messages older than the loaded ones: until TDLib
+    /// answers a request for them with none.
+    pub(crate) fn has_older(&self) -> bool {
+        !self.imp().reached_oldest.get()
+    }
+
     /// The forum topic whose messages are shown, if any.
     pub(crate) fn topic(&self) -> Option<model::ForumTopic> {
         self.imp().topic.borrow().clone()
@@ -1056,6 +1065,8 @@ impl ChatHistoryModel {
         }
     }
 
+    /// The chat, or an error if it was dropped while a load was in flight
+    /// (the chat was closed or the session ended).
     fn try_chat(&self) -> Result<model::Chat, ChatHistoryError> {
         self.imp().chat.upgrade().ok_or_else(|| {
             ChatHistoryError::Tdlib(tdlib::types::Error {

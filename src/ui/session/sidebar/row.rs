@@ -101,6 +101,9 @@ mod imp {
             let obj = &*self.obj();
             let sidebar = utils::ancestor::<_, ui::Sidebar>(obj);
             let menu = sidebar.row_menu();
+            if let Some(chat) = obj.item().and_then(|item| item.chat()) {
+                sidebar.update_row_folder_menu(menu, &chat);
+            }
 
             menu.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 0, 0)));
             menu.unparent();
@@ -240,7 +243,6 @@ impl Row {
                 #[weak(rename_to = obj)]
                 self,
                 move |_, _| {
-                    obj.update_status_stack();
                     obj.update_actions();
                 }
             ),
@@ -251,8 +253,19 @@ impl Row {
                 #[weak(rename_to = obj)]
                 self,
                 move |_, _| {
-                    obj.update_status_stack();
                     obj.update_actions();
+                }
+            ),
+        );
+        // Not the unread count or the mark as unread: the chat updates its
+        // badge only after it has notified of them.
+        chat_signal_group.connect_notify_local(
+            Some("has-unread-badge"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_status_stack();
                 }
             ),
         );
@@ -527,9 +540,11 @@ impl Row {
             let chat = item.chat_();
             let stack = &imp.status_stack;
 
+            // A badge is shown exactly when the chat has one for the
+            // counter of its chat lists.
             if chat.unread_mention_count() > 0 {
                 stack.set_visible_child(&*imp.unread_mention_label);
-            } else if chat.unread_count() > 0 || chat.is_marked_as_unread() {
+            } else if chat.has_unread_badge() {
                 stack.set_visible_child(&*imp.unread_count_label);
             } else if item.is_pinned() {
                 stack.set_visible_child(&*imp.pin_icon);
@@ -723,7 +738,8 @@ fn draft_message_text(message: tdlib::types::DraftMessage) -> String {
     }
 }
 
-fn timestamp_text(date: i64) -> glib::GString {
+/// The date of a message in a list: the time, the day of the week or the date.
+pub(crate) fn timestamp_text(date: i64) -> glib::GString {
     let datetime_now = glib::DateTime::now_local().unwrap();
     let datetime = glib::DateTime::from_unix_utc(date)
         .and_then(|t| t.to_local())
@@ -839,6 +855,46 @@ pub(crate) fn gtk_check() {
         assert!(!title.has_css_class("accent"));
         assert_eq!(title.css_classes(), classes_before);
         assert_freed(row, "a chat list row");
+
+        // The badge follows the chat while the row shows it, also when the
+        // chat is read on another device (an empty badge used to stay).
+        eprintln!("unread badge of a chat list row");
+        // The row does not keep its item alive.
+        let item = model::ChatListItem::new(&alice, &position);
+        let row = Row::new();
+        row.set_item(Some(&item));
+        let imp = row.imp();
+        let shows_count = || {
+            imp.status_stack.visible_child().as_ref()
+                == Some(imp.unread_count_label.upcast_ref::<gtk::Widget>())
+        };
+        let read_inbox = |unread_count| {
+            session.handle_update(tdlib::enums::Update::ChatReadInbox(
+                tdlib::types::UpdateChatReadInbox {
+                    chat_id: 42,
+                    last_read_inbox_message_id: 0,
+                    unread_count,
+                },
+            ));
+        };
+        let mark_as_unread = |is_marked_as_unread| {
+            session.handle_update(tdlib::enums::Update::ChatIsMarkedAsUnread(
+                tdlib::types::UpdateChatIsMarkedAsUnread {
+                    chat_id: 42,
+                    is_marked_as_unread,
+                },
+            ));
+        };
+        assert!(!shows_count());
+        read_inbox(3);
+        assert!(shows_count());
+        assert_eq!(imp.unread_count_label.label(), "3");
+        read_inbox(0);
+        assert!(!shows_count());
+        mark_as_unread(true);
+        assert!(shows_count());
+        mark_as_unread(false);
+        assert!(!shows_count());
 
         // In the Replies chat the sender of the last message is the original
         // author of the reply, and own messages have no sender (#467).

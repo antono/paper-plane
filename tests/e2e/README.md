@@ -49,7 +49,7 @@ there is no display:
 
 ```sh
 GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none PAPER_PLANE_REQUIRE_DISPLAY=1 \
-  dbus-run-session -- xvfb-run -a meson test -C _build --print-errorlogs --num-processes 1
+  dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" meson test -C _build --print-errorlogs --num-processes 1
 ```
 
 The packaging checks run with `meson test -C _build --setup packaging --suite packaging`.
@@ -72,6 +72,15 @@ directory.
   tone modifier; as TDLib, the fake sends the animation of the emoji without
   the modifier and `animatedEmoji.fitzpatrick_type`, and the app draws it with
   that skin tone (`animation` lines of `auto-state`).
+- **links-and-tables**: mentions are links, the menu opened on a link
+  (`auto-link-menu`) has the item that copies it, and the tables of rich
+  messages are drawn as tables, on a phone (360×720) too. The messages of the
+  scenario give their `content` as TDLib objects.
+- **album-photos-open-as-clicked**, **opened-photos-are-downloaded-without-auto-download**:
+  photos of an album (`album`, with images of their own in `files`, which take
+  `download_delay_ms` to download) are opened in the media viewer by clicks
+  (`auto-click-photo`); the page on screen (the `viewer` line of `auto-state`)
+  is the clicked photo, first as the chat shows it, then in its full size.
 - **gifs-play-and-pause-on-click**: a GIF (the fake sends a two-second WebM,
   `fake-tdjson/data/animation.webm`) is downloaded but not played until a
   click; clicks on its tile (`auto-click-animations`, through the click
@@ -80,6 +89,11 @@ directory.
   was created, so the second click did nothing. As Telegram, the fake sends
   the thumbnail of the GIF as a video, whose first frame must be the preview
   instead of the blurred minithumbnail.
+- **gifs-are-previewed-by-their-thumbnail**: with the automatic download of
+  videos off, a GIF is previewed by the first frame of its MPEG4 thumbnail.
+- **gifs-without-a-thumbnail-show-their-first-frame**: a GIF without a
+  thumbnail and one whose thumbnail fails to download (`animation_thumbnail`
+  of the scenario) are previewed by the first frame of their video.
 - **deleted-and-edited-messages-are-kept**: with `keep-deleted-messages` on,
   Alice edits and deletes her messages (the `remote` events of the scenario,
   played after the user sends a given text). The deleted message stays,
@@ -89,6 +103,14 @@ directory.
   both. The fake keeps a `td.binlog` in the database directory, as TDLib
   does, so the restarted application finds the session again.
 
+- **history-is-filled-whatever-the-way-back**: as TDLib, the fake answers
+  the first `getChatHistory` of an opened chat with three messages and every
+  one after 150 ms (`history_first_page`, `history_delay_ms` of
+  `history-comes-back.json`). A long chat opened again after other chats,
+  waited for or switched faster than the answers come, is filled and loads
+  older messages on a scroll up, also on one made before the view reached
+  the bottom; opened at two new messages, it does not stay at the three
+  messages of the first answer, which cannot be scrolled.
 - **search-opens-the-found-chat**: a chat found by the sidebar search
   (a person's chat, the Saved Messages, a contact without a chat yet, whose
   private chat is then created) opens with a tap on its result: the search
@@ -96,6 +118,12 @@ directory.
   chat is shown instead of the chat list (`auto-begin-search`,
   `auto-search-activate`, the `split`, `sidebar-page` and `selected-chat`
   lines of `auto-state`).
+- **search-in-the-open-chat**: Ctrl+F searches in the open chat
+  (`searchChatMessages`), or only in the open topic of a forum; the results
+  replace the history, one of them is shown in it with "2 of 3" in the header,
+  the keys step through them (`auto-chat-search`, `auto-chat-search-key`, the
+  `chat-search` and `chat-search-result` lines of `auto-state`), and Escape
+  goes back to the results and to the newest messages.
 - **contacts-open-the-chosen-chat**: a contact chosen in the contacts window
   (`auto-show-contacts`, `auto-contacts-activate`, the `contact` lines of
   `auto-state`) opens as a found chat does: the window closes, the chat is
@@ -115,6 +143,11 @@ directory.
   back (the `focus`, `action-bar` and `composer-text` lines of `auto-state`).
   Then `hotkeys.toml` is written: its key replaces the default at once, and a
   wrong entry is shown in a toast.
+- **arrows-move-between-folders-and-chats**: with the folders above the chats
+  and on their left (`folders.json`), the arrows show the next and the
+  previous folder, go to the chats and back, and move along the chats without
+  opening them (`auto-focus-chat-list`, the `sidebar-focus` and
+  `selected-folder` lines of `auto-state`).
 - **group-members-and-management**: the profile of a forum the user owns
   (`forum-owner.json`) shows its members first, with their roles and the
   actions of their menus (the `member`, `management` and `invite-link`
@@ -137,6 +170,17 @@ directory.
   then `setSupergroupUsername`), which is opened with its profile instead of
   the basic group (the `public-link` line of `auto-state`); an empty link
   makes it private again.
+- **profile-message-block-and-report-spam**: the profile of Alice, opened
+  from her avatar in the forum, shows the Message button and the menu with
+  Block and Report Spam (the `profile-actions` line of `auto-state`);
+  `auto-manage` `block` asks first (the `alert` line of `auto-state`,
+  answered by `auto-dialog-response`) and blocks her
+  (`setMessageSenderBlockList`; the fake sends `updateChatBlockList`, and
+  the menu offers Unblock), `unblock` unblocks her, a cancelled
+  `report-spam` sends nothing, and a confirmed one asks `reportChat` twice:
+  the fake wants a reason first, and the user picks Spam; `message` opens
+  her chat and closes the profile, and her profile opened from her chat has
+  no Message button.
 - **mcp-server-with-and-without-the-window**: the MCP server (`src/mcp`)
   through `paper-plane --mcp`, with settings in a key file shared with the
   bridge and a short runtime directory of its own. Next to the open window: a
@@ -149,6 +193,24 @@ directory.
   while the session goes on, closing the window keeps it for a connected
   client, and it quits after the last client leaves; turned off, the bridge
   starts nothing and says why.
+- **voice-notes-are-transcribed**: the button of a voice note asks for its
+  transcript (`recognizeSpeech`), which shows as it arrives, is hidden and
+  shown again without another request; a voice note that is too long says so.
+- **speech-is-recognized-on-this-computer**: without a speech model, the
+  transcript button of a voice note and the microphone of the composer ask
+  before one is downloaded; with one (`auto-fake-speech`: a fixed text instead
+  of a model and a microphone) the voice note is transcribed without Telegram,
+  a dictation is written after the typed text, a message is sent with its last
+  words, and opening another chat ends the dictation.
+- **mcp-tools**: the tools of the MCP server on a forum, a chat with a photo,
+  a voice message, a file and a poll, and two folders (`mcp-tools.json`): the
+  chats of a folder and page by page, the history of a topic and by date,
+  what is unread (which marks nothing as read), search in one and in all
+  chats, a message by its link, a photo downloaded and returned as an image,
+  a voice message transcribed; files, an album and a voice message sent while
+  hidden files, links to them and the database are refused; a message that
+  Telegram refuses (`refused_texts`) is an error; forwarding, a vote, a
+  reaction, a draft and reading.
 
 ## Why a fake libtdjson (investigation, 2026-11)
 

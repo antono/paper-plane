@@ -8,9 +8,11 @@ mod player_stream;
 mod preferences_dialog;
 mod row;
 mod sidebar;
+mod sidebar_resize;
 mod switcher;
 
 use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use adw::prelude::*;
@@ -22,6 +24,9 @@ use gtk::CompositeTemplate;
 pub(crate) use self::audio_player_bar::AudioPlayerBar;
 pub(crate) use self::contacts_window::ContactsWindow;
 pub(crate) use self::contacts_window::Row as ContactRow;
+pub(crate) use self::content::gift_tile;
+pub(crate) use self::content::message_contents;
+pub(crate) use self::content::show_gift_details;
 pub(crate) use self::content::telegram_link;
 pub(crate) use self::content::Background;
 pub(crate) use self::content::ChatActionBar;
@@ -29,10 +34,13 @@ pub(crate) use self::content::ChatHistory;
 pub(crate) use self::content::ChatHistoryRow;
 pub(crate) use self::content::ChatInfoWindow;
 pub(crate) use self::content::ChatPickerDialog;
+pub(crate) use self::content::ChatSearch;
 pub(crate) use self::content::Content;
 pub(crate) use self::content::EventRow;
 pub(crate) use self::content::ForumTopicsBar;
 pub(crate) use self::content::ForumTopicsView;
+pub(crate) use self::content::GiftInfo;
+pub(crate) use self::content::GiftPicture;
 pub(crate) use self::content::MediaAlbumGrid;
 pub(crate) use self::content::MediaDownloadButton;
 pub(crate) use self::content::MediaPhotoTile;
@@ -46,11 +54,13 @@ pub(crate) use self::content::MessageBaseImpl;
 pub(crate) use self::content::MessageBubble;
 pub(crate) use self::content::MessageDocument;
 pub(crate) use self::content::MessageDocumentStatusIndicator;
+pub(crate) use self::content::MessageGift;
 pub(crate) use self::content::MessageIndicators;
 pub(crate) use self::content::MessageLabel;
 pub(crate) use self::content::MessageLocation;
 pub(crate) use self::content::MessageMediaAlbum;
 pub(crate) use self::content::MessagePhoto;
+pub(crate) use self::content::MessagePoll;
 pub(crate) use self::content::MessageReactions;
 pub(crate) use self::content::MessageReply;
 pub(crate) use self::content::MessageRow;
@@ -60,8 +70,10 @@ pub(crate) use self::content::MessageText;
 pub(crate) use self::content::MessageVenue;
 pub(crate) use self::content::MessageVideo;
 pub(crate) use self::content::MessageVoiceNote;
+pub(crate) use self::content::PinnedBar;
 pub(crate) use self::content::QuickReactions;
 pub(crate) use self::content::ReactionsChooser;
+pub(crate) use self::content::SendFile;
 pub(crate) use self::content::SendMediaWindow;
 pub(crate) use self::content::ViewerEntry;
 pub(crate) use self::content::ViewerItem;
@@ -73,6 +85,7 @@ pub(crate) use self::preferences_dialog::PreferencesDialog;
 pub(crate) use self::row::Row;
 pub(crate) use self::sidebar::Avatar as SidebarAvatar;
 pub(crate) use self::sidebar::ChatFolderBar as SidebarChatFolderBar;
+pub(crate) use self::sidebar::ChatFolderEditDialog;
 pub(crate) use self::sidebar::ChatFolderIcon as SidebarChatFolderIcon;
 pub(crate) use self::sidebar::ChatFolderRow as SidebarChatFolderRow;
 pub(crate) use self::sidebar::ChatFolderSelection as SidebarChatFolderSelection;
@@ -106,6 +119,9 @@ mod imp {
         pub(super) split_view: TemplateChild<adw::NavigationSplitView>,
         #[template_child]
         pub(super) sidebar: TemplateChild<ui::Sidebar>,
+        #[template_child]
+        pub(super) sidebar_handle: TemplateChild<gtk::Box>,
+        pub(super) sidebar_resizer: OnceCell<Rc<sidebar_resize::SidebarResizer>>,
         #[template_child]
         pub(super) content: TemplateChild<ui::Content>,
         #[template_child]
@@ -225,6 +241,13 @@ mod imp {
                 );
             }
 
+            let resizer = sidebar_resize::SidebarResizer::attach(
+                &self.split_view,
+                &*self.sidebar_handle,
+                &utils::PaperPlaneSettings::default(),
+            );
+            let _ = self.sidebar_resizer.set(resizer);
+
             // Going back (the edge swipe on a phone, where Escape does not
             // exist) leaves the selection mode, which would otherwise outlive
             // the page: reopening the same chat does not reset it.
@@ -234,6 +257,7 @@ mod imp {
                     if let (false, Some(content)) = (split_view.shows_content(), content.upgrade())
                     {
                         content.clear_selection();
+                        content.end_chat_search();
                     }
                 });
         }
@@ -390,6 +414,11 @@ impl Session {
         }
         if action.starts_with("sidebar.") {
             hotkeys::activate(&*imp.sidebar, action, arg)
+        } else if action == "chat-history.search" {
+            // Also with the focus in the chat list, but not when the chat is
+            // hidden behind it (on a phone).
+            (!imp.split_view.is_collapsed() || imp.split_view.shows_content())
+                && imp.content.begin_chat_search()
         } else {
             hotkeys::activate(self, action, arg)
         }
@@ -404,5 +433,6 @@ pub(crate) fn gtk_checks() {
     audio_player_bar::gtk_check();
     new_chat_dialog::gtk_check();
     sidebar::gtk_checks();
+    sidebar_resize::gtk_check();
     content::gtk_checks();
 }

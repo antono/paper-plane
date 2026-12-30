@@ -86,12 +86,37 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+A photo opened from the chat is the one on screen in the media viewer,
+whether the carousel is laid out before or after the idle handlers run, it
+starts with what the chat shows of it, and is downloaded in its full size
+without a click: `gtk:media viewer: the opened photo of an album is the one on
+screen`, `gtk:media viewer: paging to older media and navigation`,
+`e2e:album-photos-open-as-clicked`,
+`e2e:opened-photos-are-downloaded-without-auto-download`, and the
+`opened-photo` mutations in tests/mutations.py. Not covered: a swipe while
+older media is added, and the end of a failed download.
+
+The chat list is resized by dragging the edge of the chat (a handle at the
+left of the content, hidden on a phone), no narrower than before and no wider
+than half of the window; the width is kept in the `sidebar-width` setting for
+all accounts and restored on the next start, 0 keeping the automatic width:
+`gtk:resizable chat list`,
+`unit:ui::session::sidebar_resize::tests::widths_stay_between_the_minimum_and_half_of_the_window`,
+and the `resizable sidebar` mutations in tests/mutations.py. The drag itself
+by a real pointer is not covered.
+
 Ghost mode (a toggle with a ghost in the header of the chat list, kept in
 the `ghost-mode` setting for all accounts): viewed messages are not reported
 with `viewMessages`, so they stay unread and their senders get no read
 receipt; once it is off, the messages viewed from then on are read:
-`e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutation in
-tests/mutations.py.
+`e2e:ghost-mode-keeps-viewed-messages-unread` and the `ghost mode` mutations in
+tests/mutations.py. Ghost mode of one contact (the same toggle in the header of
+a private or secret chat, on a phone only in its menu, kept in `ghost-mode-users` by the user): only the
+messages of that contact stay unread, also after a restart, the other chats
+are read as usual, and groups do not offer it:
+`e2e:ghost-mode-of-a-contact-spares-the-other-chats`,
+`gtk:ghost mode of a contact: only their chat`,
+`unit:ui::session::content::chat_history::tests::ghost_mode_of_a_contact_keeps_the_others`.
 
 Keeping the history of a chat with auto-delete (the "Keep history" switch
 next to the auto-delete notice above the composer, kept per chat in the
@@ -143,6 +168,19 @@ also on a phone; a contact without a chat gets its private chat created:
 `e2e:contacts-open-the-chosen-chat`, and the `contacts-open` mutation in
 tests/mutations.py.
 
+The search in the open chat (feature/chat-search): Ctrl+F or the button of
+the header puts a query in the place of the title, the found messages take the
+place of the history, and a result is shown in the history with its number
+among them; the keys step through them, Escape goes back to the results and
+then to where the history was; in a forum only the open topic is searched, and
+another chat or topic ends the search: `e2e:search-in-the-open-chat`; the
+count, exact once everything is loaded, `gtk:chat search: the count and the
+steps through the results`; the text around the match
+`unit:ui::session::content::chat_search::tests::matches_are_starts_of_words_in_any_case`,
+`unit:ui::session::content::chat_search::tests::snippets_start_near_the_match_and_are_escaped`;
+and the `chat-search` mutations in tests/mutations.py. The search of secret
+chats (`searchSecretMessages`) is not covered: the fake has no secret chats.
+
 Hotkeys for the main actions (feature/keyboard-hotkeys), changed in
 `hotkeys.toml` of the configuration directory, which is read again when it is
 saved, and shown in the shortcuts dialog as they are in force: reading the
@@ -160,6 +198,21 @@ and the `hotkeys` mutations in tests/mutations.py. The keys themselves (the
 order of the controllers and the text views, Shift+Tab) were checked with
 xdotool under Xvfb; Saved Messages (Ctrl+0) needs the chat with oneself,
 which the fake does not have.
+
+The arrows in the folders and the chats of the sidebar
+(feature/folder-arrow-navigation): they show the next and the previous folder,
+go from the folders to the chats and back as they lie on the screen, and move
+along the chats without opening them:
+`e2e:arrows-move-between-folders-and-chats`, and the `folder-arrows` mutations
+in tests/mutations.py. Right-to-left layouts are not covered.
+
+The keys of the composer that move in the history
+(feature/composer-keyboard-navigation): Page Up and Page Down scroll it, Up
+and Down edit the previous and the next own message, without losing a changed
+text or the draft, Ctrl+Up and Ctrl+Down move the focus by one message:
+`e2e:composer-keys-move-in-the-history`,
+`unit:ui::session::content::chat_history::tests::edits_go_through_the_own_messages_in_order`,
+and the `composer-keys` mutations in tests/mutations.py.
 
 A click or a tap on the avatar of a sender in a group opens their profile
 (feature/avatar-opens-profile), a user's in their private chat, created first
@@ -186,6 +239,16 @@ changes, a basic group becomes a supergroup, opened in its place:
 `e2e:group-made-public-and-private`, and the `username-checked-first` and
 `upgraded-group-opens` mutations in tests/mutations.py.
 
+The profile of another user has a Message button and a menu, as in Telegram
+Desktop (feature/profile-message-block-spam): the button opens their chat in
+place of the profiles and is hidden in the profile opened from that chat;
+the menu blocks them after a confirmation and unblocks them
+(`setMessageSenderBlockList`, its items following `updateChatBlockList`),
+and reports their chat as spam after a confirmation, with the reason the
+server asks for (`reportChat`): `e2e:profile-message-block-and-report-spam`,
+and the `profile-message-button` and `block-confirmed` mutations in
+tests/mutations.py.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
@@ -206,6 +269,33 @@ it is selected while the chat is picked and the selection ends with the
 picker. The gtk check `forward of one message: its selection ends with the
 chat picker` and the `forward one message` mutations.
 
+The Saved Messages in the chat picker (first in the list wherever they are in
+the chat list, listed from no chat list too, found by "Saved Messages" and by
+the name of the user): the gtk checks `chat picker: the Saved Messages lead
+and are found by their name` and `chat picker: the Saved Messages are listed
+from no chat list too`, plus the `forward: the Saved Messages …` mutations.
+"Save to Saved Messages" in the menu of a message forwards it to the chat of
+the user with themselves without the picker and without a selection: the
+end-to-end test `save-to-saved-messages` (the `forwardMessages` request, and
+`createPrivateChat` asked once for the chat TDLib has not told about) and the
+`save to Saved Messages` mutations. Not covered: that the menu hides the item
+in the Saved Messages themselves and while selecting, the refusal of a message
+that can not be forwarded, and the toasts.
+
+The search of the chat picker finds chats as the chat search does, through
+one shared helper (`src/search.rs`): in any case, without diacritics (`ё` is
+`е`), and typed in the other keyboard layout ("ghbdtn" finds "привет",
+"руддщ" finds "hello"). The sidebar search, which asks TDLib (TDLib ignores
+the case and the diacritics but not the layout), also asks for the query in
+the other layout: `unit:search::tests::other_layout_swaps_latin_and_cyrillic_keys`,
+`unit:search::tests::normalize_ignores_case_and_diacritics`,
+`unit:search::tests::query_finds_names_in_any_case_and_layout`, `gtk:chat
+picker: finds chats as the chat search does (case, layout, ё)`,
+`e2e:search-finds-chats-in-the-other-layout`, and the `chat search`, `chat
+picker` and `sidebar search` mutations in tests/mutations.py. TDLib's
+phonetic transliteration ("privet" finds "привет") is only in the sidebar
+search: the picker filters its list itself and does not ask TDLib.
+
 Sending files with the attach button, a drop or a paste (any files, several
 at once, videos and audio files, albums, the caption on the first message):
 `unit:ui::session::content::send_media_window::tests::files_are_sent_as_their_kind`,
@@ -219,6 +309,22 @@ with GStreamer and the round trip of `sendMessageAlbum` are not covered.
 `unit:ui::session::content::save_media::tests::copied_photos_are_an_image_and_a_file`
 and the gtk check `media viewer: save the displayed item`. The download and
 the clipboard of the display are not covered.
+
+The archive in the primary menu instead of the title of the chat list, with
+the number of its unread chats and only while it has chats:
+`gtk:archive in the primary menu while it has chats`. Opening the archive
+from the menu is not covered.
+
+Editing folders: a dialog to create a folder ("New Folder" in the primary
+menu) or edit one ("Edit…" in the menu of its tab) with its name, icon,
+included chat types and chats, and excluded chats; "Add to Folder" in the
+menu of a chat, a checked item per folder that adds the chat or excludes it:
+`gtk:chat folder editor: a new folder needs a name and chats`,
+`gtk:chat folder editor: included and excluded chats`,
+`gtk:add to folder in the menu of a chat` and
+`unit:model::chat_list::folder_tests::chats_are_added_to_and_removed_from_folders`.
+The round trips of `getChatFolder`, `editChatFolder` and `createChatFolder`
+are not covered: the fake TDLib does not have them.
 
 Selecting messages (a long press on touch, the Select item of the message
 menu, Ctrl+click, Esc or Cancel to leave, an album row selecting all its
@@ -285,6 +391,33 @@ the scrolling drag cancelling the tap, the sticker of a custom emoji from a real
 TDLib (the fake has none, so the picture stays empty) and the narrow layout of
 the menu on a phone.
 
+Replying with a quote of the selected text ("Reply with Quote" in the menu of a
+message): `unit:ui::session::content::message_row::quote::tests::position_is_in_utf16_code_units`,
+`white_space_around_is_left_out`, `selection_ends_with_the_text`,
+`formatting_is_cut_to_the_quote` and `long_quotes_are_refused`,
+`gtk:message menu: reply with a quote of the selected text`,
+`gtk:the composer keeps the quote of a reply` and `e2e:reply-with-quote`, with
+the `quote:` mutations. Not covered: selecting with a real pointer, and the
+check of the quote by Telegram.
+
+Links in messages (mentions are links, nested formatting, the menu items that
+copy a link, a username, an email address or a phone number):
+`unit:utils::tests::mentions_are_links`, `unit:utils::tests::entities_are_nested`,
+`unit:rich_message::tests::mentions_are_links`,
+`unit:ui::session::content::telegram_link::tests::mentions_of_users`,
+`unit:ui::session::content::message_row::message_link::tests::links_are_copied_by_their_kind`,
+`gtk:message menu: copy the link it was opened on`,
+`gtk:message text view: same height as the label` (the link under the pointer)
+and `e2e:links-and-tables`, with the `links:` mutations. Not covered: a real
+right click, and opening the chat of a mention (the fake TDLib has no
+`getInternalLinkType`).
+
+Tables of rich messages (widgets that wrap their cells, then scroll):
+`unit:rich_message::tests::tables_are_parts_of_their_own`,
+`unit:ui::session::content::message_row::rich_table::tests::spanning_cells_push_the_others_aside`,
+`gtk:rich table: cells wrap, then the table scrolls`,
+`gtk:message rows: tables of rich messages` and `e2e:links-and-tables`.
+
 Rich messages (`messageRichMessage`: the blocks rendered as Pango markup in the
 text bubble, plain text in the chat list, replies and notifications):
 `unit:rich_message::tests::paragraphs_are_formatted_and_escaped`,
@@ -333,6 +466,107 @@ older messages of the same day replaces the divider. The fling decelerates as
 in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
 and its mutation. The drag, the fling and the top divider need a touchscreen
 and were checked on a phone (mobix) with a trace of the scroll position.
+
+Pinned messages: "Pin" and "Unpin" in the menu of a message (for both sides
+of a private chat or with a notification in a group, as chosen), the bar above
+the history with the pinned message above the screen, its click that shows
+that message and then the next older one, and the list of all pinned ones to
+jump to one or unpin them: `e2e:pinned-messages`. Forums, whose topics have
+their own pinned messages, have no bar yet.
+
+Autoplay of GIFs (fix/gif-preview-autoplay, the `autoplay-animations`
+setting, on by default): a GIF plays muted and looping once it is downloaded
+and visible, and a click pauses it: `e2e:gifs-autoplay`;
+`e2e:gifs-play-and-pause-on-click` runs with autoplay off. A GIF whose
+thumbnail is missing or could not be downloaded is previewed by the first
+frame of its video: `e2e:gifs-without-a-thumbnail-show-their-first-frame`.
+
+Unread counters (fix/unread-counters): the counter of a chat list (a folder,
+the archive in the menu, the account in the switcher) is the number of its
+chats that show a badge, counted by the list itself and not taken from
+`updateUnreadChatCount`, which counts a forum by the unread count of the chat
+and not by the one of its topics that the row shows; the badge of a forum is
+the sum of its topics, whose list is always loaded to its end (the end is
+told by the total count, an empty page or a page that repeats topics), also
+after an error, without a request for each topic that TDLib announces, and
+again when TDLib skipped messages:
+`e2e:folder-counter-is-explained-by-its-rows`,
+`e2e:forum-badge-is-the-sum-of-its-topics`,
+`e2e:forum-badge-survives-a-failed-topic-load`,
+`e2e:forum-topics-load-without-a-request-per-topic`,
+`unit:model::chat_list::tests::the_counter_is_the_number_of_chats_with_a_badge`,
+`unit:model::chat_list::tests::a_chat_that_leaves_a_list_it_is_not_in_is_not_added`,
+`unit:model::forum_topic::tests::announced_topics_of_a_running_request_are_not_fetched_again`,
+`unit:model::forum_topic::tests::the_topics_end_without_an_empty_page`,
+`unit:model::forum_topic::tests::a_flood_wait_tells_when_to_try_again`,
+`gtk` (the archive in the primary menu, and the badge of a row, which goes
+away when the chat is read on another device), and the `unread-counters`
+mutations in tests/mutations.py. The fake TDLib pages the topics, announces them and
+counts the unread chats of the folders as TDLib does.
+
+A history that does not fill the view (fix/chat-history-vanishes): TDLib
+answers getChatHistory with as many messages as it likes, with the few it has
+in memory of a chat that was closed for a while. A chat opened at its unread
+messages, or at a message jumped to, made one request around that message and
+loaded more only on a scroll, so a short answer left it with the three or so
+messages of that answer for good: they fill no view, nothing can be scrolled.
+Now the state of the view decides (`wanted_load`), on every change of the
+scroll position, of the height of the list and of the view and after every
+load, until TDLib answers that there is nothing more; and the tasks that load
+a history leave the view alone once another history is shown:
+`e2e:history-is-filled-whatever-the-way-back` (the fake answers the first
+request of an opened chat with three messages and every request late:
+`history_first_page`, `history_delay_ms`),
+`unit:ui::session::content::chat_history::tests::a_history_that_does_not_fill_the_view_loads_more`,
+`unit:ui::session::content::chat_history::tests::a_long_history_loads_more_near_its_ends`.
+What TDLib itself answers in each state of its database is not covered: the
+fake only shortens the first answer.
+
+The tools of the MCP server (feature/mcp-tools): folders, pages of chats and
+topics, unread messages, search by kind and time in one and in all chats,
+messages by link, files in both directions, transcripts, forwarding, votes,
+reactions, reading and drafts: `e2e:mcp-tools`. Private files are not sent:
+`unit:mcp::media::tests::private_files_are_not_sent`,
+`unit:mcp::media::tests::links_to_private_files_are_not_sent`. Who can send
+messages, times and pages: `unit:mcp::tools::tests::who_can_send_messages`,
+`unit:mcp::tools::tests::times_are_dates_with_or_without_a_time`,
+`unit:mcp::tools::tests::topic_offsets_survive_a_round_trip`,
+`unit:mcp::tools::tests::message_ids_are_given_once`,
+`unit:mcp::tools::tests::writing_tools_are_marked`, and the `mcp-tools`
+mutations in tests/mutations.py. Not covered: a download or an upload that
+takes longer than the answer, and videos and audio files sent.
+
+Transcripts of voice notes (feature/voice-transcripts): a button on the voice
+notes that Telegram can transcribe for the user:
+`e2e:voice-notes-are-transcribed`,
+`unit:ui::session::content::message_row::voice::tests::transcripts_are_partial_until_they_are_done`,
+`gtk:voice notes play from their row` (a transcript does not end a download),
+and the `voice-transcripts` mutation in tests/mutations.py.
+
+Speech recognized on this computer (feature/speech-recognition):
+`e2e:speech-is-recognized-on-this-computer` (with a fixed text),
+`unit:speech::store::tests::models_are_downloaded_checked_and_unpacked`,
+`unit:speech::catalog::tests::the_catalog_is_complete`,
+`unit:speech::catalog::tests::the_model_follows_the_locale`,
+`unit:speech::audio::tests::files_are_resampled_to_16_khz_mono`,
+`unit:speech::audio::tests::a_file_without_audio_is_an_error`,
+`unit:speech::engine::tests::words_are_joined_as_the_language_does`,
+`unit:speech::engine::tests::a_guessed_language_gives_way_to_the_one_of_the_user`,
+`unit:speech::engine::tests::the_open_words_of_a_dictation_are_replaced`,
+`gtk:a dictation replaces only its own text`, `gtk:voice notes play from their
+row` (the transcript made here), and the `speech` mutations in
+tests/mutations.py. The models are not in the repository, so
+`unit:speech::engine::tests::real_speech_is_recognized` does nothing unless it
+is told where they are. Not covered: the microphone itself.
+
+Gifts in the chat history and in the profiles of users (feature/gifts):
+`e2e:gifts-in-the-chat-and-the-profile`,
+`unit:ui::session::content::gift::tests::rarity_is_in_percent`,
+`unit:ui::session::content::gift::tests::premium_lasts_months_or_days`,
+`unit:ui::session::content::gift::tests::received_gifts_are_described`,
+`unit:strings::gift_tests::messages_with_gifts_are_described`,
+`gtk:gifts show their backdrop and details`, and the `gifts` mutations in
+tests/mutations.py. Not covered: the stickers of real gifts.
 
 ## Known gaps
 

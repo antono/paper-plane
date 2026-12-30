@@ -59,7 +59,10 @@ pub(crate) enum ViewerItem {
     /// A photo, identified by the file of its full-resolution version.
     Photo {
         file: tdlib::types::File,
-        /// A low-resolution preview shown while the photo is decoded or
+        /// The files of the smaller sizes, the largest first. The chat shows
+        /// one of them, so it is mostly there when the photo itself is not.
+        smaller: Vec<tdlib::types::File>,
+        /// The best preview at hand, shown while the photo is decoded or
         /// downloaded.
         placeholder: Option<gdk::Texture>,
     },
@@ -86,6 +89,28 @@ pub(crate) struct ViewerEntry {
 }
 
 impl ViewerItem {
+    /// Builds the viewer item of the given photo.
+    pub(crate) fn from_photo(
+        photo: &tdlib::types::Photo,
+        placeholder: Option<gdk::Texture>,
+    ) -> Option<Self> {
+        let mut sizes: Vec<_> = photo.sizes.iter().collect();
+        // The order of TDLib is kept for equal sizes.
+        sizes.sort_by_key(|size| size.width.max(size.height));
+        let mut files = sizes.into_iter().rev().map(|size| size.photo.clone());
+
+        Some(Self::Photo {
+            file: files.next()?,
+            smaller: files.collect(),
+            placeholder: placeholder.or_else(|| {
+                photo
+                    .minithumbnail
+                    .as_ref()
+                    .and_then(crate::ui::texture_loader::minithumbnail)
+            }),
+        })
+    }
+
     /// Builds the viewer item of the given message.
     ///
     /// The file is taken from the message content, which is a snapshot of
@@ -98,17 +123,7 @@ impl ViewerItem {
         let content = message.content();
 
         match &content.0 {
-            tdlib::enums::MessageContent::MessagePhoto(data) => {
-                let photo_size = data.photo.sizes.last()?;
-                Some(Self::Photo {
-                    file: photo_size.photo.clone(),
-                    placeholder: data
-                        .photo
-                        .minithumbnail
-                        .as_ref()
-                        .and_then(crate::ui::texture_loader::minithumbnail),
-                })
-            }
+            tdlib::enums::MessageContent::MessagePhoto(data) => Self::from_photo(&data.photo, None),
             tdlib::enums::MessageContent::MessageVideo(data) => Some(Self::Video {
                 file: data.video.video.clone(),
                 placeholder: data
@@ -143,7 +158,7 @@ impl ViewerItem {
         }
     }
 
-    /// The low-resolution preview of this item, if any.
+    /// The best preview of this item at hand, if any.
     pub(crate) fn placeholder(&self) -> Option<&gdk::Texture> {
         match self {
             Self::Photo { placeholder, .. } | Self::Video { placeholder, .. } => {
@@ -297,14 +312,8 @@ mod imp {
         /// Incremented every time the viewer is opened, used to discard the
         /// results of asynchronous operations that became out-of-date.
         pub(super) open_generation: Cell<u64>,
-        /// Whether the carousel still has to be brought to the page of the
-        /// active item once it is laid out.
-        ///
-        /// The pages are inserted while the viewer is hidden, so the
-        /// carousel only knows where they are after its next allocation:
-        /// a scroll requested before lands on whatever page the positions
-        /// of the previous opening point at, which is then shown with its
-        /// preview while another page is the active one.
+        /// Whether the carousel still has to be brought to the active page
+        /// once it is laid out, see [`super::MediaViewer::pin_active_page`].
         pub(super) settle_pending: Cell<bool>,
         /// The API to keep track of the animation that fades the background.
         pub(super) fade_animation: OnceCell<adw::TimedAnimation>,
@@ -581,8 +590,9 @@ impl MediaViewer {
         else {
             return false;
         };
+        let is_settled = || (imp.carousel.position() - position as f64).abs() < 0.001;
 
-        if (imp.carousel.position() - position as f64).abs() < 0.001 {
+        if is_settled() {
             imp.settle_pending.set(false);
             return false;
         }
@@ -593,7 +603,39 @@ impl MediaViewer {
         );
         imp.carousel.scroll_to(&page, false);
 
+        if is_settled() {
+            imp.settle_pending.set(false);
+        } else {
+            // The carousel gives a new page its size in the next frame only:
+            // try again then.
+            self.add_tick_callback(|viewer, _| {
+                if viewer.imp().settle_pending.get() {
+                    viewer.imp().carousel.queue_resize();
+                }
+                glib::ControlFlow::Break
+            });
+        }
+
         true
+    }
+
+    /// Makes the carousel show the active page from its next layout on.
+    ///
+    /// The viewer decides which page is the active one, and the carousel
+    /// follows. It must not be asked to scroll right after pages were added
+    /// or removed: it only learns where its pages are when it is laid out,
+    /// and defers the scroll to an idle handler that may run before that.
+    /// All the new pages are at the position 0 then, so it goes to a wrong
+    /// page, and tells so with `page-changed` as if the user went there.
+    ///
+    /// So the scroll is made by [`Self::settle_on_active_page`] within the
+    /// layout, and until then the page changes of the carousel are ignored.
+    fn pin_active_page(&self) {
+        let imp = self.imp();
+        imp.settle_pending.set(true);
+        // Not queue_allocate(), which would lay out the carousel alone,
+        // without the viewer that scrolls it.
+        imp.carousel.queue_resize();
     }
 
     /// Prepares the viewer to show the given entries, starting at `index`,
@@ -656,16 +698,7 @@ impl MediaViewer {
         imp.active_index.set(index);
 
         self.reconcile_pages(&session);
-
-        let page = imp
-            .pages
-            .borrow()
-            .get(imp.active_index.get())
-            .cloned()
-            .flatten()
-            .unwrap();
-        imp.carousel.scroll_to(&page, false);
-        imp.settle_pending.set(true);
+        self.pin_active_page();
 
         // The transition starts before the media is displayed, so that the
         // viewer shows up with the placeholder of the active page even if
@@ -675,6 +708,11 @@ impl MediaViewer {
         self.display_item(imp.active_index.get());
 
         self.maybe_fetch_older();
+    }
+
+    /// Whether the viewer is shown and not being closed.
+    pub(crate) fn is_open(&self) -> bool {
+        self.is_visible() && !self.imp().closed.get()
     }
 
     /// Reveals the viewer with a transition that starts at `source_widget`.
@@ -738,6 +776,10 @@ impl MediaViewer {
         }
 
         imp.is_reconciling.set(true);
+        // While the user swipes, the carousel itself keeps its position as
+        // pages come and go.
+        let is_resting = imp.carousel.position().fract() == 0.0;
+        let mut has_changed = false;
 
         let active = imp.active_index.get().min(count - 1);
         imp.active_index.set(active);
@@ -762,6 +804,7 @@ impl MediaViewer {
             page.deactivate();
             imp.carousel.remove(&page);
             imp.pool.borrow_mut().push(page);
+            has_changed = true;
         }
 
         // Create or reuse a page for every entry of the window that has
@@ -780,6 +823,11 @@ impl MediaViewer {
             imp.carousel.insert(&page, position as i32);
 
             imp.pages.borrow_mut()[i] = Some(page);
+            has_changed = true;
+        }
+
+        if has_changed && is_resting {
+            self.pin_active_page();
         }
 
         if let Some(selected) = imp.active_page.upgrade() {
@@ -952,6 +1000,13 @@ impl MediaViewer {
             return;
         }
 
+        // The carousel is not laid out yet and cannot scroll.
+        if imp.settle_pending.get() {
+            self.go_to(index as usize);
+            self.pin_active_page();
+            return;
+        }
+
         let Some(page) = imp.pages.borrow().get(index as usize).cloned().flatten() else {
             return;
         };
@@ -959,15 +1014,34 @@ impl MediaViewer {
         imp.carousel.scroll_to(&page, true);
     }
 
+    /// Makes the page of the entry at `index` the active one, wherever the
+    /// carousel is.
+    fn go_to(&self, index: usize) {
+        let imp = self.imp();
+
+        // Before reconcile_pages, which keeps the pages around the displayed
+        // one.
+        self.display_item(index);
+
+        if let Some(session) = imp.session.upgrade() {
+            self.reconcile_pages(&session);
+        }
+
+        self.update_navigation(imp.active_index.get());
+        self.maybe_preload(imp.active_index.get());
+    }
+
     /// Updates the navigation UI and displays the page the carousel settled
     /// on.
     ///
     /// `page-changed` is emitted only once the settle animation is done, so
     /// the items the carousel flies through during a swipe are never loaded.
+    /// While the carousel is still to be brought to the active page, it is
+    /// not where the user went, and is ignored.
     fn handle_page_changed(&self, index: u32) {
         let imp = self.imp();
 
-        if imp.closed.get() || imp.is_reconciling.get() {
+        if imp.closed.get() || imp.is_reconciling.get() || imp.settle_pending.get() {
             return;
         }
 
@@ -995,22 +1069,7 @@ impl MediaViewer {
             }
         }
 
-        imp.active_index.set(entry_index);
-        // The user went to another page themselves.
-        imp.settle_pending.set(false);
-
-        if let Some(session) = imp.session.upgrade() {
-            self.reconcile_pages(&session);
-        }
-
-        self.display_item(entry_index);
-
-        // After display_item: reconcile_pages derives the index from the
-        // previously displayed page, which would leave the buttons of that
-        // page.
-        self.update_navigation(entry_index);
-
-        self.maybe_preload(entry_index);
+        self.go_to(entry_index);
     }
 
     /// Fetches the next batch of older media if the user is close to the
@@ -1258,6 +1317,28 @@ impl MediaViewer {
         imp.carousel.set_interactive(zoom <= 1.0);
     }
 
+    /// The message of the page that is really on screen, in the middle of the
+    /// carousel, whatever the viewer believes to display.
+    pub(crate) fn shown_page(&self) -> Option<(MessageId, MediaViewerPage)> {
+        let imp = self.imp();
+        let middle = imp.carousel.width() as f32 / 2.0;
+        let pages = imp.pages.borrow();
+        pages
+            .iter()
+            .zip(imp.entries.borrow().iter())
+            .find_map(|(page, entry)| {
+                let page = page.as_ref()?;
+                let bounds = page.compute_bounds(&*imp.carousel)?;
+                (bounds.x() <= middle && middle < bounds.x() + bounds.width())
+                    .then(|| (entry.message_id, page.clone()))
+            })
+    }
+
+    #[cfg(test)]
+    fn shown_message_id(&self) -> Option<MessageId> {
+        self.shown_page().map(|(id, _)| id)
+    }
+
     /// Displays the item at the given index.
     ///
     /// The previously displayed page is deactivated, so that at most one
@@ -1350,6 +1431,40 @@ mod tests {
     }
 }
 
+/// Runs the main loops for `duration`: the default one, of GTK and its
+/// frames, and that of the isolated check.
+#[cfg(test)]
+fn run_for(duration: std::time::Duration) {
+    let deadline = std::time::Instant::now() + duration;
+    loop {
+        while glib::MainContext::default().iteration(false) {}
+        while glib::MainContext::ref_thread_default().iteration(false) {}
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Runs the main loop until `widget` has just had a frame, so that the next
+/// one is a while away.
+#[cfg(test)]
+fn run_until_frame(widget: &impl IsA<gtk::Widget>) {
+    let clock = widget.frame_clock().expect("a widget in a window");
+    let painted = std::rc::Rc::new(Cell::new(false));
+    let handler = clock.connect_after_paint({
+        let painted = painted.clone();
+        move |_| painted.set(true)
+    });
+    widget.queue_draw();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !painted.get() && std::time::Instant::now() < deadline {
+        glib::MainContext::default().iteration(false);
+    }
+    clock.disconnect(handler);
+    assert!(painted.get(), "no frame");
+}
+
 /// Checks of the media viewer that need GTK, see `ui::tests`.
 #[cfg(test)]
 pub(crate) fn gtk_check() {
@@ -1404,6 +1519,59 @@ pub(crate) fn gtk_check() {
         drop(history);
     });
 
+    eprintln!("media viewer: the opened photo of an album is the one on screen");
+
+    isolated(|| {
+        let session = session();
+        let chat = add_chat(&session, ME);
+        let entries: Vec<ViewerEntry> = (1..=4)
+            .map(|id| ViewerEntry {
+                item: ViewerItem::Photo {
+                    file: downloaded_photo_file(820 + id),
+                    smaller: vec![],
+                    placeholder: None,
+                },
+                message_id: id.into(),
+            })
+            .collect();
+        let viewer: MediaViewer = glib::Object::new();
+        viewer.set_visible(false);
+        let window = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&viewer)
+            .build();
+        window.present();
+
+        let mut wrong = vec![];
+        for round in 0..24usize {
+            let index = [3, 0, 2, 1][round % 4];
+            // Right after a frame everything idle runs before the viewer is
+            // laid out, otherwise the layout comes first.
+            if round % 3 != 0 {
+                run_until_frame(&window);
+            }
+            viewer.open(&gtk::Picture::new(), &chat, entries.clone(), index);
+            run_for(std::time::Duration::from_millis(120));
+            let shown = viewer.shown_message_id();
+            let active = viewer.imp().active_index.get();
+            if shown != Some(index as i64 + 1) || active != index {
+                wrong.push((round, index + 1, shown, active + 1));
+            }
+            viewer.close();
+            run_for(std::time::Duration::from_millis(if round % 2 == 0 {
+                20
+            } else {
+                400
+            }));
+        }
+        assert!(
+            wrong.is_empty(),
+            "other photos than the opened ones (round, opened, shown, active): {wrong:?}"
+        );
+        window.destroy();
+    });
+
     eprintln!("media viewer: paging to older media and navigation");
 
     isolated(|| {
@@ -1432,9 +1600,24 @@ pub(crate) fn gtk_check() {
 
         // Opened at photo 10; photo 11 is newer, from the loaded history.
         let viewer: MediaViewer = glib::Object::new();
+        let window = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&viewer)
+            .build();
+        window.present();
         viewer.open(&gtk::Picture::new(), &chat, vec![entry(10)], 0);
         let imp = viewer.imp();
+        let settle = || {
+            run_for(std::time::Duration::from_millis(100));
+            assert!(!imp.settle_pending.get(), "the carousel does not settle");
+        };
+        settle();
+        // The search of the fake session failed: there may be older media.
+        imp.has_more.set(true);
+        viewer.update_navigation(0);
         assert_eq!(ids(&viewer), [10, 11]);
+        assert_eq!(viewer.shown_message_id(), Some(10));
         assert_eq!(imp.active_index.get(), 0);
         // There may be older media: the previous button is shown.
         assert!(imp.previous_button.is_visible());
@@ -1458,6 +1641,8 @@ pub(crate) fn gtk_check() {
         assert_eq!(imp.active_index.get(), 2);
         assert!(imp.has_more.get());
         assert_eq!(imp.next_older_id.get(), 7);
+        settle();
+        assert_eq!(viewer.shown_message_id(), Some(10));
 
         // Messages already shown are not added twice; the end of the media
         // hides the previous button at the oldest photo.
@@ -1481,6 +1666,8 @@ pub(crate) fn gtk_check() {
         assert_eq!(imp.active_page.upgrade().as_ref(), Some(&oldest_page));
         assert!(!imp.previous_button.is_visible());
         assert!(imp.next_button.is_visible());
+        settle();
+        assert_eq!(viewer.shown_message_id(), Some(7));
         // Nothing before the oldest photo: navigating back stays.
         viewer.navigate(-1);
         assert_eq!(imp.active_index.get(), 0);
@@ -1502,7 +1689,19 @@ pub(crate) fn gtk_check() {
         viewer.handle_pointer_motion(100.0 + POINTER_REVEAL_DISTANCE, 100.0);
         assert!(!imp.previous_button.is_visible());
         assert!(imp.next_button.is_visible());
+
+        // A page change of a carousel that is not laid out yet is not one of
+        // the user: the opened photo stays.
+        viewer.pin_active_page();
+        viewer.handle_page_changed(1);
+        assert_eq!(imp.active_index.get(), 0);
+        // Navigating before the carousel is laid out goes there too.
+        viewer.navigate(1);
+        settle();
+        assert_eq!(imp.active_index.get(), 1);
+        assert_eq!(viewer.shown_message_id(), Some(9));
         viewer.close();
+        window.destroy();
     });
 
     eprintln!("media viewer: zoom buttons and keys");
@@ -1513,6 +1712,7 @@ pub(crate) fn gtk_check() {
         let entry = ViewerEntry {
             item: ViewerItem::Photo {
                 file: downloaded_photo_file(810),
+                smaller: vec![],
                 placeholder: None,
             },
             message_id: 1,
@@ -1569,6 +1769,7 @@ pub(crate) fn gtk_check() {
             ViewerEntry {
                 item: ViewerItem::Photo {
                     file: downloaded_photo_file(137),
+                    smaller: vec![],
                     placeholder: None,
                 },
                 message_id: 1,

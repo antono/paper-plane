@@ -143,6 +143,12 @@ async fn confirm(widget: &gtk::Widget, heading: String, body: String, accept: &s
     dialog.choose_future(Some(widget)).await == "accept"
 }
 
+/// The id of the user of a `tg://user?id=…` link, which mentions a user who
+/// has no username.
+fn mentioned_user(link: &str) -> Option<i64> {
+    link.strip_prefix("tg://user?id=")?.parse().ok()
+}
+
 /// Opens a link of Telegram in `session`: a chat, a message, a bot, a Mini
 /// App, an invitation. The Mini Apps open over `widget`, or in a window of
 /// their own when `detached`.
@@ -153,6 +159,18 @@ pub(crate) async fn open(
     detached: bool,
 ) {
     let client_id = session.client_().id();
+
+    if let Some(user_id) = mentioned_user(link) {
+        match tdlib::functions::create_private_chat(user_id, false, client_id).await {
+            Ok(tdlib::enums::Chat::Chat(chat)) => show_chat(session, chat.id),
+            Err(e) => {
+                log::warn!("Error opening the chat of user {user_id}: {e:?}");
+                notify(widget, gettext("This user is not available"));
+            }
+        }
+        return;
+    }
+
     let link_type = tdlib::functions::get_internal_link_type(link.to_owned(), client_id).await;
     let opened = match link_type {
         Ok(InternalLinkType::PublicChat(data)) => {
@@ -336,6 +354,14 @@ mod tests {
         assert!(is_telegram_link("https://telegram.dog/durov"));
         assert!(is_telegram_link("https://shop137.t.me"));
         assert!(is_telegram_link("https://T.ME/durov"));
+    }
+
+    #[test]
+    fn mentions_of_users() {
+        assert_eq!(mentioned_user(&crate::utils::user_link(137)), Some(137));
+        assert!(is_telegram_link(&crate::utils::user_link(137)));
+        assert_eq!(mentioned_user("tg://user?id=x"), None);
+        assert_eq!(mentioned_user("tg://resolve?domain=user137"), None);
     }
 
     #[test]

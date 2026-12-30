@@ -1,0 +1,18 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "uneditable": [103],
+  "chats": [
+    {
+      "with": { "id": 1004, "name": "Dave Example" },
+      "filler": 100,
+      "messages": [
+        { "id": 101, "outgoing": true, "text": "The first own message", "ago": 300 },
+        { "id": 102, "text": "An answer from Dave", "ago": 240 },
+        { "id": 103, "outgoing": true, "text": "This one is too old to edit", "ago": 180 },
+        { "id": 104, "outgoing": true, "text": "The last own message", "ago": 120 },
+        { "id": 105, "text": "The newest message from Dave", "ago": 30 }
+      ]
+    }
+  ]
+}

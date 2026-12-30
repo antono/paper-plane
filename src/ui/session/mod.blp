@@ -26,7 +26,16 @@ template $Session : Adw.Bin {
         content: Adw.NavigationPage {
           tag: "content";
           title: _("Content");
-          child: $Content content {};
+          child: Gtk.Overlay {
+            child: $Content content {};
+
+            // Drags resize the chat list, see sidebar_resize.rs.
+            [overlay]
+            Gtk.Box sidebar_handle {
+              halign: start;
+              width-request: 6;
+            }
+          };
         };
       };
 

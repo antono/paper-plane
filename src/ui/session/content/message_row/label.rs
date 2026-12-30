@@ -6,6 +6,7 @@ use glib::clone;
 use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
+use gtk::graphene;
 use gtk::pango;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -61,6 +62,30 @@ fn links_to_spans(markup: &str) -> (String, Vec<String>) {
     (output, uris)
 }
 
+/// The links of a Pango markup as (start, end, uri), in bytes of its text.
+fn link_byte_ranges(markup: &str) -> Vec<(i32, i32, String)> {
+    let (markup, uris) = links_to_spans(markup);
+    if uris.is_empty() {
+        return vec![];
+    }
+    let Ok((attributes, _, _)) = pango::parse_markup(&markup, '\0') else {
+        return vec![];
+    };
+    attributes
+        .attributes()
+        .iter()
+        .filter_map(|attribute| {
+            let language = attribute.downcast_ref::<pango::AttrLanguage>()?.value();
+            let index: usize = language.to_str().strip_prefix("x-link-")?.parse().ok()?;
+            Some((
+                attribute.start_index() as i32,
+                attribute.end_index() as i32,
+                uris.get(index)?.clone(),
+            ))
+        })
+        .collect()
+}
+
 /// The unescaped `href` of an `<a ...>` tag.
 fn anchor_href(tag: &str) -> Option<String> {
     let attributes = tag.strip_prefix("<a")?;
@@ -103,6 +128,9 @@ mod imp {
         pub(super) style_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         /// Whether messages are being selected, see `set_selecting`.
         pub(super) selecting: Cell<bool>,
+        /// The characters of a line that is not wrapped any narrower, or 0,
+        /// see `set_cell_layout`.
+        pub(super) min_chars: Cell<i32>,
         #[template_child]
         pub(super) label: TemplateChild<gtk::Label>,
     }
@@ -247,7 +275,17 @@ mod imp {
 
                 (minimum, natural, minimum_baseline, natural_baseline)
             } else {
-                self.label.measure(orientation, for_size)
+                let (minimum, natural, minimum_baseline, natural_baseline) =
+                    self.label.measure(orientation, for_size);
+                let minimum = match self.min_chars.get() {
+                    chars if chars > 0 && orientation == gtk::Orientation::Horizontal => {
+                        let metrics = self.label.pango_context().metrics(None, None);
+                        let width = metrics.approximate_char_width() * chars / pango::SCALE;
+                        minimum.max(natural.min(width))
+                    }
+                    _ => minimum,
+                };
+                (minimum, natural, minimum_baseline, natural_baseline)
             }
         }
 
@@ -288,6 +326,9 @@ glib::wrapper! {
 }
 
 impl MessageLabel {
+    /// A text that shows and copies nothing, but has the height of a line.
+    pub(crate) const EMPTY_LINE: &str = "\u{2060}";
+
     fn update_label_attributes(&self, indicators_size: &gtk::Requisition) {
         let imp = self.imp();
         if let Some(spacer) = imp.spacer.borrow().as_ref() {
@@ -361,7 +402,9 @@ impl MessageLabel {
                 .replace([OBJECT_REPLACEMENT_CHARACTER, WORD_JOINER], "");
         }
 
-        imp.label.text().replace(OBJECT_REPLACEMENT_CHARACTER, "")
+        imp.label
+            .text()
+            .replace([OBJECT_REPLACEMENT_CHARACTER, WORD_JOINER], "")
     }
 
     /// Returns the currently selected plain text, if any.
@@ -384,12 +427,41 @@ impl MessageLabel {
             .skip(start as usize)
             .take((end - start) as usize)
             .collect();
-        let text = text.replace(OBJECT_REPLACEMENT_CHARACTER, "");
+        let text = text.replace([OBJECT_REPLACEMENT_CHARACTER, WORD_JOINER], "");
 
         if text.is_empty() {
             None
         } else {
             Some(text)
+        }
+    }
+
+    /// The shown text and the range of its characters that is selected, if
+    /// any. The object replacement character of the indicators comes after the
+    /// text of the message, so the offsets are those of the message.
+    pub(crate) fn selected_range(&self) -> Option<(String, usize, usize)> {
+        let imp = self.imp();
+        let (text, start, end) = if let Some(text_view) = imp.text_view.borrow().as_ref() {
+            let buffer = text_view.buffer();
+            let (start, end) = buffer.selection_bounds()?;
+            let (text_start, text_end) = buffer.bounds();
+            let text = buffer.slice(&text_start, &text_end, true);
+            (text, start.offset(), end.offset())
+        } else {
+            let (start, end) = imp.label.selection_bounds()?;
+            (imp.label.text(), start, end)
+        };
+        Some((text.into(), start as usize, end as usize))
+    }
+
+    /// Selects the characters `start..end`, as a drag of the pointer does.
+    pub(crate) fn select_range(&self, start: i32, end: i32) {
+        let imp = self.imp();
+        if let Some(text_view) = imp.text_view.borrow().as_ref() {
+            let buffer = text_view.buffer();
+            buffer.select_range(&buffer.iter_at_offset(start), &buffer.iter_at_offset(end));
+        } else {
+            imp.label.select_region(start, end);
         }
     }
 
@@ -616,13 +688,40 @@ impl MessageLabel {
         }
     }
 
+    /// The link of the text view under the point, unless some text is
+    /// selected.
     fn link_at(&self, x: f64, y: f64) -> Option<String> {
         let text_view = self.imp().text_view.borrow().clone()?;
-        let buffer = text_view.buffer();
-        if buffer.has_selection() {
+        if text_view.buffer().has_selection() {
             return None;
         }
+        self.text_view_link_at(&text_view, x, y)
+    }
 
+    /// The link under a point of the label, for the menu of the message.
+    pub(crate) fn link_at_point(&self, x: f64, y: f64) -> Option<String> {
+        let imp = self.imp();
+        if let Some(text_view) = imp.text_view.borrow().as_ref() {
+            return self.text_view_link_at(text_view, x, y);
+        }
+
+        let label = &*imp.label;
+        let point = self.compute_point(label, &graphene::Point::new(x as f32, y as f32))?;
+        let (layout_x, layout_y) = label.layout_offsets();
+        let (inside, index, _) = label.layout().xy_to_index(
+            (point.x() as i32 - layout_x) * pango::SCALE,
+            (point.y() as i32 - layout_y) * pango::SCALE,
+        );
+        if !inside {
+            return None;
+        }
+        link_byte_ranges(&imp.text.borrow())
+            .into_iter()
+            .find(|(start, end, _)| (*start..*end).contains(&index))
+            .map(|(_, _, uri)| uri)
+    }
+
+    fn text_view_link_at(&self, text_view: &gtk::TextView, x: f64, y: f64) -> Option<String> {
         let (x, y) =
             text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
         let offset = text_view.iter_at_location(x, y)?.offset();
@@ -677,8 +776,27 @@ impl MessageLabel {
         true
     }
 
+    /// Lays the text out as the cell of a table: aligned, and wrapped to no
+    /// less than `min_chars` characters.
+    pub(crate) fn set_cell_layout(&self, align: gtk::Align, min_chars: i32) {
+        let label = &self.imp().label;
+        let (xalign, justify) = match align {
+            gtk::Align::Center => (0.5, gtk::Justification::Center),
+            gtk::Align::End => (1.0, gtk::Justification::Right),
+            _ => (0.0, gtk::Justification::Left),
+        };
+        label.set_xalign(xalign);
+        label.set_justify(justify);
+        self.imp().min_chars.set(min_chars);
+        self.queue_resize();
+    }
+
     pub(crate) fn add_label_class(&self, class: &str) {
         self.imp().label.add_css_class(class);
+    }
+
+    pub(crate) fn remove_label_class(&self, class: &str) {
+        self.imp().label.remove_css_class(class);
     }
 
     pub(crate) fn indicators(&self) -> Option<ui::MessageIndicators> {
@@ -722,6 +840,13 @@ mod tests {
             );
             assert_eq!(uris, ["https://x.org/?a=1&b=2", "tel:137"]);
             pango::parse_markup(&markup, '\0').expect("valid markup");
+
+            assert_eq!(
+                super::link_byte_ranges(
+                    "é &amp; <b>x <a href='tel:137'>&lt;1</a></b> <a href='b'>2</a>"
+                ),
+                [(7, 9, "tel:137".to_owned()), (10, 11, "b".to_owned())]
+            );
 
             let (markup, uris) = super::links_to_spans("plain &lt;a href='x'&gt;");
             assert_eq!(markup, "plain &lt;a href='x'&gt;");
@@ -868,6 +993,29 @@ fn text_view_gtk_check() {
             // The window may not give exactly the requested width
             let width = label.width();
             eprintln!("  label width {width}");
+
+            // The menu of the message finds the link under the pointer.
+            let text = label.imp().label.text();
+            let point_of = |needle: &str| {
+                let rect = label
+                    .imp()
+                    .label
+                    .layout()
+                    .index_to_pos(text.find(needle).unwrap() as i32);
+                let (x, y) = label.imp().label.layout_offsets();
+                (
+                    (x + rect.x() / pango::SCALE + 2) as f64,
+                    (y + (rect.y() + rect.height() / 2) / pango::SCALE) as f64,
+                )
+            };
+            let (x, y) = point_of("a link");
+            assert_eq!(
+                label.link_at_point(x, y).as_deref(),
+                Some("https://example.org"),
+                "width {width}"
+            );
+            let (x, y) = point_of("too.");
+            assert_eq!(label.link_at_point(x, y), None, "width {width}");
 
             let height = |label: &MessageLabel| label.measure(gtk::Orientation::Vertical, width).1;
             let before = height(&label);

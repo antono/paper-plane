@@ -193,6 +193,34 @@ impl ChatList {
         true
     }
 
+    /// Gives the focus to the row of the selected chat, else to the first
+    /// one, without opening the chat.
+    pub(crate) fn focus_chat(&self) -> bool {
+        let imp = self.imp();
+        let chats = self.chats();
+        if chats.is_empty() {
+            return false;
+        }
+        let selected = self.selected_chat();
+        let position = chats
+            .iter()
+            .position(|chat| Some(chat) == selected.as_ref())
+            .unwrap_or(0);
+        imp.list_view
+            .scroll_to(position as u32, gtk::ListScrollFlags::FOCUS, None);
+        imp.list_view.grab_focus()
+    }
+
+    /// Moves the focus to the next row in `direction`. Returns `false` if
+    /// there is none.
+    pub(crate) fn move_focus(&self, direction: gtk::DirectionType) -> bool {
+        let focus = || self.root().and_then(|root| root.focus());
+        let before = focus();
+        // The list view also says that it handled the key when it stays at
+        // its first or last row.
+        self.imp().list_view.child_focus(direction) && focus() != before
+    }
+
     /// Opens the chat `delta` rows after the selected one (before it if
     /// negative), or the next one with unread messages if `unread_only`.
     /// Without a selected chat, the first or the last chat is next.
@@ -200,7 +228,7 @@ impl ChatList {
         let chats = self.chats();
         let selected = self.selected_chat();
         match next_position(&chats, selected.as_ref(), delta, |chat| {
-            !unread_only || chat.unread_count() > 0 || chat.is_marked_as_unread()
+            !unread_only || chat.has_unread_badge()
         }) {
             Some(position) => self.open_position(position as u32),
             None => false,

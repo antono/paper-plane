@@ -29,6 +29,10 @@ pub struct Scenario {
     /// which is in no chat list.
     #[serde(default)]
     pub contacts: Vec<Person>,
+    /// The gifts in the profiles of users, by the id of the user, as objects
+    /// of TDLib (`receivedGift`).
+    #[serde(default)]
+    pub gifts: std::collections::HashMap<String, Vec<serde_json::Value>>,
     /// Requests (by `@type`) that fail with the given error.
     #[serde(default)]
     pub fail: std::collections::HashMap<String, Failure>,
@@ -39,6 +43,10 @@ pub struct Scenario {
     /// Ids of messages that can be deleted for the user only.
     #[serde(default)]
     pub undeletable_for_all: Vec<i64>,
+    /// The own messages that cannot be edited any more, as those that are
+    /// too old.
+    #[serde(default)]
+    pub uneditable: Vec<i64>,
     /// The date of the newest message; the others are older.
     #[serde(default = "default_now")]
     pub now: i32,
@@ -46,6 +54,11 @@ pub struct Scenario {
     /// or delete their messages.
     #[serde(default)]
     pub remote: Vec<RemoteEvent>,
+    /// How long, in milliseconds, a sent photo or file takes to upload: its
+    /// `updateMessageSendSucceeded` comes that late, as from TDLib, instead
+    /// of right after the pending message.
+    #[serde(default)]
+    pub upload_ms: u64,
     /// Users whose privacy settings do not let them be added to groups:
     /// createNewBasicGroupChat creates the group without them.
     #[serde(default)]
@@ -53,6 +66,45 @@ pub struct Scenario {
     /// Usernames of public chats of others, which a group cannot take.
     #[serde(default)]
     pub taken_usernames: Vec<String>,
+    /// The chat folders, with the chats in each of them.
+    #[serde(default)]
+    pub folders: Vec<FolderSpec>,
+    /// When not 0, the first getChatHistory after each openChat of a chat
+    /// answers with at most that many messages, the newest of those asked
+    /// for. TDLib answers with fewer messages than asked whenever it likes,
+    /// e.g. with the few it has in memory of a chat that was closed for a
+    /// while, also when there are more.
+    #[serde(default)]
+    pub history_first_page: usize,
+    /// How long, in milliseconds, the answer to getChatHistory takes, as from
+    /// TDLib when it asks the server.
+    #[serde(default)]
+    pub history_delay_ms: u64,
+    /// Telegram does not transcribe voice notes for the user, as mostly
+    /// without Premium.
+    #[serde(default)]
+    pub no_speech_recognition: bool,
+    /// Texts that Telegram refuses: the message is pending first, then
+    /// `updateMessageSendFailed` comes.
+    #[serde(default)]
+    pub refused_texts: Vec<String>,
+    /// The content of files, by id, in base64: an image each. The other
+    /// files have a content by their kind.
+    #[serde(default)]
+    pub files: std::collections::HashMap<i32, String>,
+    /// How long, in milliseconds, the download of one of `files` takes.
+    #[serde(default)]
+    pub download_delay_ms: u64,
+}
+
+/// A chat folder. As TDLib, the fake counts its unread chats by the unread
+/// count of each chat (`updateUnreadChatCount`), which for a forum is not
+/// the one of its topics.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FolderSpec {
+    pub id: i32,
+    pub name: String,
+    pub chats: Vec<i64>,
 }
 
 /// Edits, deletions and new messages by somebody else, played once the
@@ -184,6 +236,9 @@ pub fn topic_icon_file_id(topic_id: i32) -> i32 {
     800_000 + topic_id
 }
 
+/// The files of the stickers of gifts, animated as an animated emoji.
+pub const GIFT_STICKER_FILES: std::ops::Range<i32> = 900_000..901_000;
+
 /// The sticker of the custom emoji of the icon of a topic, animated as the
 /// one of an animated emoji.
 pub fn topic_icon_sticker(topic_id: i32, emoji: &str, size: i64) -> types::Sticker {
@@ -221,6 +276,9 @@ pub struct MessageSpec {
     /// fake as a short WebM video.
     #[serde(default)]
     pub animation: bool,
+    /// What is wrong with the thumbnail of the animation, if anything.
+    #[serde(default)]
+    pub animation_thumbnail: AnimationThumbnail,
     /// A file with this name (with `text` as its caption).
     #[serde(default)]
     pub document: Option<String>,
@@ -242,6 +300,112 @@ pub struct MessageSpec {
     /// Whether the message was edited (a minute after it was sent).
     #[serde(default)]
     pub edited: bool,
+    /// A poll whose question is `text`.
+    #[serde(default)]
+    pub poll: Option<PollSpec>,
+    /// The content as an object of TDLib, instead of that of `text`.
+    #[serde(default)]
+    pub content: Option<serde_json::Value>,
+    /// Whether the message is pinned.
+    #[serde(default)]
+    pub pinned: bool,
+    /// The media album of the message, 0 for none.
+    #[serde(default)]
+    pub album: i64,
+}
+
+/// A poll of a scenario, and its state as the votes change it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PollSpec {
+    pub options: Vec<String>,
+    /// The votes of the other users, by option.
+    #[serde(default)]
+    pub votes: Vec<i32>,
+    /// The options the user of the session chose.
+    #[serde(default)]
+    pub chosen: Vec<i32>,
+    /// The correct option of a quiz.
+    #[serde(default)]
+    pub correct: Option<i32>,
+    #[serde(default)]
+    pub explanation: String,
+    #[serde(default)]
+    pub multiple: bool,
+    #[serde(default)]
+    pub public: bool,
+    #[serde(default)]
+    pub closed: bool,
+}
+
+/// The content of a poll as TDLib sends it: the results only once the user
+/// voted or the poll is closed, the correct answer of a quiz likewise.
+pub fn poll_content(question: &str, poll: &PollSpec) -> enums::MessageContent {
+    let text = |text: &str| types::FormattedText {
+        text: text.to_owned(),
+        entities: vec![],
+    };
+    let answered = !poll.chosen.is_empty();
+    let results = answered || poll.closed;
+    let votes = |id: usize| {
+        poll.votes.get(id).copied().unwrap_or(0) + i32::from(poll.chosen.contains(&(id as i32)))
+    };
+    let total: i32 = (0..poll.options.len()).map(votes).sum();
+    let options = poll
+        .options
+        .iter()
+        .enumerate()
+        .map(|(id, option)| types::PollOption {
+            id: id.to_string(),
+            text: text(option),
+            media: None,
+            voter_count: if results { votes(id) } else { 0 },
+            vote_percentage: if results && total > 0 {
+                votes(id) * 100 / total
+            } else {
+                0
+            },
+            recent_voter_ids: vec![],
+            is_chosen: poll.chosen.contains(&(id as i32)),
+            is_being_chosen: false,
+            author: None,
+            addition_date: 0,
+        })
+        .collect();
+    let r#type = match poll.correct {
+        Some(correct) => enums::PollType::Quiz(types::PollTypeQuiz {
+            correct_option_ids: if results { vec![correct] } else { vec![] },
+            explanation: text(if results { &poll.explanation } else { "" }),
+            explanation_media: None,
+        }),
+        None => enums::PollType::Regular,
+    };
+    enums::MessageContent::MessagePoll(types::MessagePoll {
+        poll: types::Poll {
+            id: 1,
+            question: text(question),
+            options,
+            total_voter_count: total,
+            recent_voter_ids: vec![],
+            can_get_voters: false,
+            can_see_results: true,
+            is_anonymous: !poll.public,
+            allows_multiple_answers: poll.multiple,
+            allows_revoting: poll.correct.is_none(),
+            members_only: false,
+            country_codes: vec![],
+            option_order: vec![],
+            r#type,
+            open_period: 0,
+            close_date: 0,
+            is_closed: poll.closed,
+            vote_restriction_reason: poll
+                .closed
+                .then_some(enums::PollVoteRestrictionReason::Closed),
+        },
+        description: text(""),
+        media: None,
+        can_add_option: false,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -260,6 +424,10 @@ pub struct Failure {
     #[serde(default = "default_error_code")]
     pub code: i32,
     pub message: String,
+    /// Only that many requests fail, the later ones are answered: an error
+    /// that passes, as "Too Many Requests: retry after" of a flood wait.
+    #[serde(default)]
+    pub times: Option<u32>,
 }
 
 fn default_error_code() -> i32 {
@@ -354,6 +522,45 @@ pub fn main_position(order: i64) -> types::ChatPosition {
     }
 }
 
+/// The position of a chat in the chat folder `folder_id`.
+pub fn folder_position(folder_id: i32, order: i64) -> types::ChatPosition {
+    types::ChatPosition {
+        list: enums::ChatList::Folder(types::ChatListFolder {
+            chat_folder_id: folder_id,
+        }),
+        order,
+        is_pinned: false,
+        source: None,
+    }
+}
+
+/// The chat folders as `updateChatFolders` lists them.
+pub fn chat_folders(folders: &[FolderSpec]) -> types::UpdateChatFolders {
+    types::UpdateChatFolders {
+        chat_folders: folders
+            .iter()
+            .map(|folder| types::ChatFolderInfo {
+                id: folder.id,
+                name: types::ChatFolderName {
+                    text: types::FormattedText {
+                        text: folder.name.clone(),
+                        entities: vec![],
+                    },
+                    animate_custom_emoji: false,
+                },
+                icon: types::ChatFolderIcon {
+                    name: "Custom".to_owned(),
+                },
+                color_id: -1,
+                is_shareable: false,
+                has_my_invite_links: false,
+            })
+            .collect(),
+        main_chat_list_position: 0,
+        are_tags_enabled: false,
+    }
+}
+
 /// A private chat, without positions and last message: TDLib sends those
 /// in separate updates.
 pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::Chat {
@@ -378,6 +585,8 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         has_protected_content: false,
         is_translatable: false,
         is_marked_as_unread: false,
+        #[cfg(tdlib_1_8_72)]
+        is_marked_as_spam: false,
         view_as_topics: false,
         #[cfg(tdlib_1_8_69)]
         has_welcome_messages: false,
@@ -522,6 +731,8 @@ pub fn forum_supergroup(chat_id: i64, owner: bool, join_by_request: bool) -> typ
         has_forum_tabs: false,
         #[cfg(tdlib_1_8_71)]
         has_forum_sidebar: false,
+        #[cfg(tdlib_1_8_72)]
+        is_hidden_from_chat_lists: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
@@ -720,6 +931,7 @@ pub fn text_message(
 pub fn message_properties(
     message: &types::Message,
     undeletable_for_all: &[i64],
+    uneditable: &[i64],
 ) -> types::MessageProperties {
     let own = message.is_outgoing;
     types::MessageProperties {
@@ -731,7 +943,7 @@ pub fn message_properties(
         can_be_declined: false,
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: !undeletable_for_all.contains(&message.id),
-        can_be_edited: own,
+        can_be_edited: own && !uneditable.contains(&message.id),
         can_be_forwarded: true,
         can_be_paid: false,
         can_be_pinned: true,
@@ -754,7 +966,7 @@ pub fn message_properties(
         can_get_video_advertisements: false,
         can_get_viewers: false,
         can_mark_tasks_as_done: false,
-        can_recognize_speech: false,
+        can_recognize_speech: matches!(message.content, enums::MessageContent::MessageVoiceNote(_)),
         can_report_chat: false,
         can_report_reactions: false,
         can_report_supergroup_spam: false,
@@ -765,6 +977,29 @@ pub fn message_properties(
         has_protected_content_by_other_user: false,
         need_show_statistics: false,
     }
+}
+
+/// Decodes standard base64.
+pub fn base64_decode(text: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    let (mut bits, mut n_bits) = (0u32, 0);
+    for c in text.bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        bits = (bits << 6) | u32::from(value);
+        n_bits += 6;
+        if n_bits >= 8 {
+            n_bits -= 8;
+            data.push((bits >> n_bits) as u8);
+        }
+    }
+    data
 }
 
 /// The id of the file of the photo of a message.
@@ -825,6 +1060,19 @@ pub fn photo_content(file_id: i32, size: i64, caption: &str) -> enums::MessageCo
 const ANIMATION_MINITHUMBNAIL: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGM4YWMDRww4OQArRg8Bc3oMDAAAAABJRU5ErkJggg==";
 
+/// The thumbnail of an animation, as the scenario wants it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AnimationThumbnail {
+    /// It is sent and can be downloaded.
+    #[default]
+    Good,
+    /// The animation has none, only a minithumbnail.
+    Missing,
+    /// Its downloads fail.
+    Fails,
+}
+
 /// The file of the thumbnail of the animation whose file is `file_id`.
 pub fn animation_thumbnail_file_id(file_id: i32) -> i32 {
     file_id + 1_000_000
@@ -870,10 +1118,24 @@ pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::Messa
 }
 
 pub fn reply_to(chat_id: i64, message_id: i64) -> enums::MessageReplyTo {
+    reply_to_quote(chat_id, message_id, &serde_json::Value::Null)
+}
+
+/// A reply with the `inputTextQuote` of the request, or without one if null.
+pub fn reply_to_quote(
+    chat_id: i64,
+    message_id: i64,
+    quote: &serde_json::Value,
+) -> enums::MessageReplyTo {
+    let quote = quote.is_object().then(|| {
+        let mut quote = quote.clone();
+        quote["is_manual"] = true.into();
+        serde_json::from_value(quote).expect("a valid quote")
+    });
     enums::MessageReplyTo::Message(types::MessageReplyToMessage {
         chat_id,
         message_id,
-        quote: None,
+        quote,
         checklist_task_id: 0,
         poll_option_id: String::new(),
         origin: None,
@@ -972,6 +1234,8 @@ pub fn channel(person: &Person) -> (types::Supergroup, types::Chat) {
         has_forum_tabs: false,
         #[cfg(tdlib_1_8_71)]
         has_forum_sidebar: false,
+        #[cfg(tdlib_1_8_72)]
+        is_hidden_from_chat_lists: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
@@ -1134,6 +1398,7 @@ pub fn matches_search_filter(message: &types::Message, filter: &str) -> bool {
         "searchMessagesFilterVoiceNote" => matches!(message.content, C::MessageVoiceNote(_)),
         "searchMessagesFilterAudio" => matches!(message.content, C::MessageAudio(_)),
         "searchMessagesFilterUnreadMention" => message.contains_unread_mention,
+        "searchMessagesFilterPinned" => message.is_pinned,
         "searchMessagesFilterUrl" => match &message.content {
             C::MessageText(data) => !data.text.entities.is_empty() || data.link_preview.is_some(),
             _ => false,

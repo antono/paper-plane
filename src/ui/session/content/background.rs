@@ -92,7 +92,8 @@ mod imp {
             let pattern = super::svg_texture("/app/drey/paper-plane/images/pattern.svg");
 
             self.pattern.set(pattern).unwrap();
-            let ghost_pattern = super::svg_texture("/app/drey/paper-plane/images/ghost-pattern.svg");
+            let ghost_pattern =
+                super::svg_texture("/app/drey/paper-plane/images/ghost-pattern.svg");
             self.ghost_pattern.set(ghost_pattern).unwrap();
 
             let style_manager = adw::StyleManager::default();

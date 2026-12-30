@@ -18,7 +18,10 @@ mod i18n;
 mod mcp;
 mod model;
 mod rich_message;
+mod search;
+mod speech;
 mod strings;
+mod telegram_api;
 mod types;
 mod utils;
 
@@ -109,7 +112,8 @@ fn set_android_locale() {
         return;
     }
     let read = |name: &std::ffi::CStr| {
-        let mut value = [0 as libc::c_char; 92]; // PROP_VALUE_MAX
+        // PROP_VALUE_MAX
+        let mut value = [0 as libc::c_char; 92];
         // SAFETY: the buffer has room for PROP_VALUE_MAX bytes.
         let len = unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
         (len > 0).then(|| {
@@ -267,7 +271,22 @@ fn run() -> glib::ExitCode {
                     application_opts.client_id = client_id;
                     application_opts.client_secret = Cow::Owned(client_secret);
                 }
-                (None, None) => (),
+                (None, None) => {
+                    let path = glib::user_config_dir()
+                        .join(app_dir_name(config::PROFILE))
+                        .join(telegram_api::FILE_NAME);
+                    match telegram_api::load(&path) {
+                        Ok(Some(credentials)) => {
+                            application_opts.client_id = credentials.id;
+                            application_opts.client_secret = Cow::Owned(credentials.hash);
+                        }
+                        Ok(None) => (),
+                        Err(e) => log::error!(
+                            "Using the builtin Telegram API credentials, {}: {e}",
+                            path.display()
+                        ),
+                    }
+                }
                 _ => {
                     log::error!("Both client-id and client-secret must be set together");
                     return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
@@ -332,7 +351,7 @@ impl Default for ApplicationOptions {
     fn default() -> Self {
         Self {
             data_dir: PathBuf::from(glib::user_data_dir().to_str().unwrap())
-                .join(data_dir_name(config::PROFILE)),
+                .join(app_dir_name(config::PROFILE)),
             test_dc: Default::default(),
             client_id: config::TG_API_ID,
             client_secret: Cow::Borrowed(config::TG_API_HASH),
@@ -340,11 +359,12 @@ impl Default for ApplicationOptions {
     }
 }
 
-/// The directory, in the user data directory, of the Telegram accounts.
+/// The directory of the application in the user data directory, with the
+/// Telegram accounts, and in the user configuration directory.
 /// The development builds have their own, so that a build being debugged
 /// never holds the database of the installed application: TDLib locks it,
 /// and the other one then shows an empty window.
-fn data_dir_name(profile: &str) -> &'static str {
+fn app_dir_name(profile: &str) -> &'static str {
     if profile == "Devel" {
         "paper-plane-devel"
     } else {
@@ -453,7 +473,7 @@ mod tests {
     /// application, which a debugged build used to lock out.
     #[test]
     fn development_builds_have_their_own_accounts() {
-        assert_eq!(data_dir_name("Devel"), "paper-plane-devel");
-        assert_eq!(data_dir_name(""), "paper-plane");
+        assert_eq!(app_dir_name("Devel"), "paper-plane-devel");
+        assert_eq!(app_dir_name(""), "paper-plane");
     }
 }
