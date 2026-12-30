@@ -41,13 +41,6 @@ mod imp {
         /// The media viewer needs it for browsing the media of the chat of
         /// the message.
         pub(super) message: glib::WeakRef<model::Message>,
-        /// The entries of the media album this tile belongs to, together
-        /// with the index of this tile's entry, used to open the media
-        /// viewer on the whole album.
-        ///
-        /// This is only set for the tiles of a media album; the tiles of
-        /// single media messages open the viewer on their own media only.
-        pub(super) viewer_context: RefCell<Option<(Vec<ViewerEntry>, usize)>>,
         pub(super) click_handler_id: RefCell<Option<glib::SignalHandlerId>>,
         pub(super) loader_handler_id: RefCell<Option<glib::SignalHandlerId>>,
     }
@@ -178,9 +171,10 @@ impl MediaPhotoTile {
         self.disconnect_click_handler();
         *imp.photo.borrow_mut() = Some(photo.clone());
 
-        imp.thumbnail.bump_generation();
-
         imp.picture.set_paintable(gdk::Paintable::NONE);
+        // Shown until a size of the photo is downloaded and decoded.
+        imp.thumbnail.set_preview(photo.minithumbnail.as_ref());
+        imp.thumbnail.set_thumbnail(None);
         self.update_photo_size_with_session(session);
     }
 
@@ -212,17 +206,13 @@ impl MediaPhotoTile {
 
         imp.picture.set_aspect_ratio(aspect_ratio);
 
-        imp.thumbnail.set_preview(photo.minithumbnail.as_ref());
-        imp.thumbnail.set_thumbnail(None);
+        // Another size that is still being decoded must not replace this one.
+        // What is shown already stays until then: when only the scale factor
+        // changed, a smaller size of the photo is better than its preview.
+        imp.thumbnail.bump_generation();
 
         imp.loader
             .bind(session, MediaType::Photo, &photo_size.photo);
-
-        // Show a low-resolution preview of the photo while it is not
-        // downloaded.
-        if imp.loader.status() != FileStatus::Downloaded {
-            imp.thumbnail.show_preview();
-        }
 
         self.update_status();
 
@@ -271,8 +261,6 @@ impl MediaPhotoTile {
                 }
             }
             FileStatus::CanBeDownloaded => {
-                imp.thumbnail.show_preview();
-
                 imp.download_button.set_visible(true);
                 imp.download_button.set_status(FileStatus::CanBeDownloaded);
 
@@ -310,13 +298,17 @@ impl MediaPhotoTile {
         self.imp().message.set(Some(message));
     }
 
-    /// Sets the entries of the media album this tile belongs to, together
-    /// with the index of this tile's entry.
-    ///
-    /// Clicking the tile opens the media viewer on the whole album, at the
-    /// entry of this tile.
-    pub(crate) fn set_viewer_context(&self, entries: Vec<ViewerEntry>, index: usize) {
-        *self.imp().viewer_context.borrow_mut() = Some((entries, index));
+    /// Clicks the photo, through the click gesture as a click of the pointer
+    /// does, so that whatever handler the tile has connected runs.
+    pub(crate) fn click(&self) {
+        self.imp()
+            .click
+            .emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    }
+
+    /// The width of the shown photo or preview in pixels, 0 without one.
+    pub(crate) fn preview_width(&self) -> i32 {
+        self.imp().thumbnail.preview_width()
     }
 
     /// Builds the viewer item of the photo of this tile.
@@ -326,20 +318,25 @@ impl MediaPhotoTile {
     pub(crate) fn viewer_item(&self) -> Option<ViewerItem> {
         let imp = self.imp();
 
-        let photo = imp.photo.borrow().clone()?;
-        let photo_size = photo.sizes.last()?.clone();
+        let mut photo = imp.photo.borrow().clone()?;
 
-        Some(ViewerItem::Photo {
-            file: photo_size.photo,
-            placeholder: imp.thumbnail.preview_texture(),
-        })
+        // The loader follows the downloads, unlike the message.
+        if let Some(file) = imp.loader.file() {
+            for size in &mut photo.sizes {
+                if size.photo.id == file.id {
+                    size.photo = file.clone();
+                }
+            }
+        }
+
+        ViewerItem::from_photo(&photo, imp.thumbnail.best_texture())
     }
 
     /// Opens the media viewer with the photo of this tile.
     ///
     /// The tile of a media album opens the viewer on the whole album, at
-    /// its own entry. The low-resolution preview is passed along, so that
-    /// the viewer has something to show while the photo is decoded.
+    /// its own entry. The shown photo is passed along, so that the viewer has
+    /// something to show while a larger size is downloaded and decoded.
     fn open_viewer(&self) {
         let imp = self.imp();
 
@@ -349,8 +346,8 @@ impl MediaPhotoTile {
 
         let chat = message.chat_();
 
-        if let Some((entries, index)) = &*imp.viewer_context.borrow() {
-            MediaViewer::present(self, &chat, entries.clone(), *index);
+        if let Some((entries, index)) = super::media_album::viewer_entries(self, message.id()) {
+            MediaViewer::present(self, &chat, entries, index);
             return;
         }
 

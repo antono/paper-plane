@@ -169,6 +169,8 @@ class App:
                 state[fields[0]][int(fields[1])] = fields[2]
             elif fields[0] == "animation":
                 state["animations"][int(fields[1])] = fields[2]
+            elif fields[0] == "photo":
+                state.setdefault("photo-width", {})[int(fields[1])] = int(fields[2])
             elif fields[0] == "gif":
                 state["gifs"][int(fields[1])] = fields[2]
                 state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
@@ -984,6 +986,69 @@ def test_gifs_autoplay(app):
     assert app.state()["gif-shown"][32] == "stream", "the preview hides the playing GIF"
     app.action("auto-click-animations")
     app.wait_for("the GIF paused by a click", lambda: gif() == "paused")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_album_photos_open_as_clicked(app):
+    """A click on a photo of an album opens this photo, sharp and without a
+    download button, however often the viewer is opened, and its preview is
+    never worse than what the album shows. The chat shows the size `x` (565
+    pixels), the viewer the size `y` (904), another file."""
+    app.wait_until_logged_in()
+    app.open_chat(1010)
+    album = [11, 12, 13, 14]
+    app.wait_for(
+        "the photos of the album, sharp",
+        lambda: all(app.state().get("photo-width", {}).get(id) == 565 for id in album),
+    )
+    app.screenshot("album")
+
+    def viewer():
+        shown = app.state().get("viewer")
+        return shown and (int(shown[0]), int(shown[1]), shown[2])
+
+    for photo in [14, 11, 13, 12, 14, 12, 11, 14]:
+        app.action("auto-click-photo", f"int64 {photo}")
+        first = app.wait_for("the media viewer", viewer)
+        assert first[0] == photo, f"photo {photo} was clicked, {first[0]} is shown"
+        assert first[1] >= 565, f"a blurred preview of {first[1]} pixels"
+        app.wait_for(
+            f"photo {photo} in its full size, without a download button",
+            lambda: viewer() == (photo, 904, "false"),
+        )
+        # The older photo of the chat was added before the album.
+        time.sleep(0.3)
+        assert viewer() == (photo, 904, "false"), viewer()
+        app.screenshot(f"viewer-{photo}")
+        app.action("auto-hotkey", "'Escape'")
+        app.wait_for("the media viewer closed", lambda: not viewer())
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_opened_photos_are_downloaded_without_auto_download(app):
+    """With automatic downloads off, a photo opened from the chat is
+    downloaded in the size of the viewer: opening it asks for it."""
+    app.wait_until_logged_in()
+    app.action("auto-set-boolean", "('auto-download-media', false)")
+    app.open_chat(1010)
+    app.wait_for(
+        "the photos offering a download",
+        lambda: int(app.state().get("download-offers", ["0"])[0]) >= 4,
+    )
+    # The minithumbnail is shown smoothly enlarged, not in blocks.
+    assert app.state()["photo-width"][14] == 28 * 4, app.state()["photo-width"]
+    app.screenshot("album-previews")
+    app.action("auto-download-media")
+    app.wait_for("the photo in the chat", lambda: app.state()["photo-width"][14] == 565)
+    app.action("auto-click-photo", "int64 14")
+    app.wait_for(
+        "the photo in its full size",
+        lambda: app.state().get("viewer") == ["14", "904", "false"],
+    )
+    ids = [r["request"]["file_id"] for r in app.requests("downloadFile")]
+    assert 3014 in ids and 3013 not in ids, ids
     app.quit()
     app.assert_all_requests_supported()
 
@@ -4013,6 +4078,8 @@ TESTS = [
     ("survives-failing-get-me", "get-me-fails.json", test_survives_failing_get_me),
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
+    ("album-photos-open-as-clicked", "photo-album.json", test_album_photos_open_as_clicked),
+    ("opened-photos-are-downloaded-without-auto-download", "photo-album.json", test_opened_photos_are_downloaded_without_auto_download),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
     ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
     ("gifs-are-previewed-by-their-thumbnail", "animation.json",

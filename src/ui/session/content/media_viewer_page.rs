@@ -258,12 +258,116 @@ impl MediaViewerPage {
         };
         imp.loader.bind(session, media_type, item.file());
 
+        let smaller = match &item {
+            ViewerItem::Photo { smaller, .. } => Some(smaller.clone()),
+            ViewerItem::Video { .. } => None,
+        };
+
         *imp.item.borrow_mut() = Some(item);
+
+        // Photos next to the displayed one are ready before they are swiped
+        // to, if the settings allow it.
+        if let Some(smaller) = smaller {
+            imp.loader.maybe_start_auto_download();
+            if imp.loader.status() != FileStatus::Downloaded {
+                self.find_downloaded_photo(session, smaller);
+            }
+        }
 
         imp.video.set_media_stream(gtk::MediaStream::NONE);
         imp.video.set_visible(false);
 
         self.update_status();
+    }
+
+    /// Looks for what is already downloaded of the photo: the file of a
+    /// message is as it was when the message came, and it may have been
+    /// downloaded since. Without the photo itself, the largest of its
+    /// smaller sizes that is there becomes the preview.
+    fn find_downloaded_photo(
+        &self,
+        session: &model::ClientStateSession,
+        smaller: Vec<tdlib::types::File>,
+    ) {
+        let generation = self.imp().generation.get();
+
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            session,
+            async move {
+                let imp = obj.imp();
+
+                let file_id = imp.item.borrow().as_ref().map(|item| item.file().id);
+                if let Some(file_id) = file_id {
+                    let file = session.file(file_id).await;
+                    if imp.generation.get() != generation {
+                        return;
+                    }
+                    if let Ok(file) = file {
+                        if file.local.is_downloading_completed {
+                            imp.loader.update_file(file);
+                            return;
+                        }
+                    }
+                }
+
+                for file in smaller {
+                    let file = session.file(file.id).await.unwrap_or(file);
+                    if !file.local.is_downloading_completed {
+                        continue;
+                    }
+                    let path = file.local.path;
+                    let result =
+                        gio::spawn_blocking(move || utils::decode_image_from_path(&path)).await;
+                    if imp.generation.get() != generation {
+                        return;
+                    }
+                    if let Ok(Ok(texture)) = result {
+                        obj.show_better_photo(texture.upcast_ref());
+                        return;
+                    }
+                }
+            }
+        ));
+    }
+
+    /// Shows `texture` and makes it the preview of the page, unless a larger
+    /// one of the photo is shown already.
+    fn show_better_photo(&self, texture: &gdk::Texture) {
+        let imp = self.imp();
+
+        let shown_width = imp
+            .placeholder
+            .borrow()
+            .as_ref()
+            .map_or(0, |texture| texture.intrinsic_width());
+        if shown_width > texture.width() {
+            return;
+        }
+
+        *imp.placeholder.borrow_mut() = Some(texture.clone().upcast());
+
+        // Pages next to the displayed one show the photo too, so that a
+        // swipe does not reveal the preview.
+        if !imp.is_stream_bound.get() {
+            imp.picture.set_paintable(Some(texture));
+        }
+    }
+
+    /// The width of the picture on the page in pixels, 0 without one.
+    pub(crate) fn picture_width(&self) -> i32 {
+        self.imp()
+            .picture
+            .paintable()
+            .map_or(0, |paintable| paintable.intrinsic_width())
+    }
+
+    /// Whether the page offers to download its media, or tells how far the
+    /// download is.
+    pub(crate) fn shows_download_button(&self) -> bool {
+        self.imp().download_button.is_visible()
     }
 
     /// The path of the media file of this item, if it has been downloaded.
@@ -278,14 +382,18 @@ impl MediaViewerPage {
     /// Displays the media of this page.
     ///
     /// This is called by the viewer when this page becomes the active one.
-    /// The download of the media is started here as well, so that the media
-    /// of the pages that are only swiped past is not downloaded.
+    /// The download of the media is started here as well, whatever the
+    /// auto-download settings: opening it is asking for it.
     pub(crate) fn activate(&self) {
         let imp = self.imp();
 
         imp.displayed.set(true);
 
         imp.loader.maybe_start_auto_download();
+        if imp.loader.status() == FileStatus::CanBeDownloaded {
+            imp.loader.request_download();
+        }
+        self.update_download_button();
 
         match &*imp.item.borrow() {
             Some(ViewerItem::Photo { .. }) => {
@@ -293,16 +401,8 @@ impl MediaViewerPage {
 
                 self.maybe_decode_photo();
             }
-            Some(ViewerItem::Video { .. }) => {
-                if imp.loader.status() == FileStatus::CanBeDownloaded {
-                    imp.loader.request_download();
-                }
-
-                if self.media_path().is_some() {
-                    self.start_playback()
-                }
-            }
-            None => {}
+            Some(ViewerItem::Video { .. }) if self.media_path().is_some() => self.start_playback(),
+            Some(ViewerItem::Video { .. }) | None => {}
         }
     }
 
@@ -327,6 +427,7 @@ impl MediaViewerPage {
         self.reset_playback_ui();
 
         imp.picture.set_paintable(imp.placeholder.borrow().as_ref());
+        self.update_download_button();
     }
 
     /// Unbinds the media stream and hides the video widget of this page.
@@ -411,31 +512,37 @@ impl MediaViewerPage {
     fn update_status(&self) {
         let imp = self.imp();
 
-        match imp.loader.status() {
-            FileStatus::Downloaded => {
-                imp.download_button.set_visible(false);
+        self.update_download_button();
 
-                match &*imp.item.borrow() {
-                    Some(ViewerItem::Photo { .. }) => {
-                        self.maybe_decode_photo();
-                        // It can be zoomed now.
-                        self.notify("zoom");
-                    }
-                    Some(ViewerItem::Video { .. }) if imp.displayed.get() => self.start_playback(),
-                    Some(ViewerItem::Video { .. }) => {}
-                    None => {}
-                }
+        if imp.loader.status() != FileStatus::Downloaded {
+            return;
+        }
+
+        match &*imp.item.borrow() {
+            Some(ViewerItem::Photo { .. }) => {
+                self.maybe_decode_photo();
+                // It can be zoomed now.
+                self.notify("zoom");
             }
-            FileStatus::Downloading(progress) => {
-                imp.download_button.set_visible(true);
-                imp.download_button
-                    .set_status(FileStatus::Downloading(progress));
+            Some(ViewerItem::Video { .. }) if imp.displayed.get() => self.start_playback(),
+            Some(ViewerItem::Video { .. }) | None => {}
+        }
+    }
+
+    /// Shows the download of the displayed media. The pages next to it have
+    /// no button: their download starts once they are displayed.
+    fn update_download_button(&self) {
+        let imp = self.imp();
+        let status = imp.loader.status();
+
+        match status {
+            FileStatus::Downloading(_) | FileStatus::CanBeDownloaded => {
+                imp.download_button.set_visible(imp.displayed.get());
+                imp.download_button.set_status(status);
             }
-            FileStatus::CanBeDownloaded => {
-                imp.download_button.set_visible(true);
-                imp.download_button.set_status(FileStatus::CanBeDownloaded);
+            FileStatus::Downloaded | FileStatus::Uploading(_) => {
+                imp.download_button.set_visible(false);
             }
-            FileStatus::Uploading(_) => {}
         }
     }
 
@@ -476,17 +583,7 @@ impl MediaViewerPage {
                 }
 
                 match result {
-                    Ok(texture) => {
-                        let imp = obj.imp();
-
-                        *imp.placeholder.borrow_mut() = Some(texture.clone().into());
-
-                        // Pages next to the displayed one show the photo
-                        // too, so that a swipe does not reveal the preview.
-                        if !imp.is_stream_bound.get() {
-                            imp.picture.set_paintable(Some(&texture));
-                        }
-                    }
+                    Ok(texture) => obj.show_better_photo(texture.upcast_ref()),
                     Err(e) => {
                         log::warn!("Error decoding a photo: {e:?}");
                     }
@@ -815,6 +912,7 @@ pub(crate) fn gtk_check() {
         };
         let photo = ViewerItem::Photo {
             file: downloaded_photo_file(800),
+            smaller: vec![],
             placeholder: None,
         };
         page.set_item(&session, photo.clone(), None);
@@ -893,6 +991,7 @@ pub(crate) fn gtk_check() {
         assert_eq!(page.zoom(), 1.0);
         let not_downloaded = ViewerItem::Photo {
             file: file(802),
+            smaller: vec![],
             placeholder: None,
         };
         page.set_item(&session, not_downloaded, None);

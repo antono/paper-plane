@@ -44,13 +44,6 @@ mod imp {
         /// The most recent state of the media file of this tile, as
         /// reported by the loader.
         pub(super) file: RefCell<Option<tdlib::types::File>>,
-        /// The items of the media album this tile belongs to, together with
-        /// the index of this tile's item, used to open the media viewer on
-        /// the whole album.
-        ///
-        /// This is only set for the tiles of a media album; the tiles of
-        /// single media messages open the viewer on their own media only.
-        pub(super) viewer_context: RefCell<Option<(Vec<ViewerEntry>, usize)>>,
         /// The message this tile displays.
         ///
         /// The media viewer needs it for browsing the media of the chat of
@@ -914,15 +907,6 @@ impl MediaVideoTile {
         self.imp().message.set(Some(message));
     }
 
-    /// Sets the entries of the media album this tile belongs to, together
-    /// with the index of this tile's entry.
-    ///
-    /// Clicking the tile opens the media viewer on the whole album, at the
-    /// entry of this tile.
-    pub(crate) fn set_viewer_context(&self, entries: Vec<ViewerEntry>, index: usize) {
-        *self.imp().viewer_context.borrow_mut() = Some((entries, index));
-    }
-
     /// Builds the viewer item of the media of this tile.
     ///
     /// The file is taken from the loader, which tracks the file updates, so
@@ -932,7 +916,7 @@ impl MediaVideoTile {
 
         Some(ViewerItem::Video {
             file: imp.loader.file()?,
-            placeholder: imp.thumbnail.preview_texture(),
+            placeholder: imp.thumbnail.best_texture(),
             is_animation: imp.is_animation.get(),
         })
     }
@@ -951,8 +935,8 @@ impl MediaVideoTile {
 
         let chat = message.chat_();
 
-        if let Some((entries, index)) = &*imp.viewer_context.borrow() {
-            MediaViewer::present(self, &chat, entries.clone(), *index);
+        if let Some((entries, index)) = super::media_album::viewer_entries(self, message.id()) {
+            MediaViewer::present(self, &chat, entries, index);
             return;
         }
 

@@ -502,6 +502,16 @@ impl ClientStateSession {
         })
     }
 
+    /// The present state of a file, from TDLib. It asks no server.
+    pub(crate) async fn file(
+        &self,
+        file_id: i32,
+    ) -> Result<tdlib::types::File, tdlib::types::Error> {
+        let tdlib::enums::File::File(file) =
+            tdlib::functions::get_file(file_id, self.client_().id()).await?;
+        Ok(file)
+    }
+
     /// Downloads a file of the specified id and calls a closure every time there's an update
     /// about the progress or when the download has completed.
     pub(crate) fn download_file_with_updates<F: Fn(tdlib::types::File) + 'static>(
@@ -544,12 +554,24 @@ impl ClientStateSession {
                             }
                             Err(e) => {
                                 log::warn!("Error downloading a file: {:?}", e);
+                                obj.handle_failed_download(file_id).await;
                             }
                         }
                     }
                 ));
             }
         }
+    }
+
+    /// Tells those waiting for the download of a file that it is over, so
+    /// that they offer it again instead of waiting forever, and a new request
+    /// starts a new download.
+    async fn handle_failed_download(&self, file_id: i32) {
+        if let Ok(mut file) = self.file(file_id).await {
+            file.local.is_downloading_active = false;
+            self.handle_file_update(file);
+        }
+        self.imp().downloading_files.borrow_mut().remove(&file_id);
     }
 
     pub(crate) fn cancel_download_file(&self, file_id: i32) {
