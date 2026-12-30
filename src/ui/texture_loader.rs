@@ -173,7 +173,8 @@ pub(crate) fn minithumbnail(minithumbnail: &tdlib::types::Minithumbnail) -> Opti
         return Some(texture);
     }
 
-    let texture = utils::texture_from_minithumbnail(minithumbnail)?;
+    let texture = smooth_minithumbnail(minithumbnail)
+        .or_else(|| utils::texture_from_minithumbnail(minithumbnail))?;
     STATE.with(|state| {
         state
             .borrow_mut()
@@ -181,6 +182,45 @@ pub(crate) fn minithumbnail(minithumbnail: &tdlib::types::Minithumbnail) -> Opti
             .insert(minithumbnail.data.clone(), texture.clone())
     });
     Some(texture)
+}
+
+/// How much a minithumbnail is enlarged before it is shown.
+const MINITHUMBNAIL_SCALE: u32 = 4;
+
+/// Decodes a minithumbnail for being shown large.
+///
+/// It is 40 pixels wide at most. GTK would enlarge it to the size of a tile,
+/// or of the window in the media viewer, as visible blocks with the artifacts
+/// of the JPEG compression, so it is blurred and enlarged smoothly, as the
+/// Telegram clients do.
+fn smooth_minithumbnail(minithumbnail: &tdlib::types::Minithumbnail) -> Option<gdk::Texture> {
+    use gtk::prelude::*;
+    use image::imageops;
+
+    let image = image::load_from_memory(&glib::base64_decode(&minithumbnail.data))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = (
+        image.width() * MINITHUMBNAIL_SCALE,
+        image.height() * MINITHUMBNAIL_SCALE,
+    );
+    let image = imageops::resize(
+        &imageops::blur(&image, 1.0),
+        width,
+        height,
+        imageops::FilterType::CatmullRom,
+    );
+
+    Some(
+        gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(image.into_raw()),
+            width as usize * 4,
+        )
+        .upcast(),
+    )
 }
 
 #[cfg(test)]

@@ -207,6 +207,12 @@ impl MediaLoader {
         );
     }
 
+    /// Tells the loader that its file changed without a download of its own,
+    /// e.g. that it was downloaded by somebody else.
+    pub(crate) fn update_file(&self, file: tdlib::types::File) {
+        self.handle_file_update(file);
+    }
+
     fn handle_file_update(&self, file: tdlib::types::File) {
         let imp = self.imp();
 

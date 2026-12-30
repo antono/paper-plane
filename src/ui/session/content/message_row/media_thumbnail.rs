@@ -160,17 +160,15 @@ impl MediaThumbnail {
         *imp.preview.borrow_mut() = preview;
     }
 
-    /// Shows the low-resolution preview, falling back to an empty paintable
-    /// if there is none.
-    pub(crate) fn show_preview(&self) {
+    /// Returns what the widget shows, the best preview there is, for use as
+    /// a placeholder elsewhere (e.g. in the media viewer): the image or the
+    /// thumbnail once it is decoded, else the minithumbnail.
+    pub(crate) fn best_texture(&self) -> Option<gdk::Texture> {
         let imp = self.imp();
-        imp.picture.set_paintable(imp.preview.borrow().as_ref());
-    }
-
-    /// Returns the low-resolution preview decoded from the minithumbnail, if
-    /// any, for use as a placeholder elsewhere (e.g. in the media viewer).
-    pub(crate) fn preview_texture(&self) -> Option<gdk::Texture> {
-        self.imp().preview.borrow().clone()
+        imp.picture
+            .paintable()
+            .and_downcast::<gdk::Texture>()
+            .or_else(|| imp.preview.borrow().clone())
     }
 
     /// Whether a preview is set, so that the component is not transparent.

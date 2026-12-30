@@ -84,6 +84,13 @@ pub struct Scenario {
     /// `updateMessageSendFailed` comes.
     #[serde(default)]
     pub refused_texts: Vec<String>,
+    /// The content of files, by id, in base64: an image each. The other
+    /// files have a content by their kind.
+    #[serde(default)]
+    pub files: std::collections::HashMap<i32, String>,
+    /// How long, in milliseconds, the download of one of `files` takes.
+    #[serde(default)]
+    pub download_delay_ms: u64,
 }
 
 /// A chat folder. As TDLib, the fake counts its unread chats by the unread
@@ -295,6 +302,9 @@ pub struct MessageSpec {
     /// Whether the message is pinned.
     #[serde(default)]
     pub pinned: bool,
+    /// The media album of the message, 0 for none.
+    #[serde(default)]
+    pub album: i64,
 }
 
 /// A poll of a scenario, and its state as the votes change it.
@@ -960,6 +970,29 @@ pub fn message_properties(
         has_protected_content_by_other_user: false,
         need_show_statistics: false,
     }
+}
+
+/// Decodes standard base64.
+pub fn base64_decode(text: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    let (mut bits, mut n_bits) = (0u32, 0);
+    for c in text.bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        bits = (bits << 6) | u32::from(value);
+        n_bits += 6;
+        if n_bits >= 8 {
+            n_bits -= 8;
+            data.push((bits >> n_bits) as u8);
+        }
+    }
+    data
 }
 
 /// The id of the file of the photo of a message.
