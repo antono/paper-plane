@@ -71,6 +71,25 @@ _android/pixiewood/pixiewood build
 ```
 
 The APK is then in `.pixiewood/android/app/build/outputs/apk/`.
+
+`pixiewood.xml` builds the development profile. A release build, without
+the stripes of the development profile and with the Rust code optimized
+(it takes much longer), is prepared with `--release` and the default
+profile, then signed:
+
+```sh
+_android/pixiewood/pixiewood prepare --release -s "$ANDROID_HOME" build-aux/android/pixiewood.xml
+build-aux/android/patch-subprojects.sh
+for a in aarch64 x86_64; do meson configure .pixiewood/bin-$a -Dprofile=default; done
+_android/pixiewood/pixiewood generate
+_android/pixiewood/pixiewood build
+build-aux/android/sign-release.sh
+adb install -r .pixiewood/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+```
+
+`sign-release.sh` signs with the debug key of the SDK by default, so the
+release installs over a debug build and keeps its data; `KEYSTORE`,
+`KEYSTORE_PASS` and `KEY_ALIAS` name another key.
 Every library is linked for pages of 16 KiB, which Android 15 and later ask
 for (`android.cross` for the subprojects, `src/meson.build` for the Rust
 code; TDLib's build aligns its own). A build directory set up before needs
