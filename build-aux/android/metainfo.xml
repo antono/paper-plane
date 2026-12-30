@@ -16,6 +16,6 @@
     <color type="primary" scheme_preference="dark">#1a5fb4</color>
   </branding>
   <releases>
-    <release version="0.1.1" date="2026-12-14"/>
+    <release version="0.7.0" date="2026-12-30"/>
   </releases>
 </component>
