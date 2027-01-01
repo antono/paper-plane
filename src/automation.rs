@@ -416,6 +416,14 @@ impl Application {
                 None => log::warn!("auto-manage: missing parameters"),
             },
         );
+        self.add_auto_action(
+            "auto-preferences",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(page) => app.auto_preferences(&page),
+                None => log::warn!("auto-preferences: missing page"),
+            },
+        );
         self.add_auto_action("auto-copy-selected", None, |app, _| {
             app.auto_copy_selected()
         });
@@ -750,6 +758,27 @@ impl Application {
             .and_then(|w| descendants::<ui::ChatInfoWindow>(w.upcast_ref()).pop())
     }
 
+    /// Shows a page of the preferences, which are opened first when needed.
+    fn auto_preferences(&self, page: &str) {
+        if self.preferences_dialog().is_none() {
+            if let Some(session) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+            {
+                let _ = session.activate_action("session.show-preferences", None);
+            }
+        }
+        match self.preferences_dialog() {
+            Some(dialog) => dialog.automation_show(page),
+            None => log::warn!("auto-preferences: no session"),
+        }
+    }
+
+    fn preferences_dialog(&self) -> Option<ui::PreferencesDialog> {
+        self.auto_window()
+            .and_then(|w| descendant::<ui::PreferencesDialog>(w.upcast_ref()))
+    }
+
     fn auto_window(&self) -> Option<ui::Window> {
         self.windows()
             .into_iter()
@@ -990,6 +1019,25 @@ impl Application {
                 window.width(),
                 window.height()
             ));
+        }
+
+        // The page of the preferences, where its tabs are, and the names of
+        // the tabs that do not fit.
+        if let Some(dialog) = self.preferences_dialog() {
+            let page = dialog.automation_page();
+            let bar = descendant::<adw::ViewSwitcherBar>(dialog.upcast_ref());
+            let at_bottom = bar.as_ref().is_some_and(|bar| bar.reveals());
+            let cut = bar
+                .filter(|_| at_bottom)
+                .map(|bar| descendants::<gtk::Label>(bar.upcast_ref()))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|label| label.is_mapped() && label.layout().is_ellipsized())
+                .map(|label| label.text().to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let tabs = if at_bottom { "bottom" } else { "top" };
+            out.push_str(&format!("preferences\t{page}\t{tabs}\t{cut}\n"));
         }
 
         // Whether the sidebar and the content are side by side, and, when
