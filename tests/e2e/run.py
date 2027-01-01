@@ -1343,7 +1343,11 @@ def test_ghost_mode_keeps_viewed_messages_unread(app):
     reported to TDLib: they stay unread, and the sender gets no read
     receipt. Off again, the messages viewed from then on are read."""
     app.wait_until_logged_in()
-    unread_before = {r[0]: r[2] for r in app.chat_rows()}["1004"]
+    # The chats are loaded after the login.
+    unread_before = app.wait_for(
+        "Dave's chat in the chat list",
+        lambda: {r[0]: r[2] for r in app.chat_rows()}.get("1004"),
+    )
     assert unread_before != "0", unread_before
 
     app.action("ghost-mode")
@@ -1584,6 +1588,27 @@ def test_scroll_down_button_is_shown_above_the_bottom(app):
         )
         app.action("auto-history-action", "('scroll-down', int64 0)")
         app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_shorter_window_keeps_the_bottom(app):
+    """A history at its bottom stays there when the view gets shorter, as
+    when the on-screen keyboard of a phone opens: the last message used to
+    end up behind it."""
+    app.wait_until_logged_in()
+    app.action("auto-window-size", "(1280, 780)")
+    app.open_chat(1005)
+    before = app.wait_for(
+        "the history of Erin's chat at the bottom",
+        lambda: (r := history_ids(app, 1005)) and r[1] and at_bottom(r[0]) and r[0],
+    )
+    app.action("auto-window-size", "(1280, 450)")
+    app.wait_for(
+        "the shorter history, still at the bottom",
+        lambda: (s := app.state()) and at_bottom(s)
+        and float(s["scroll"][1]) < float(before["scroll"][1]) - 100 and s,
+    )
     app.quit()
     app.assert_all_requests_supported()
 
@@ -4151,6 +4176,7 @@ TESTS = [
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
     ("history-is-filled-whatever-the-way-back", "history-comes-back.json", test_history_is_filled_whatever_the_way_back),
     ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),
+    ("shorter-window-keeps-the-bottom", "long-read-chat.json", test_shorter_window_keeps_the_bottom),
     ("scroll-down-button-follows-new-messages", "scroll-button.json", test_scroll_down_button_follows_new_messages),
     ("scroll-down-button-after-switching-chats", "scroll-button.json", test_scroll_down_button_after_switching_chats),
     ("scroll-down-button-is-hidden-in-a-short-chat", "two-chats.json", test_scroll_down_button_is_hidden_in_a_short_chat),

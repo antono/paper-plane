@@ -2,8 +2,12 @@
 // calls its C `main`, see `android_main`.
 #![cfg_attr(target_os = "android", no_main)]
 
+#[cfg(any(target_os = "android", test))]
+mod android_data;
 #[cfg(target_os = "android")]
 mod android_intl;
+#[cfg(any(target_os = "android", test))]
+mod android_tz;
 mod application;
 mod automation;
 mod ui;
@@ -81,7 +85,16 @@ pub extern "C" fn android_main(
         std::env::set_var("RUST_LOG", "warn");
     }
     redirect_stdio_to_logcat();
+    // Before anything reads the directories.
+    if let Some(app_dir) = android_app_dir() {
+        android_data::set_up(&app_dir.join("no_backup"));
+    }
     set_android_locale();
+    if std::env::var_os("TZ").is_none() {
+        if let Some(zone) = android_property(c"persist.sys.timezone") {
+            android_tz::set_up(&zone, &glib::user_cache_dir().join("zoneinfo"));
+        }
+    }
     eprintln!(
         "Directories: data {:?}, cache {:?}, config {:?}, home {:?}, LANG {:?}",
         glib::user_data_dir(),
@@ -104,6 +117,21 @@ fn android_app_dir() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// The value of a property of the Android system, if it is set.
+#[cfg(target_os = "android")]
+fn android_property(name: &std::ffi::CStr) -> Option<String> {
+    // PROP_VALUE_MAX
+    let mut value = [0 as libc::c_char; 92];
+    // SAFETY: the buffer has room for PROP_VALUE_MAX bytes.
+    let len = unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+    (len > 0).then(|| {
+        // SAFETY: the property is NUL-terminated.
+        unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 /// Android sets no `LANG`: without it the locale is unknown, and the login
 /// selects no country. The locale of the system (as `en-US`) gives it.
 #[cfg(target_os = "android")]
@@ -111,20 +139,8 @@ fn set_android_locale() {
     if std::env::var_os("LANG").is_some() {
         return;
     }
-    let read = |name: &std::ffi::CStr| {
-        // PROP_VALUE_MAX
-        let mut value = [0 as libc::c_char; 92];
-        // SAFETY: the buffer has room for PROP_VALUE_MAX bytes.
-        let len = unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
-        (len > 0).then(|| {
-            // SAFETY: the property is NUL-terminated.
-            unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }
-                .to_string_lossy()
-                .into_owned()
-        })
-    };
-    let locale = read(c"persist.sys.locale")
-        .or_else(|| read(c"ro.product.locale"))
+    let locale = android_property(c"persist.sys.locale")
+        .or_else(|| android_property(c"ro.product.locale"))
         .unwrap_or_else(|| "en-US".to_owned());
     // `en-US` → `en_US.UTF-8`; a script (`sr-Latn-RS`) is left out.
     let mut parts = locale.split('-');
