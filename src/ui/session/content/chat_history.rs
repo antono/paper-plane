@@ -756,14 +756,7 @@ mod imp {
                     obj.schedule_pinned_bar_update();
                     // The messages may no longer fill the view.
                     obj.load_more_if_needed();
-                    // The slide follows the bottom by itself.
-                    if obj.imp().slide_animation.borrow().is_some() {
-                        return;
-                    }
-                    if obj.sticky() || obj.imp().is_auto_scrolling.get() {
-                        log::debug!("Upper changed at the bottom, scrolling down");
-                        obj.scroll_down();
-                    }
+                    obj.keep_at_bottom();
                 }
             ));
 
@@ -773,7 +766,15 @@ mod imp {
             adj.connect_page_size_notify(clone!(
                 #[weak]
                 obj,
-                move |_| obj.load_more_if_needed()
+                move |_| {
+                    obj.load_more_if_needed();
+                    // The view got lower or higher (a reply, a composer of
+                    // several lines, the on-screen keyboard, the window). The
+                    // list view moves the position then, short of the bottom:
+                    // that was taken for a scroll of the user, and the new
+                    // messages were no longer followed.
+                    obj.keep_at_bottom();
+                }
             ));
             self.list_view.connect_map(clone!(
                 #[weak]
@@ -3234,6 +3235,22 @@ impl ChatHistory {
 
         self.imp().is_secret_chat.set(is_secret_chat);
         self.notify("is-secret-chat");
+    }
+
+    /// Scrolls to the bottom again if the view is kept there, after the height
+    /// of the list or of the view changed. Both are notified before the change
+    /// of the position that comes with them, so that `follow_scroll` does not
+    /// take it for a scroll of the user.
+    fn keep_at_bottom(&self) {
+        let imp = self.imp();
+        // The slide follows the bottom by itself.
+        if imp.slide_animation.borrow().is_some() {
+            return;
+        }
+        if self.sticky() || imp.is_auto_scrolling.get() {
+            log::debug!("The height changed at the bottom, scrolling down");
+            self.scroll_down();
+        }
     }
 
     fn scroll_down(&self) {
