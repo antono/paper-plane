@@ -81,6 +81,9 @@ mod imp {
         pub(super) speech_download_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) speech_remove_button: TemplateChild<gtk::Button>,
+        /// Shown over the pages by the action `preferences.show-mcp`.
+        #[template_child]
+        pub(super) mcp_page: TemplateChild<adw::NavigationPage>,
         #[template_child]
         pub(super) mcp_mode_row: TemplateChild<adw::ComboRow>,
         #[template_child]
@@ -108,6 +111,9 @@ mod imp {
                     widget.clear_cache().await;
                 },
             );
+            klass.install_action("preferences.show-mcp", None, |widget, _, _| {
+                widget.push_subpage(&*widget.imp().mcp_page);
+            });
             klass.install_action_async(
                 "preferences.add-mcp-client",
                 None,
@@ -867,6 +873,26 @@ impl PreferencesDialog {
         imp.speech_remove_button
             .set_visible(is_installed && !is_downloading);
         imp.speech_model_row.set_sensitive(!is_downloading);
+    }
+
+    /// Shows the page called `name`, or the one of the MCP server as its row
+    /// does.
+    pub(crate) fn automation_show(&self, name: &str) {
+        if name == "mcp" {
+            let _ = WidgetExt::activate_action(self, "preferences.show-mcp", None);
+        } else {
+            self.pop_subpage();
+            self.set_visible_page_name(name);
+        }
+    }
+
+    /// The name of the page on screen.
+    pub(crate) fn automation_page(&self) -> String {
+        if self.imp().mcp_page.is_mapped() {
+            "mcp".to_owned()
+        } else {
+            self.visible_page_name().unwrap_or_default().into()
+        }
     }
 
     pub(crate) fn session(&self) -> &ui::Session {

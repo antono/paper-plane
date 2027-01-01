@@ -4119,6 +4119,29 @@ def test_keys_of_the_composer_move_in_the_history(app):
     app.quit()
 
 
+def test_preferences_pages(app):
+    """The preferences are split into pages, whose tabs are at the top of the
+    dialog, and at its bottom on a phone, where their names fit; the MCP
+    server has a page of its own, opened from its row."""
+    app.wait_until_logged_in()
+
+    def show(page, tabs):
+        app.action("auto-preferences", f"'{page}'")
+        app.wait_for(
+            f"the page {page}, with the tabs at the {tabs}",
+            lambda: app.state().get("preferences") == [page, tabs, ""])
+        time.sleep(0.5)  # The transition between the pages.
+
+    for size, tabs, name in (((1000, 760), "top", "desktop"), ((360, 720), "bottom", "phone")):
+        app.action("auto-window-size", str(size))
+        for page in ("general", "media", "messages", "mcp"):
+            show(page, tabs)
+            app.screenshot(f"preferences-{page}-{name}")
+        show("general", tabs)
+
+    app.quit()
+
+
 TESTS = [
     ("search-in-the-open-chat", "chat-search.json", test_search_in_the_open_chat),
     ("pinned-messages", "pinned.json", test_pinned_messages),
@@ -4141,6 +4164,7 @@ TESTS = [
     ("gifs-without-a-thumbnail-show-their-first-frame", "animation-without-thumbnail.json",
      test_gifs_without_a_thumbnail_show_their_first_frame),
     ("gifs-autoplay", "animation.json", test_gifs_autoplay),
+    ("preferences-pages", "two-chats.json", test_preferences_pages),
     ("links-and-tables", "links-and-tables.json", test_links_and_tables),
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),

@@ -76,6 +76,10 @@ directory.
   (`auto-link-menu`) has the item that copies it, and the tables of rich
   messages are drawn as tables, on a phone (360×720) too. The messages of the
   scenario give their `content` as TDLib objects.
+- **preferences-pages**: the pages of the preferences and the page of the MCP
+  server (`auto-preferences`); the tabs are at the top, and at the bottom on a
+  phone (360×720), where none of their names is cut (the `preferences` line of
+  `auto-state`).
 - **album-photos-open-as-clicked**, **opened-photos-are-downloaded-without-auto-download**:
   photos of an album (`album`, with images of their own in `files`, which take
   `download_delay_ms` to download) are opened in the media viewer by clicks

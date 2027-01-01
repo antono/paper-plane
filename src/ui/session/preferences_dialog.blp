@@ -4,9 +4,11 @@ using Adw 1;
 
 template $PaplPreferencesDialog : Adw.PreferencesDialog {
   Adw.PreferencesPage {
-    Adw.PreferencesGroup {
-      title: _("General");
+    name: "general";
+    title: _("General");
+    icon-name: "preferences-system-symbolic";
 
+    Adw.PreferencesGroup {
       Adw.ActionRow {
         title: _("Run in Background");
         subtitle: _("Keep receiving notifications after closing the window");
@@ -41,7 +43,7 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
-      title: _("Chat Folders");
+      title: _("Layout");
 
       Adw.ComboRow chat_folders_position_row {
         title: _("Folder Position");
@@ -54,10 +56,6 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
           ]
         };
       }
-    }
-
-    Adw.PreferencesGroup {
-      title: _("Forums");
 
       Adw.ComboRow forum_topics_position_row {
         title: _("Topics in an Open Topic");
@@ -75,7 +73,34 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
-      title: _("Media");
+      Adw.ActionRow {
+        title: _("MCP Server");
+        subtitle: _("Access to this account for AI assistants and other programs on this computer");
+        activatable: true;
+        action-name: "preferences.show-mcp";
+
+        [suffix]
+        Label {
+          label: bind mcp_mode_row.selected-item as <StringObject>.string;
+
+          styles ["dim-label"]
+        }
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+      }
+    }
+  }
+
+  Adw.PreferencesPage {
+    name: "media";
+    title: _("Media");
+    icon-name: "image-x-generic-symbolic";
+
+    Adw.PreferencesGroup {
+      title: _("Auto-Download");
 
       Adw.ActionRow {
         title: _("Auto-Download Media");
@@ -116,16 +141,6 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
       }
 
       Adw.ActionRow {
-        title: _("Autoplay GIFs");
-        subtitle: _("Play GIFs as soon as they are visible");
-        activatable-widget: autoplay_animations_switch;
-
-        Switch autoplay_animations_switch {
-          valign: center;
-        }
-      }
-
-      Adw.ActionRow {
         title: _("Files");
         activatable-widget: auto_download_files_switch;
 
@@ -142,6 +157,76 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
           label: _("MB");
 
           styles ["dim-label"]
+        }
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Playback");
+
+      Adw.ActionRow {
+        title: _("Autoplay GIFs");
+        subtitle: _("Play GIFs as soon as they are visible");
+        activatable-widget: autoplay_animations_switch;
+
+        Switch autoplay_animations_switch {
+          valign: center;
+        }
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Storage");
+
+      Adw.ActionRow {
+        title: _("Cache Size");
+
+        Label cache_size_label {
+          styles ["dim-label"]
+        }
+      }
+
+      Button {
+        styles ["pill"]
+
+        label: _("Clear Cache");
+        action-name: "preferences.clear-cache";
+        halign: center;
+        margin-top: 24;
+      }
+    }
+  }
+
+  Adw.PreferencesPage {
+    name: "messages";
+    title: _("Messages");
+    icon-name: "all-chats-symbolic";
+
+    Adw.PreferencesGroup speech_group {
+      title: _("Speech Recognition");
+      description: _("Turns voice messages into text and writes messages you dictate. This happens on this computer: what is said is not sent anywhere.");
+
+      Adw.ComboRow speech_model_row {
+        title: _("Languages");
+      }
+
+      Adw.ComboRow speech_language_row {
+        title: _("Dictation Language");
+      }
+
+      Adw.ActionRow speech_download_row {
+        title: _("Speech Model");
+
+        Button speech_download_button {
+          valign: center;
+        }
+
+        Button speech_remove_button {
+          icon-name: "user-trash-symbolic";
+          tooltip-text: _("Remove Speech Models");
+          valign: center;
+
+          styles ["flat"]
         }
       }
     }
@@ -188,86 +273,46 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
         margin-top: 24;
       }
     }
+  }
+}
 
-    Adw.PreferencesGroup speech_group {
-      title: _("Speech Recognition");
-      description: _("Turns voice messages into text and writes messages you dictate. This happens on this computer: what is said is not sent anywhere.");
+Adw.NavigationPage mcp_page {
+  title: _("MCP Server");
 
-      Adw.ComboRow speech_model_row {
-        title: _("Languages");
-      }
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
 
-      Adw.ComboRow speech_language_row {
-        title: _("Dictation Language");
-      }
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        description: _("Lets programs on this computer, such as AI assistants, use this Telegram account through the Model Context Protocol. Only the clients added below can connect, through a local socket, and secret chats are never available. What a client reads goes to that program and to the services it uses. With writing allowed, a client can send, edit and delete your messages without asking, and messages of other people may try to trick an assistant into doing so.");
 
-      Adw.ActionRow speech_download_row {
-        title: _("Speech Model");
+        Adw.ComboRow mcp_mode_row {
+          title: _("Access");
 
-        Button speech_download_button {
-          valign: center;
+          model: StringList {
+            strings [
+              _("Off"),
+              _("Read"),
+              _("Read and Write"),
+            ]
+          };
         }
+      }
 
-        Button speech_remove_button {
-          icon-name: "user-trash-symbolic";
-          tooltip-text: _("Remove Speech Models");
+      Adw.PreferencesGroup mcp_clients_group {
+        title: _("MCP Clients");
+        description: _("Each client gets a token of its own. Removing a client disconnects it.");
+
+        header-suffix: Button {
+          icon-name: "list-add-symbolic";
+          tooltip-text: _("Add Client");
+          action-name: "preferences.add-mcp-client";
           valign: center;
 
           styles ["flat"]
-        }
-      }
-    }
-
-    Adw.PreferencesGroup {
-      title: _("MCP Server");
-      description: _("Lets programs on this computer, such as AI assistants, use this Telegram account through the Model Context Protocol. Only the clients added below can connect, through a local socket, and secret chats are never available. What a client reads goes to that program and to the services it uses. With writing allowed, a client can send, edit and delete your messages without asking, and messages of other people may try to trick an assistant into doing so.");
-
-      Adw.ComboRow mcp_mode_row {
-        title: _("Access");
-
-        model: StringList {
-          strings [
-            _("Off"),
-            _("Read"),
-            _("Read and Write"),
-          ]
         };
       }
-    }
-
-    Adw.PreferencesGroup mcp_clients_group {
-      title: _("MCP Clients");
-      description: _("Each client gets a token of its own. Removing a client disconnects it.");
-
-      header-suffix: Button {
-        icon-name: "list-add-symbolic";
-        tooltip-text: _("Add Client");
-        action-name: "preferences.add-mcp-client";
-        valign: center;
-
-        styles ["flat"]
-      };
-    }
-
-    Adw.PreferencesGroup {
-      title: _("Storage");
-
-      Adw.ActionRow {
-        title: _("Cache Size");
-
-        Label cache_size_label {
-          styles ["dim-label"]
-        }
-      }
-
-      Button {
-        styles ["pill"]
-
-        label: _("Clear Cache");
-        action-name: "preferences.clear-cache";
-        halign: center;
-        margin-top: 24;
-      }
-    }
-  }
+    };
+  };
 }

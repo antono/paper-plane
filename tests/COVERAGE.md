@@ -568,6 +568,10 @@ Gifts in the chat history and in the profiles of users (feature/gifts):
 `gtk:gifts show their backdrop and details`, and the `gifts` mutations in
 tests/mutations.py. Not covered: the stickers of real gifts.
 
+The pages of the preferences (feature/preferences-pages): the tabs at the top
+and on a phone at the bottom, and the page of the MCP server:
+`e2e:preferences-pages`, with the `preferences` mutation.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
