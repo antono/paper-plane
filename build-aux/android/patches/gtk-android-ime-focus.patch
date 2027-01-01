@@ -1,0 +1,34 @@
+diff --git a/gtk/gtkimcontextandroid.c b/gtk/gtkimcontextandroid.c
+index 1fedccc..c1c5bf5 100644
+--- a/gtk/gtkimcontextandroid.c
++++ b/gtk/gtkimcontextandroid.c
+@@ -368,6 +368,21 @@ gtk_im_context_android_attach_input_connection (GtkIMContextAndroid *self)
+                           self->context);
+ }
+ 
++/* Without this the view stays a text editor for Android, which then shows
++ * the keyboard by itself whenever the window is shown again. */
++static void
++gtk_im_context_android_detach_input_connection (GtkIMContextAndroid *self)
++{
++  GdkAndroidSurface *surface = gtk_im_context_android_get_surface (self);
++  if (!surface || !surface->surface)
++    return;
++
++  JNIEnv *env = gdk_android_display_get_env (gdk_surface_get_display ((GdkSurface *)surface));
++  (*env)->CallVoidMethod (env, surface->surface,
++                          gdk_android_get_java_cache ()->surface.set_active_im_context,
++                          NULL);
++}
++
+ static void
+ gtk_im_context_android_request_ime_visibility (GtkIMContextAndroid *self, gboolean visible)
+ {
+@@ -490,6 +505,7 @@ gtk_im_context_android_focus_out (GtkIMContext *context)
+   if (self->had_ime)
+     gtk_im_context_android_request_ime_visibility (self, FALSE);
+   g_assert (self->had_ime == FALSE);
++  gtk_im_context_android_detach_input_connection (self);
+ 
+   if (GTK_IM_CONTEXT_CLASS (gtk_im_context_android_parent_class)->focus_out)
+     GTK_IM_CONTEXT_CLASS (gtk_im_context_android_parent_class)->focus_out (context);

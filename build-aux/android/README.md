@@ -111,6 +111,9 @@ downloaded, as pixiewood takes patches only from its own directory:
 `gtk-android-fling.patch` makes flings travel as far as on Android (GTK's
 exponential deceleration goes two to three times shorter for fast flicks)
 and measures their velocity over the last 100 ms, as Android does.
+`gtk-android-ime-focus.patch` tells Android when no text field has the focus
+any more: it showed the keyboard over the chat list otherwise, when the
+application was opened again.
 
 The launcher icon is the icon of the desktop (`data/icons`), on the blue of
 GNOME, and the symbolic icon for the themed icons of Android 13 and later.
@@ -143,5 +146,8 @@ adb logcat -s paperplane:* DLTD:* AndroidRuntime:E DEBUG:F
 - The chat background has no animated gradient: the renderer of GTK on
   Android does not support GL shaders (the snow neither).
 - The debug APK is about 440 MB (the debug Rust library is 260 MB).
+- The API credentials are the test ones, which log in with no QR code
+  (`API_ID_PUBLISHED_FLOOD`): set `-Dtg_api_id` and `-Dtg_api_hash` with
+  `meson configure` for that.
 - Notifications, the file chooser and keeping TDLib running in the
   background are untested.
