@@ -774,7 +774,14 @@ mod imp {
             adj.connect_page_size_notify(clone!(
                 #[weak]
                 obj,
-                move |_| obj.load_more_if_needed()
+                move |_| {
+                    // The view got smaller, as when the on-screen keyboard
+                    // opens: the last message stays visible above it.
+                    if obj.sticky() && obj.imp().slide_animation.borrow().is_none() {
+                        obj.scroll_down();
+                    }
+                    obj.load_more_if_needed();
+                }
             ));
             self.list_view.connect_map(clone!(
                 #[weak]

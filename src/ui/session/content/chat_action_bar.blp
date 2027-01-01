@@ -204,6 +204,9 @@ template $PaplChatActionBar  {
 
             valign: end;
             action-name: "chat-action-bar.send-message";
+            // The focus stays in the message: the on-screen keyboard would
+            // close otherwise.
+            focus-on-click: false;
             icon-name: "go-up-symbolic";
           }
         };

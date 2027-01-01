@@ -259,7 +259,10 @@ mod imp {
                         content.clear_selection();
                         content.end_chat_search();
                     }
+                    drop_hidden_focus(split_view);
                 });
+            // As when a phone is turned upright.
+            self.split_view.connect_collapsed_notify(drop_hidden_focus);
         }
     }
 
@@ -422,6 +425,24 @@ impl Session {
         } else {
             hotkeys::activate(self, action, arg)
         }
+    }
+}
+
+/// Takes the focus from a chat that is hidden behind the chat list, on a
+/// phone: its composer kept it, and the on-screen keyboard came up over the
+/// chat list when the application was shown again.
+fn drop_hidden_focus(split_view: &adw::NavigationSplitView) {
+    if !split_view.is_collapsed() || split_view.shows_content() {
+        return;
+    }
+    let (Some(root), Some(content)) = (split_view.root(), split_view.content()) else {
+        return;
+    };
+    if root
+        .focus()
+        .is_some_and(|focus| focus.is_ancestor(&content))
+    {
+        root.set_focus(gtk::Widget::NONE);
     }
 }
 
