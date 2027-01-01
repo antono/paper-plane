@@ -467,6 +467,14 @@ in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
 and its mutation. The drag, the fling and the top divider need a touchscreen
 and were checked on a phone (mobix) with a trace of the scroll position.
 
+New messages after the view got lower (fix/follow-new-messages): a reply, a
+composer of several lines or a lower window makes the history lower, and the
+list view moves its position short of the bottom, which was taken for a scroll
+of the user, so that the new messages were no longer scrolled into view. The
+view now stays at the bottom, and above it where it is, with the new messages
+counted on the scroll-down button:
+`e2e:new-messages-are-followed-after-the-view-shrinks` and its mutation.
+
 Pinned messages: "Pin" and "Unpin" in the menu of a message (for both sides
 of a private chat or with a notification in a group, as chosen), the bar above
 the history with the pinned message above the screen, its click that shows
