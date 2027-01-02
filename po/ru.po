@@ -1691,6 +1691,38 @@ msgid "Listening…"
 msgstr "Говорите…"
 
 #: src/ui/session/preferences_dialog.blp
+msgid "General"
+msgstr "Основные"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Media"
+msgstr "Медиа"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Messages"
+msgstr "Сообщения"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Layout"
+msgstr "Расположение"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Auto-Download"
+msgstr "Автозагрузка"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Playback"
+msgstr "Воспроизведение"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "MCP Server"
+msgstr "MCP-сервер"
+
+#: src/ui/session/preferences_dialog.blp
+msgid "Access to this account for AI assistants and other programs on this computer"
+msgstr "Доступ к этому аккаунту для ИИ-ассистентов и других программ на этом компьютере"
+
+#: src/ui/session/preferences_dialog.blp
 msgid "Speech Recognition"
 msgstr "Распознавание речи"
 

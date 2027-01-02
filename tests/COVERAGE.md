@@ -467,6 +467,14 @@ in GTK: `unit:ui::session::content::chat_history::tests::fling_decelerates`
 and its mutation. The drag, the fling and the top divider need a touchscreen
 and were checked on a phone (mobix) with a trace of the scroll position.
 
+New messages after the view got lower (fix/follow-new-messages): a reply, a
+composer of several lines or a lower window makes the history lower, and the
+list view moves its position short of the bottom, which was taken for a scroll
+of the user, so that the new messages were no longer scrolled into view. The
+view now stays at the bottom, and above it where it is, with the new messages
+counted on the scroll-down button:
+`e2e:new-messages-are-followed-after-the-view-shrinks` and its mutation.
+
 Pinned messages: "Pin" and "Unpin" in the menu of a message (for both sides
 of a private chat or with a notification in a group, as chosen), the bar above
 the history with the pinned message above the screen, its click that shows
@@ -567,6 +575,10 @@ Gifts in the chat history and in the profiles of users (feature/gifts):
 `unit:strings::gift_tests::messages_with_gifts_are_described`,
 `gtk:gifts show their backdrop and details`, and the `gifts` mutations in
 tests/mutations.py. Not covered: the stickers of real gifts.
+
+The pages of the preferences (feature/preferences-pages): the tabs at the top
+and on a phone at the bottom, and the page of the MCP server:
+`e2e:preferences-pages`, with the `preferences` mutation.
 
 ## Known gaps
 

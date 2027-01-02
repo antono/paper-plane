@@ -29,6 +29,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # (the build must refuse it) or "e2e:<test name>". The commit field may
 # name several commits that the mutation covers.
 MUTATIONS = [
+    ("feature/preferences-pages", "preferences: the page of the MCP server",
+     "src/ui/session/preferences_dialog.rs",
+     "widget.push_subpage(&*widget.imp().mcp_page);", "let _ = widget;",
+     "e2e:preferences-pages"),
     ("feature/gifts", "gifts: the next page", "src/ui/session/content/chat_info_window/gifts.rs",
      "gifts.next_offset = page.next_offset;", "drop(page.next_offset);",
      "e2e:gifts-in-the-chat-and-the-profile"),
@@ -452,6 +456,10 @@ MUTATIONS = [
      "if imp.is_loading_messages.get() && !imp.is_scroll_loading.get() {",
      "if imp.is_loading_messages.get() {",
      "e2e:scroll-down-button-follows-new-messages"),
+    ("fix/follow-new-messages", "the view stays at the bottom when it gets lower", "src/ui/session/content/chat_history.rs",
+     "                    // messages were no longer followed.\n                    obj.keep_at_bottom();",
+     "                    // messages were no longer followed.",
+     "e2e:new-messages-are-followed-after-the-view-shrinks"),
     ("fix/mobile-chat-scroll-jank", "a touch fling decelerates", "src/ui/session/content/chat_history.rs",
      "    velocity * (-FLING_FRICTION * dt).exp()",
      "    velocity",

@@ -1546,6 +1546,54 @@ def test_scroll_down_button_follows_new_messages(app):
     app.assert_all_requests_supported()
 
 
+def test_new_messages_are_followed_after_the_view_shrinks(app):
+    """A reply or a lower window makes the history lower. At the bottom it
+    stays there, and a new message is scrolled into view; above the bottom
+    the view stays where it is, and the button counts the new message.
+
+    The list view moved the position short of the bottom when it got lower,
+    which was taken for a scroll of the user: the new messages were no longer
+    scrolled into view."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    state = expect_corner(app, "Erin's chat at the bottom", False, 0, bottom=True)
+
+    def shrunk(what, before, shown, bottom):
+        page = float(before["scroll"][1])
+        app.wait_for(what, lambda: float(app.state()["scroll"][1]) < page - 10)
+        # Let the scroll to the bottom, if any, end.
+        time.sleep(1)
+        return expect_corner(app, what, shown, 0, bottom=bottom)
+
+    def received(what, message_id):
+        app.wait_for(
+            what,
+            lambda: (r := history_ids(app, 1005)) and message_id in r[1] and at_bottom(r[0])
+            and corner(r[0]) == (False, 0, 0),
+        )
+
+    app.action("auto-history-action", "('reply', int64 300)")
+    state = shrunk("the bottom above the reply", state, False, True)
+    app.action("auto-search", "'zzfirst'")
+    received("the new message above the reply", 301)
+
+    app.action("auto-window-size", "(1280, 560)")
+    state = shrunk("the bottom in the lower window", state, False, True)
+    app.action("auto-search", "'zzsecond'")
+    received("the new message in the lower window", 302)
+
+    app.action("auto-scroll", "0.5")
+    state = expect_corner(app, "the button above the bottom", True, 0, bottom=False)
+    type_into_composer(app, "one\ntwo\nthree\nfour")
+    state = shrunk("the view above the bottom, lower", state, True, False)
+    value = float(state["scroll"][0])
+    app.action("auto-search", "'zzthird'")
+    state = expect_corner(app, "the new message counted on the button", True, 1, bottom=False)
+    assert abs(float(state["scroll"][0]) - value) < 2, "the view was moved by the new message"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_scroll_down_button_after_switching_chats(app):
     """The button follows the open chat: away from the bottom in one chat,
     another read chat opens at the bottom without it, and the first one
@@ -4175,6 +4223,29 @@ def test_keys_of_the_composer_move_in_the_history(app):
     app.quit()
 
 
+def test_preferences_pages(app):
+    """The preferences are split into pages, whose tabs are at the top of the
+    dialog, and at its bottom on a phone, where their names fit; the MCP
+    server has a page of its own, opened from its row."""
+    app.wait_until_logged_in()
+
+    def show(page, tabs):
+        app.action("auto-preferences", f"'{page}'")
+        app.wait_for(
+            f"the page {page}, with the tabs at the {tabs}",
+            lambda: app.state().get("preferences") == [page, tabs, ""])
+        time.sleep(0.5)  # The transition between the pages.
+
+    for size, tabs, name in (((1000, 760), "top", "desktop"), ((360, 720), "bottom", "phone")):
+        app.action("auto-window-size", str(size))
+        for page in ("general", "media", "messages", "mcp"):
+            show(page, tabs)
+            app.screenshot(f"preferences-{page}-{name}")
+        show("general", tabs)
+
+    app.quit()
+
+
 TESTS = [
     ("search-in-the-open-chat", "chat-search.json", test_search_in_the_open_chat),
     ("pinned-messages", "pinned.json", test_pinned_messages),
@@ -4197,6 +4268,7 @@ TESTS = [
     ("gifs-without-a-thumbnail-show-their-first-frame", "animation-without-thumbnail.json",
      test_gifs_without_a_thumbnail_show_their_first_frame),
     ("gifs-autoplay", "animation.json", test_gifs_autoplay),
+    ("preferences-pages", "two-chats.json", test_preferences_pages),
     ("links-and-tables", "links-and-tables.json", test_links_and_tables),
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
@@ -4210,6 +4282,7 @@ TESTS = [
     ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),
     ("shorter-window-keeps-the-bottom", "long-read-chat.json", test_shorter_window_keeps_the_bottom),
     ("scroll-down-button-follows-new-messages", "scroll-button.json", test_scroll_down_button_follows_new_messages),
+    ("new-messages-are-followed-after-the-view-shrinks", "scroll-button.json", test_new_messages_are_followed_after_the_view_shrinks),
     ("scroll-down-button-after-switching-chats", "scroll-button.json", test_scroll_down_button_after_switching_chats),
     ("scroll-down-button-is-hidden-in-a-short-chat", "two-chats.json", test_scroll_down_button_is_hidden_in_a_short_chat),
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
