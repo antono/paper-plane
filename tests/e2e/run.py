@@ -1103,12 +1103,7 @@ def test_runs_in_the_background(app):
     time.sleep(1)
     app.assert_alive()
 
-    result = subprocess.run(
-        ["gdbus", "call", "--session", "--dest", APP_ID, "--object-path", OBJECT_PATH,
-         "--method", "org.freedesktop.Application.Activate", "{}"],
-        capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stderr
+    gdbus_activate()
     app.wait_for("the window again", lambda: app.state()["window"][0] == "true")
     app.wait_for("the reopened chat", lambda: len(app.requests("openChat")) > opened)
 
@@ -1121,6 +1116,42 @@ def test_runs_in_the_background(app):
         raise Failure("closing the window did not quit")
     assert code == 0, code
     assert app.requests("close"), "TDLib was not closed"
+
+
+def test_messages_in_the_background_stay_unread(app):
+    """A message that comes into the open chat while the window is closed is
+    seen by nobody: it is read once the window is shown again."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    app.wait_for("the history at the bottom",
+                 lambda: (r := history_ids(app, 1005)) and r[1] and at_bottom(r[0]))
+
+    app.action("auto-close-window")
+    app.wait_for("the closed chat", lambda: app.requests("closeChat"))
+    app.action("auto-search", "'zzfirst'")
+    app.wait_for("the new message",
+                 lambda: (r := history_ids(app, 1005)) and 301 in r[1])
+    # The report of viewed messages is delayed.
+    time.sleep(2)
+
+    def viewed():
+        return {i for r in app.requests("viewMessages") for i in r["request"]["message_ids"]}
+
+    assert 301 not in viewed(), "read while the window was hidden"
+    gdbus_activate()
+    app.wait_for("the new message read", lambda: 301 in viewed())
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def gdbus_activate():
+    """Activates the application, as its launcher does."""
+    result = subprocess.run(
+        ["gdbus", "call", "--session", "--dest", APP_ID, "--object-path", OBJECT_PATH,
+         "--method", "org.freedesktop.Application.Activate", "{}"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def at_bottom(state):
@@ -4170,6 +4201,7 @@ TESTS = [
     ("polls-vote-retract-and-stop", "polls.json", test_polls_vote_retract_and_stop),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
+    ("messages-in-the-background-stay-unread", "scroll-button.json", test_messages_in_the_background_stay_unread),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
     ("sending-a-photo-reveals-it", "long-read-chat-upload.json", test_sending_a_photo_reveals_it),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
