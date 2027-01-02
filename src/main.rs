@@ -6,6 +6,8 @@
 mod android_data;
 #[cfg(target_os = "android")]
 mod android_intl;
+#[cfg(target_os = "android")]
+mod android_notifications;
 #[cfg(any(target_os = "android", test))]
 mod android_tz;
 mod application;

@@ -68,6 +68,7 @@ build-aux/android/build-vpx.sh
 _android/pixiewood/pixiewood prepare -s "$ANDROID_HOME" build-aux/android/pixiewood.xml
 build-aux/android/patch-subprojects.sh
 _android/pixiewood/pixiewood generate
+build-aux/android/patch-project.py
 _android/pixiewood/pixiewood build
 ```
 
@@ -83,6 +84,7 @@ _android/pixiewood/pixiewood prepare --release -s "$ANDROID_HOME" build-aux/andr
 build-aux/android/patch-subprojects.sh
 for a in aarch64 x86_64; do meson configure .pixiewood/bin-$a -Dprofile=default; done
 _android/pixiewood/pixiewood generate
+build-aux/android/patch-project.py
 _android/pixiewood/pixiewood build
 build-aux/android/sign-release.sh
 adb install -r .pixiewood/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
@@ -115,6 +117,21 @@ and measures their velocity over the last 100 ms, as Android does.
 any more: it showed the keyboard over the chat list otherwise, when the
 application was opened again.
 
+`patch-project.py` adds the Java part of Paper Plane (`java/`, `res/`) and
+its entries of the manifest to the Gradle project `pixiewood generate` made.
+
+## Notifications
+
+GLib has no notification backend for Android, so `src/android_notifications.rs`
+shows them with the classes of `java/`, through JNI. Messages come over the
+connection of TDLib, as push messages would need the services of Google and a
+server: with *Run in Background* on, a foreground service keeps the
+application running, with a silent notification that Android requires, and
+starts again with the device. Android asks for the permission to notify after
+the login.
+
+## The icon
+
 The launcher icon is the icon of the desktop (`data/icons`), on the blue of
 GNOME, and the symbolic icon for the themed icons of Android 13 and later.
 `svg-to-avd.py` converts them to the vector drawables `pixiewood.xml` takes;
@@ -127,6 +144,7 @@ build-aux/android/svg-to-avd.py --color '#FFFFFF' \
   data/icons/app.drey.PaperPlane-symbolic.svg 40 \
   > build-aux/android/icon-monochrome.xml
 _android/pixiewood/pixiewood generate
+build-aux/android/patch-project.py
 ```
 
 ## Trying it
@@ -149,5 +167,4 @@ adb logcat -s paperplane:* DLTD:* AndroidRuntime:E DEBUG:F
 - The API credentials are the test ones, which log in with no QR code
   (`API_ID_PUBLISHED_FLOOD`): set `-Dtg_api_id` and `-Dtg_api_hash` with
   `meson configure` for that.
-- Notifications, the file chooser and keeping TDLib running in the
-  background are untested.
+- The file chooser is untested.
