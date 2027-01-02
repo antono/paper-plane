@@ -6,6 +6,7 @@ use std::rc::Rc;
 use adw::subclass::prelude::*;
 use gettextrs::gettext;
 use glib::clone;
+use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
@@ -74,6 +75,11 @@ mod imp {
 
             // Load latest window state
             obj.load_window_size();
+
+            // Swiping the application away from the recent ones of Android
+            // closes the window without a request, while the process keeps
+            // running: hidden, the window can be shown again.
+            obj.set_hide_on_close(cfg!(target_os = "android"));
         }
     }
 
@@ -212,18 +218,53 @@ impl Window {
                 let withdraw_window = self.downgrade();
                 Rc::new(Notifier::new(
                     move |id, notification| {
-                        if let Some(app) = send_window.upgrade().and_then(|w| w.application()) {
-                            app.send_notification(Some(id), notification);
+                        if let Some(window) = send_window.upgrade() {
+                            window.send_notification(id, notification);
                         }
                     },
                     move |id| {
-                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application()) {
-                            app.withdraw_notification(id);
+                        if let Some(window) = withdraw_window.upgrade() {
+                            window.withdraw_notification(id);
                         }
                     },
                 ))
             })
             .clone()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn send_notification(&self, id: &str, notification: &ChatNotification) {
+        if let Some(app) = self.application() {
+            app.send_notification(Some(id), &notification.to_gio());
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn withdraw_notification(&self, id: &str) {
+        if let Some(app) = self.application() {
+            app.withdraw_notification(id);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn send_notification(&self, id: &str, notification: &ChatNotification) {
+        let icon = notification.icon.borrow();
+        let icon = icon.as_ref().map(|texture| texture.save_to_png_bytes());
+        crate::android_notifications::show(&crate::android_notifications::ChatNotification {
+            tag: id,
+            title: &notification.title,
+            body: &notification.body,
+            silent: notification.silent,
+            icon: icon.as_deref(),
+            account: &notification.account,
+            chat_id: notification.chat_id,
+            message_id: notification.message_id,
+        });
+    }
+
+    #[cfg(target_os = "android")]
+    fn withdraw_notification(&self, id: &str) {
+        crate::android_notifications::withdraw(id);
     }
 
     pub(crate) fn save_window_size(&self) -> Result<(), glib::BoolError> {
@@ -260,8 +301,53 @@ fn chat_notification_id(client_id: ClientId, chat_id: ChatId) -> String {
     format!("chat-{client_id}-{chat_id}")
 }
 
+/// A notification of a chat, sent with GLib or, on Android, with Java.
+#[derive(Debug)]
+pub(crate) struct ChatNotification {
+    title: String,
+    body: String,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    client_id: ClientId,
+    chat_id: ChatId,
+    /// The message to mark the chat as read up to.
+    message_id: Option<i64>,
+    icon: RefCell<Option<gdk::Texture>>,
+    /// Whether it makes no sound. Desktops decide that themselves.
+    #[cfg(target_os = "android")]
+    silent: bool,
+    /// The directory name of the session.
+    #[cfg(target_os = "android")]
+    account: String,
+}
+
+impl ChatNotification {
+    #[cfg(not(target_os = "android"))]
+    fn to_gio(&self) -> gio::Notification {
+        let notification = gio::Notification::new(&self.title);
+        notification.set_body(Some(&self.body));
+        let chat_target = (self.client_id, self.chat_id).to_variant();
+        notification.set_default_action_and_target_value("app.select-chat", Some(&chat_target));
+        if let Some(message_id) = self.message_id {
+            notification.add_button_with_target_value(
+                &gettext("Mark as Read"),
+                "app.mark-chat-read",
+                Some(&(self.client_id, self.chat_id, message_id).to_variant()),
+            );
+        }
+        notification.add_button_with_target_value(
+            &gettext("Open"),
+            "app.select-chat",
+            Some(&chat_target),
+        );
+        if let Some(icon) = &*self.icon.borrow() {
+            notification.set_icon(icon);
+        }
+        notification
+    }
+}
+
 /// Sends a notification under the given id.
-type SendNotification = dyn Fn(&str, &gio::Notification);
+type SendNotification = dyn Fn(&str, &ChatNotification);
 
 /// Sends and withdraws the notifications, and remembers the latest one
 /// requested for each chat. A notification waiting for its avatar is only
@@ -273,7 +359,7 @@ type SendNotification = dyn Fn(&str, &gio::Notification);
 pub(crate) struct Notifier {
     send: Box<SendNotification>,
     withdraw: Box<dyn Fn(&str)>,
-    latest: RefCell<HashMap<String, gio::Notification>>,
+    latest: RefCell<HashMap<String, Rc<ChatNotification>>>,
 }
 
 impl std::fmt::Debug for Notifier {
@@ -286,7 +372,7 @@ impl std::fmt::Debug for Notifier {
 
 impl Notifier {
     pub(crate) fn new(
-        send: impl Fn(&str, &gio::Notification) + 'static,
+        send: impl Fn(&str, &ChatNotification) + 'static,
         withdraw: impl Fn(&str) + 'static,
     ) -> Self {
         Self {
@@ -298,22 +384,27 @@ impl Notifier {
 
     /// Makes the notification the latest one of the id, to be sent with
     /// `send_if_latest`.
-    fn request(&self, id: &str, notification: &gio::Notification) {
+    fn request(&self, id: &str, notification: &Rc<ChatNotification>) {
         self.latest
             .borrow_mut()
             .insert(id.to_owned(), notification.clone());
     }
 
     /// Sends the notification if it is still the latest one of the id.
-    fn send_if_latest(&self, id: &str, notification: &gio::Notification) {
-        if self.latest.borrow().get(id) == Some(notification) {
+    fn send_if_latest(&self, id: &str, notification: &Rc<ChatNotification>) {
+        let is_latest = self
+            .latest
+            .borrow()
+            .get(id)
+            .is_some_and(|latest| Rc::ptr_eq(latest, notification));
+        if is_latest {
             (self.send)(id, notification);
         } else {
             log::debug!("Notification {id}: superseded, not sending");
         }
     }
 
-    fn show(&self, id: &str, notification: &gio::Notification) {
+    fn show(&self, id: &str, notification: &Rc<ChatNotification>) {
         self.request(id, notification);
         (self.send)(id, notification);
     }
@@ -446,22 +537,18 @@ fn handle_notification_group(
         title
     };
 
-    let notification = gio::Notification::new(&title);
-    notification.set_body(Some(&body));
-    let chat_target = (client_id, chat.id()).to_variant();
-    notification.set_default_action_and_target_value("app.select-chat", Some(&chat_target));
-    if let Some(message_id) = message_id {
-        notification.add_button_with_target_value(
-            &gettext("Mark as Read"),
-            "app.mark-chat-read",
-            Some(&(client_id, chat.id(), message_id).to_variant()),
-        );
-    }
-    notification.add_button_with_target_value(
-        &gettext("Open"),
-        "app.select-chat",
-        Some(&chat_target),
-    );
+    let notification = Rc::new(ChatNotification {
+        title,
+        body,
+        client_id,
+        chat_id: chat.id(),
+        message_id,
+        icon: Default::default(),
+        #[cfg(target_os = "android")]
+        silent: latest.is_silent || notification_group.notification_sound_id == 0,
+        #[cfg(target_os = "android")]
+        account: session.client_().database_info().0.directory_base_name,
+    });
 
     let Some(avatar) = chat.avatar() else {
         log::debug!("Notification {id}: sending without icon");
@@ -473,7 +560,7 @@ fn handle_notification_group(
     let is_downloaded = avatar_file.local.is_downloading_completed;
     if is_downloaded {
         if let Some(texture) = texture_loader::cached(&avatar_file.local.path) {
-            notification.set_icon(&texture);
+            notification.icon.replace(Some(texture));
             log::debug!("Notification {id}: sending with cached avatar");
             notifier.show(&id, &notification);
             return;
@@ -504,7 +591,9 @@ fn handle_notification_group(
                 .map_err(|e| format!("Failed to load an avatar: {e}"))
         };
         match glib::future_with_timeout(AVATAR_WAIT, avatar).await {
-            Ok(Ok(texture)) => notification.set_icon(&texture),
+            Ok(Ok(texture)) => {
+                notification.icon.replace(Some(texture));
+            }
             Ok(Err(e)) => log::warn!("{e}"),
             Err(_) => log::debug!("Notification {id}: avatar not ready, sending without it"),
         }

@@ -118,13 +118,15 @@ impl Application {
     }
 
     /// Creates the main window, without showing it.
-    fn ensure_main_window(&self) {
+    pub(crate) fn ensure_main_window(&self) {
         let imp = self.imp();
         if imp.window.get().is_none() {
             let window = ui::Window::new(self);
             imp.window
                 .set(window.downgrade())
                 .expect("Window already set.");
+            #[cfg(target_os = "android")]
+            crate::android_notifications::set_up(&window);
         }
     }
 
@@ -231,6 +233,101 @@ impl Application {
         }
     }
 
+    /// The application came on the screen of Android, or left it: its chat is
+    /// closed meanwhile, so that its messages stay unread and are notified.
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_on_screen(&self, on_screen: bool) {
+        if let Some(window) = self.imp().window.get().and_then(|w| w.upgrade()) {
+            window.client_manager_view().set_chats_open(on_screen);
+        }
+    }
+
+    /// Opens the chat of a tapped notification. The activity shows the window;
+    /// the process may have just been started for it.
+    #[cfg(target_os = "android")]
+    pub(crate) fn open_notified_chat(&self, account: String, chat_id: crate::types::ChatId) {
+        self.ensure_main_window();
+        utils::spawn(clone!(
+            #[weak(rename_to = app)]
+            self,
+            async move {
+                let Some(client_id) = app.notified_client(&account, chat_id).await else {
+                    return;
+                };
+                let view = app.main_window().client_manager_view().clone();
+                if view.active_client().is_none_or(|c| c.id() != client_id) {
+                    if let Some(client) = view
+                        .client_manager()
+                        .client_by_directory_base_name(&account)
+                    {
+                        view.set_active_client(client);
+                    }
+                }
+                if let Some(session) = view.session() {
+                    session.open_chat(chat_id);
+                }
+            }
+        ));
+    }
+
+    /// Marks the chat of a notification as read, without showing the window.
+    #[cfg(target_os = "android")]
+    pub(crate) fn mark_notified_chat_read(
+        &self,
+        account: String,
+        chat_id: crate::types::ChatId,
+        message_id: i64,
+    ) {
+        self.ensure_main_window();
+        utils::spawn(clone!(
+            #[weak(rename_to = app)]
+            self,
+            async move {
+                if let Some(client_id) = app.notified_client(&account, chat_id).await {
+                    app.main_window()
+                        .mark_chat_read(client_id, chat_id, message_id);
+                }
+            }
+        ));
+    }
+
+    /// The client of the account of a notification, once it is logged in and
+    /// knows the chat.
+    #[cfg(target_os = "android")]
+    async fn notified_client(
+        &self,
+        account: &str,
+        chat_id: crate::types::ChatId,
+    ) -> Option<crate::types::ClientId> {
+        self.ready_session().await?;
+        let client = self
+            .main_window()
+            .client_manager_view()
+            .client_manager()
+            .client_by_directory_base_name(account)
+            .filter(|client| client.is_logged_in());
+        let Some(client) = client else {
+            log::warn!("The account of the notification is not logged in");
+            return None;
+        };
+        if let Err(e) = tdlib::functions::get_chat(chat_id, client.id()).await {
+            log::warn!("The chat {chat_id} of a notification is not known: {e:?}");
+            return None;
+        }
+        // The result may be handled before the `updateNewChat` sent ahead of it.
+        let session = client
+            .state()
+            .and_downcast::<crate::model::ClientStateSession>()?;
+        for _ in 0..50 {
+            if session.try_chat(chat_id).is_some() {
+                return Some(client.id());
+            }
+            glib::timeout_future(std::time::Duration::from_millis(100)).await;
+        }
+        log::warn!("No update came for the chat {chat_id} of a notification");
+        None
+    }
+
     /// Releases the hold of [`Self::enter_background`], if any.
     fn leave_background(&self) {
         self.imp().background_hold.take();
@@ -250,6 +347,8 @@ impl Application {
                     log::warn!("Failed to save window state, {}", err);
                 }
                 crate::mcp::shutdown();
+                #[cfg(target_os = "android")]
+                crate::android_notifications::stop_service();
                 // Let TDLib save its state and stop before the process exits
                 app.main_window()
                     .client_manager_view()

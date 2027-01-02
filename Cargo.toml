@@ -75,6 +75,8 @@ webkit = { version = "0.6", package = "webkit6", optional = true }
 # Android has no system SQLite for the NDK to link
 [target.'cfg(target_os = "android")'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
+# Calls the classes of build-aux/android/java
+jni = "0.21"
 # GtkSvg, which draws the SVG files that gdk-pixbuf cannot load there
 gtk = { version = "0.11", package = "gtk4", features = ["v4_22"] }
 

@@ -241,6 +241,9 @@ mod imp {
         pub(super) viewed_message_ids: RefCell<HashSet<i64>>,
         pub(super) viewed_message_ids_changed: Cell<bool>,
         pub(super) view_messages_scheduled: Cell<bool>,
+        /// Whether the chat is closed while the application is in the
+        /// background, see `set_chat_open`.
+        pub(super) in_background: Cell<bool>,
         pub(super) is_secret_chat: Cell<bool>,
         /// The selected messages. It lives as long as the widget, so that the
         /// recycled rows of the list view always talk to the same object.
@@ -2128,9 +2131,12 @@ impl ChatHistory {
     /// Opens or closes the chat in TDLib. While a chat is opened in TDLib,
     /// no notifications are created for it.
     pub(crate) fn set_chat_open(&self, open: bool) {
+        self.imp().in_background.set(!open);
         if let Some(chat) = self.chat() {
             if open {
                 perform_chat_action(&chat, tdlib::functions::open_chat);
+                // The messages that came in the meantime are seen now.
+                self.schedule_view_messages();
             } else {
                 perform_chat_action(&chat, tdlib::functions::close_chat);
             }
@@ -3652,6 +3658,12 @@ impl ChatHistory {
 
     pub(crate) fn view_messages(&self) {
         let imp = self.imp();
+
+        // Nobody sees them: Android keeps the window while the application is
+        // not on screen.
+        if imp.in_background.get() {
+            return;
+        }
 
         if imp.viewed_message_ids_changed.get() {
             imp.viewed_message_ids_changed.set(false);
